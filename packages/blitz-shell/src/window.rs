@@ -110,7 +110,7 @@ pub struct View<Rend: WindowRenderer> {
     /// avoid a reference cycle.
     pub active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
     pointer_ids: PointerIds,
-    /// The origin of the clock which drives the document's frame times
+    /// The origin of the clock which drives the document's frame times and input timestamps
     clock_origin: Instant,
     pub is_visible: bool,
     pub safe_area_insets: PhysicalInsets<u32>,
@@ -643,6 +643,10 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.accessibility
             .process_window_event(&*self.window, &event);
 
+        // winit doesn't report when an event happened, so stamp it with the time it
+        // was received.
+        let now = self.now();
+
         match event {
             WindowEvent::Destroyed => {}
             WindowEvent::ActivationTokenDone { .. } => {},
@@ -741,7 +745,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 }
 
                 // Unmodified keypresses
-                let key_event_data = winit_key_event_to_blitz(&event, self.keyboard_modifiers.state());
+                let key_event_data = winit_key_event_to_blitz(&event, self.keyboard_modifiers.state(), now);
                 let event = if event.state.is_pressed() {
                     UiEvent::KeyDown(key_event_data)
                 } else {
@@ -779,6 +783,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         details: PointerDetails::default(),
                         element: Default::default(),
                         active_pointers: Arc::clone(&self.active_events),
+                        timestamp: now,
                     };
 
                     self.doc.handle_ui_event(UiEvent::PointerCancel(event));
@@ -796,6 +801,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                     details: PointerDetails::default(),
                     element: Default::default(),
                     active_pointers: Arc::clone(&self.active_events),
+                    timestamp: now,
                 };
 
                 self.doc.handle_ui_event(UiEvent::PointerLeave(event));
@@ -817,6 +823,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                     details: pointer_source_to_blitz_details(&source),
                     element: Default::default(),
                     active_pointers: Arc::clone(&self.active_events),
+                    timestamp: now,
                 };
                 // Keep multi-touch positions current (no-op for non-active pointers).
                 if !id.is_mouse() {
@@ -856,6 +863,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                     details: PointerDetails::default(),
                     element: Default::default(),
                     active_pointers: Arc::clone(&self.active_events),
+                    timestamp: now,
                 };
 
                 // Maintain the list of active (pressed) non-mouse pointers. A
@@ -881,6 +889,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         details: PointerDetails::default(),
                         element: Default::default(),
                         active_pointers: Arc::clone(&self.active_events),
+                        timestamp: now,
                     };
                     self.doc.handle_ui_event(UiEvent::PointerMove(event));
                 }
@@ -927,7 +936,8 @@ impl<Rend: WindowRenderer> View<Rend> {
                     coords: self.pointer_coords(self.pointer_pos),
                     buttons: self.buttons,
                     mods: winit_modifiers_to_kbt_modifiers(self.keyboard_modifiers.state()),
-                    element: Default::default()
+                    element: Default::default(),
+                    timestamp: now,
                 };
 
                 self.doc.handle_ui_event(UiEvent::Wheel(event));

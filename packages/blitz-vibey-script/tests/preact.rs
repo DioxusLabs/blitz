@@ -2,6 +2,7 @@
 //! headlessly and interact with it.
 
 use blitz_traits::events::EventDispatchSource;
+use blitz_traits::time::Timestamp;
 use std::path::PathBuf;
 
 use blitz_dom::{Document, DocumentConfig, NodeId};
@@ -63,11 +64,13 @@ fn enter_key() -> BlitzKeyEvent {
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
+        timestamp: Timestamp::ZERO,
     }
 }
 
 fn click(doc: &mut ScriptDocument, selector: &str) {
     resolve(doc);
+    let now = doc.clock_now();
     let event = {
         let inner = doc.inner();
         let node_id = inner
@@ -79,7 +82,7 @@ fn click(doc: &mut ScriptDocument, selector: &str) {
             inner
                 .get_node(node_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::empty()),
+                .synthetic_click_event(Modifiers::empty(), now),
             EventDispatchSource::UserAgent,
         )
     };

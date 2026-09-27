@@ -8,6 +8,7 @@ use blitz_traits::events::{
     MouseEventButton, PointerKind,
 };
 use blitz_traits::net::Bytes;
+use blitz_traits::time::Timestamp;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
     DragData, FileData, FocusData, FormData, FormValue, HasDataTransferData, HasDragData,
@@ -790,9 +791,16 @@ impl InteractionLocation for NativeWheelData {
     }
 }
 
-pub fn synthetic_click_event(node: &Node, modifiers: Modifiers) -> Box<dyn Any> {
+/// Create the Dioxus event data for a synthetic click on `node`, stamped with
+/// `timestamp` (the time of the input event it is synthesized from, or the current
+/// frame time if there is none)
+pub fn synthetic_click_event(
+    node: &Node,
+    modifiers: Modifiers,
+    timestamp: Timestamp,
+) -> Box<dyn Any> {
     Box::new(NativePointerData(
-        node.synthetic_click_event_data(modifiers),
+        node.synthetic_click_event_data(modifiers, timestamp),
     ))
 }
 #[derive(Clone)]
@@ -1009,6 +1017,7 @@ mod tests {
             details: PointerDetails::default(),
             element: Point::default(),
             active_pointers: Default::default(),
+            timestamp: Timestamp::ZERO,
         }
     }
 
