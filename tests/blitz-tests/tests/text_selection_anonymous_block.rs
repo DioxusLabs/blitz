@@ -13,7 +13,7 @@ use blitz_test_harness::Harness;
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -81,13 +81,17 @@ fn hit_is_text_in_anonymous_block(doc: &HtmlDocument) -> bool {
 /// Press at `from` and drag to `to` with the main button held.
 fn drag(doc: &mut HtmlDocument, from: (f32, f32), to: (f32, f32)) {
     let held = MouseEventButtons::from(MouseEventButton::Main);
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(from.0, from.1, held)));
-    doc.handle_ui_event(UiEvent::PointerMove(pointer_event(to.0, to.1, held)));
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
+        from.0, from.1, held,
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
+        to.0, to.1, held,
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         to.0,
         to.1,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 fn node_center(doc: &HtmlDocument, node_id: NodeId) -> (f32, f32) {

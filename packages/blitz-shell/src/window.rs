@@ -12,6 +12,7 @@ use blitz_paint::paint_scene;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase,
     BlitzWheelSource, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+    UiEventData,
 };
 use blitz_traits::shell::Viewport;
 use blitz_traits::time::Timestamp;
@@ -110,7 +111,7 @@ pub struct View<Rend: WindowRenderer> {
     /// avoid a reference cycle.
     pub active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
     pointer_ids: PointerIds,
-    /// The origin of the clock which drives the document's frame times
+    /// The origin of the clock which drives the document's frame times and input timestamps
     clock_origin: Instant,
     pub is_visible: bool,
     pub safe_area_insets: PhysicalInsets<u32>,
@@ -619,7 +620,10 @@ impl<Rend: WindowRenderer> View<Rend> {
     #[cfg(target_os = "macos")]
     pub fn handle_apple_standard_keybinding(&mut self, command: &str) {
         use blitz_traits::SmolStr;
-        let event = UiEvent::AppleStandardKeybinding(SmolStr::new(command));
+        let event = UiEvent::new(
+            UiEventData::AppleStandardKeybinding(SmolStr::new(command)),
+            self.now(),
+        );
         self.doc.handle_ui_event(event);
     }
 
@@ -629,11 +633,19 @@ impl<Rend: WindowRenderer> View<Rend> {
         event_loop: &dyn ActiveEventLoop,
         position: PhysicalPosition<f64>,
         proposed_action: Option<DndAction>,
+        timestamp: Timestamp,
     ) {
         let coords = self.pointer_coords(position);
         let mods = winit_modifiers_to_kbt_modifiers(self.keyboard_modifiers.state());
         if let Some(drag) = &mut self.incoming_drag {
-            drag.moved(event_loop, &mut *self.doc, coords, mods, proposed_action);
+            drag.moved(
+                event_loop,
+                &mut *self.doc,
+                coords,
+                mods,
+                proposed_action,
+                timestamp,
+            );
         }
     }
 
@@ -642,6 +654,10 @@ impl<Rend: WindowRenderer> View<Rend> {
         #[cfg(feature = "accessibility")]
         self.accessibility
             .process_window_event(&*self.window, &event);
+
+        // winit doesn't report when an event happened, so stamp it with the time it
+        // was received.
+        let now = self.now();
 
         match event {
             WindowEvent::Destroyed => {}
@@ -689,7 +705,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 inner.viewport_mut().color_scheme = color_scheme;
             }
             WindowEvent::Ime(ime_event) => {
-                self.doc.handle_ui_event(UiEvent::Ime(winit_ime_to_blitz(ime_event)));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::Ime(winit_ime_to_blitz(ime_event)), now));
                 self.request_redraw();
             },
             WindowEvent::ModifiersChanged(new_state) => {
@@ -743,10 +759,11 @@ impl<Rend: WindowRenderer> View<Rend> {
                 // Unmodified keypresses
                 let key_event_data = winit_key_event_to_blitz(&event, self.keyboard_modifiers.state());
                 let event = if event.state.is_pressed() {
-                    UiEvent::KeyDown(key_event_data)
+                    UiEventData::KeyDown(key_event_data)
                 } else {
-                    UiEvent::KeyUp(key_event_data)
+                    UiEventData::KeyUp(key_event_data)
                 };
+                let event = UiEvent::new(event, now);
 
                 self.doc.handle_ui_event(event);
             }
@@ -781,7 +798,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         active_pointers: Arc::clone(&self.active_events),
                     };
 
-                    self.doc.handle_ui_event(UiEvent::PointerCancel(event));
+                    self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerCancel(event), now));
                 }
 
                 // The pointer left the window: end hover
@@ -798,7 +815,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                     active_pointers: Arc::clone(&self.active_events),
                 };
 
-                self.doc.handle_ui_event(UiEvent::PointerLeave(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerLeave(event), now));
                 if let PointerKind::Touch(finger_id) = kind {
                     self.pointer_ids.remove(finger_id);
                 }
@@ -822,7 +839,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 if !id.is_mouse() {
                     self.update_active_pointer(&event);
                 }
-                self.doc.handle_ui_event(UiEvent::PointerMove(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerMove(event), now));
             }
             WindowEvent::PointerButton { button, state, primary, position, .. } => {
                 let id = button_source_to_blitz(&button, &mut self.pointer_ids);
@@ -882,7 +899,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         element: Default::default(),
                         active_pointers: Arc::clone(&self.active_events),
                     };
-                    self.doc.handle_ui_event(UiEvent::PointerMove(event));
+                    self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerMove(event), now));
                 }
 
                 if !id.is_mouse() && state == ElementState::Released {
@@ -892,9 +909,10 @@ impl<Rend: WindowRenderer> View<Rend> {
                 let event = pointer_event;
 
                 let event = match state {
-                    ElementState::Pressed => UiEvent::PointerDown(event),
-                    ElementState::Released => UiEvent::PointerUp(event),
+                    ElementState::Pressed => UiEventData::PointerDown(event),
+                    ElementState::Released => UiEventData::PointerUp(event),
                 };
+                let event = UiEvent::new(event, now);
 
                 self.doc.handle_ui_event(event);
                 self.request_redraw();
@@ -927,10 +945,10 @@ impl<Rend: WindowRenderer> View<Rend> {
                     coords: self.pointer_coords(self.pointer_pos),
                     buttons: self.buttons,
                     mods: winit_modifiers_to_kbt_modifiers(self.keyboard_modifiers.state()),
-                    element: Default::default()
+                    element: Default::default(),
                 };
 
-                self.doc.handle_ui_event(UiEvent::Wheel(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
             }
             WindowEvent::Focused(_) => {}
             WindowEvent::TouchpadPressure { .. } => {}
@@ -947,28 +965,28 @@ impl<Rend: WindowRenderer> View<Rend> {
                     self.buttons,
                 ));
                 if let Some(position) = position {
-                    self.handle_drag_position(event_loop, position, None);
+                    self.handle_drag_position(event_loop, position, None, now);
                 }
             },
             WindowEvent::DragPosition { id, position, proposed_action } => {
                 if self.incoming_drag.as_ref().is_some_and(|drag| drag.id() == id) {
-                    self.handle_drag_position(event_loop, position, proposed_action);
+                    self.handle_drag_position(event_loop, position, proposed_action, now);
                 }
             },
             WindowEvent::DragDropped { id, .. } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
-                    self.incoming_drag = drag.dropped(event_loop, &mut *self.doc);
+                    self.incoming_drag = drag.dropped(event_loop, &mut *self.doc, now);
                 }
             },
             WindowEvent::DataTransferReceived { id, serial, value } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
                     self.incoming_drag =
-                        drag.data_received(event_loop, &mut *self.doc, serial, &*value);
+                        drag.data_received(event_loop, &mut *self.doc, serial, &*value, now);
                 }
             },
             WindowEvent::DragLeft { id } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
-                    self.incoming_drag = drag.left(&mut *self.doc);
+                    self.incoming_drag = drag.left(&mut *self.doc, now);
                 }
             },
             _ => {}

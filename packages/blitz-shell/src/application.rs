@@ -213,9 +213,13 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
             if let Ok(text) = result
                 && let Some(window) = self.windows.get_mut(&requesting_window)
             {
+                let timestamp = window.now();
                 window
                     .doc
-                    .handle_ui_event(blitz_traits::events::UiEvent::Paste(text));
+                    .handle_ui_event(blitz_traits::events::UiEvent::new(
+                        blitz_traits::events::UiEventData::Paste(text),
+                        timestamp,
+                    ));
                 window.request_redraw();
                 self.proxy.send_event(BlitzShellEvent::Poll {
                     window_id: requesting_window,

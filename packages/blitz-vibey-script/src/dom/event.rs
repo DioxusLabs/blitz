@@ -2,7 +2,10 @@
 
 use std::cell::Cell;
 
-use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEventData};
+use blitz_traits::events::{
+    BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEvent, DomEventData,
+};
+use blitz_traits::time::Timestamp;
 use boa_engine::object::JsObject;
 use boa_engine::value::JsValue;
 use boa_engine::{Context, Finalize, JsData, JsResult, Trace};
@@ -106,6 +109,21 @@ pub(crate) fn create_event(
     target: &JsValue,
     context: &mut Context,
 ) -> JsObject {
+    let timestamp = ctx.doc.borrow().frame_time();
+    create_event_at(
+        ctx, event_type, bubbles, cancelable, target, timestamp, context,
+    )
+}
+
+pub(crate) fn create_event_at(
+    ctx: &DomCtx,
+    event_type: &str,
+    bubbles: bool,
+    cancelable: bool,
+    target: &JsValue,
+    timestamp: Timestamp,
+    context: &mut Context,
+) -> JsObject {
     let proto = ctx.state.borrow().protos().event.clone();
     let event = JsObject::from_proto_and_data(Some(proto), EventRef::default());
     define_value(&event, "type", js_str(event_type), context);
@@ -117,11 +135,13 @@ pub(crate) fn create_event(
     define_value(&event, "composed", JsValue::from(false), context);
     define_value(&event, "isTrusted", JsValue::from(true), context);
     define_value(&event, "eventPhase", JsValue::from(2), context);
-    let timestamp = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs_f64() * 1000.0)
-        .unwrap_or(0.0);
-    define_value(&event, "timeStamp", JsValue::from(timestamp), context);
+    let elapsed = timestamp - ctx.doc.borrow().time_origin();
+    define_value(
+        &event,
+        "timeStamp",
+        JsValue::from(elapsed.as_secs_f64() * 1000.0),
+        context,
+    );
     event
 }
 
@@ -232,19 +252,24 @@ fn add_key_fields(event: &JsObject, data: &BlitzKeyEvent, context: &mut Context)
 /// type-specific fields (mouse coordinates, key names, etc)
 pub(crate) fn create_event_for_dom_event(
     ctx: &DomCtx,
-    data: &DomEventData,
-    bubbles: bool,
-    cancelable: bool,
-    is_trusted: bool,
+    dom_event: &DomEvent,
     target: &JsValue,
     context: &mut Context,
 ) -> JsObject {
-    let event = create_event(ctx, data.name(), bubbles, cancelable, target, context);
-    if !is_trusted {
+    let event = create_event_at(
+        ctx,
+        dom_event.name(),
+        dom_event.bubbles,
+        dom_event.cancelable,
+        target,
+        dom_event.timestamp,
+        context,
+    );
+    if !dom_event.is_trusted() {
         define_value(&event, "isTrusted", JsValue::from(false), context);
     }
 
-    match data {
+    match &dom_event.data {
         DomEventData::PointerMove(pointer)
         | DomEventData::PointerDown(pointer)
         | DomEventData::PointerUp(pointer)

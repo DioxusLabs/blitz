@@ -90,7 +90,11 @@ impl Harness<DioxusDocument> {
 impl<D: Document> Harness<D> {
     /// Wrap an already-constructed document. Does not [`pump`](Self::pump).
     pub fn wrap(doc: D) -> Self {
-        Self { doc, time: 0.0 }
+        let time = {
+            let base = doc.inner();
+            (base.frame_time() - base.time_origin()).as_secs_f64()
+        };
+        Self { doc, time }
     }
 
     pub fn into_inner(self) -> D {
@@ -112,11 +116,15 @@ impl<D: Document> Harness<D> {
         self.time
     }
 
+    pub(crate) fn timestamp(&self) -> Timestamp {
+        self.base().time_origin() + Duration::from_secs_f64(self.time)
+    }
+
     /// Poll pending async work (e.g. the Dioxus VirtualDom) and resolve style/layout,
     /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
         self.doc.poll(None);
-        let now = Timestamp::from_duration(Duration::from_secs_f64(self.time));
+        let now = self.timestamp();
         self.doc.resolve_and_settle(now, None);
     }
 
