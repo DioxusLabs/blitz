@@ -5,6 +5,7 @@ mod device;
 mod dom;
 mod prefs;
 mod presentational_hints;
+mod relative_selector;
 #[cfg(feature = "svg")]
 mod svg_attrs;
 mod traversal;
