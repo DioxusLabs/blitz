@@ -988,6 +988,7 @@ dependencies = [
  "percent-encoding",
  "png 0.18.1",
  "rayon",
+ "rustc-hash 2.1.3",
  "selectors",
  "skrifa",
  "slotmap",
