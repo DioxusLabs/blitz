@@ -1040,6 +1040,8 @@ impl PrintTree for TaffyDebugTree<'_> {
                     Display::TableRowGroup => "TABLE ROW GROUP",
                     Display::TableRow => "TABLE ROW",
                     Display::TableCell => "TABLE CELL",
+                    Display::TableColumnGroup => "TABLE COLUMN GROUP",
+                    Display::TableColumn => "TABLE COLUMN",
                     Display::Block => "BLOCK",
                     Display::FlowRoot => "FLOW ROOT",
                     Display::None => "NONE",
