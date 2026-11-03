@@ -101,13 +101,14 @@ dioxus-cli-config = { version = "0.8.0-alpha.4" }
 dioxus-vdom-macro = { version = "0.8.0-alpha.4" }
 
 # Taffy + Parley + Fontations
-taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "1a67557fec24f83768ec10c4e010f8e4412c778f", default-features = false, features = [
+taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "a965a8fbf607d9fdc82c41486468fabb9b3b0c56", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
     "grid",
     "grid_lanes",
     "block_layout",
+    "table_layout",
     "content_size",
     "calc",
     "detailed_layout_info",
