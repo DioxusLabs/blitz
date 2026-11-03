@@ -87,7 +87,7 @@ pub use crate::layout::LayoutPassState;
 pub use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
 pub use crate::layout::replaced::IntrinsicSizes;
 pub use crate::layout::table::{
-    TableCell, TableContext, TableLayoutInfo, TableRow, table_layout_info,
+    TableCell, TableContext, TableLayoutInfo, TableRow, table_box_insets, table_layout_info,
 };
 #[cfg(feature = "custom-widget")]
 pub use crate::node::Widget;
