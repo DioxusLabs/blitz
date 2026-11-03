@@ -37,6 +37,8 @@ pub(crate) mod stylo {
 
     #[cfg(feature = "table")]
     pub(crate) use style::computed_values::table_layout::T as TableLayout;
+    #[cfg(feature = "table")]
+    pub(crate) use style::computed_values::visibility::T as Visibility;
     #[cfg(feature = "floats")]
     pub(crate) use style::values::computed::{Clear, Float};
 
@@ -532,6 +534,17 @@ pub fn table_role(input: stylo::Display) -> taffy::TableRole {
         stylo::DisplayInside::TableColumnGroup => taffy::TableRole::ColumnGroup,
         stylo::DisplayInside::TableColumn => taffy::TableRole::Column,
         _ => taffy::TableRole::Other,
+    }
+}
+
+/// Whether a table row, row group, column or column group is collapsed (`visibility: collapse`)
+#[cfg(feature = "table")]
+#[inline]
+pub fn visibility(input: stylo::Visibility) -> taffy::Visibility {
+    match input {
+        stylo::Visibility::Visible => taffy::Visibility::Visible,
+        stylo::Visibility::Hidden => taffy::Visibility::Hidden,
+        stylo::Visibility::Collapse => taffy::Visibility::Collapse,
     }
 }
 
@@ -1065,6 +1078,8 @@ pub fn to_taffy_style(style: &stylo::ComputedValues) -> taffy::Style<Atom> {
         item_is_table: display.inside() == stylo::DisplayInside::Table,
         #[cfg(feature = "table")]
         table_layout: self::table_layout(style.clone_table_layout()),
+        #[cfg(feature = "table")]
+        visibility: self::visibility(style.clone_visibility()),
         #[cfg(feature = "table")]
         border_spacing: {
             let spacing = &style.get_inherited_table().border_spacing.0;
