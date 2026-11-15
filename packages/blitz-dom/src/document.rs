@@ -441,6 +441,10 @@ pub struct BaseDocument {
     /// requests for the same URL are queued here instead of starting new fetches.
     pub(crate) pending_images: HashMap<String, PendingImage>,
 
+    /// The loaded image of each SVG `<image>` element whose `href` has loaded
+    /// (SVG elements keep their SVG layout in `special_data`).
+    pub(crate) svg_images: HashMap<NodeId, ImageData>,
+
     /// Nodes whose `background-image`/`mask-image` layers need flushing to
     /// dedicated storage on the node because their style changed (populated by
     /// the style traversal and by pseudo-element box construction).
@@ -632,6 +636,7 @@ impl BaseDocument {
             deferred_construction_nodes: Vec::new(),
             image_cache: HashMap::new(),
             pending_images: HashMap::new(),
+            svg_images: HashMap::new(),
             pending_style_image_nodes: Vec::new(),
             pending_critical_resources: HashSet::new(),
             controls_to_form: HashMap::new(),
@@ -854,7 +859,7 @@ impl BaseDocument {
         self.get_node(node_id)
             .filter(|node| node.flags.is_in_document())
             .and_then(|node| node.element_data())
-            .and_then(|el| el.image_source_attr())
+            .and_then(|el| el.image_source_attr(self.native_svg))
             .filter(|src| !src.is_empty())
             .and_then(|src| self.resolve_url(src))
             .is_some_and(|resolved| resolved.as_str() == request_url)
@@ -1348,6 +1353,7 @@ impl BaseDocument {
     /// it so that stale NodeIds are never dereferenced after the slot is freed.
     pub(crate) fn remove_node_from_tree(&mut self, node_id: NodeId) -> Option<Node> {
         self.clear_interaction_state_for_removed_node(node_id);
+        self.svg_images.remove(&node_id);
         self.nodes.remove(node_id)
     }
 
@@ -1879,6 +1885,53 @@ impl BaseDocument {
         }
     }
 
+    /// Give an `<img>` or SVG `<image>` its loaded image and queue its `load` event.
+    pub(crate) fn apply_image_to_node(&mut self, node_id: NodeId, image: ImageData) {
+        let fires_events = self.image_fires_events(node_id);
+        let native_svg = self.native_svg;
+        let Some(node) = self.get_node_mut(node_id) else {
+            return;
+        };
+        let Some(element) = node.element_data_mut() else {
+            return;
+        };
+        #[cfg(feature = "custom-widget")]
+        if element.custom_widget_data().is_some() {
+            return;
+        }
+        if native_svg && element.name.ns == markup5ever::ns!(svg) {
+            node.insert_damage(style::selector_parser::RestyleDamage::REPAINT);
+            self.svg_images.insert(node_id, image);
+        } else {
+            element.special_data = SpecialElementData::Image(Box::new(image));
+            node.clear_layout_cache();
+            node.insert_damage(ALL_DAMAGE);
+        }
+        if fires_events {
+            let timestamp = self.frame_time();
+            self.queue_ua_event(node_id, DomEventData::Load, timestamp);
+        }
+    }
+
+    /// Drop the loaded image of an `<img>` or SVG `<image>`.
+    pub(crate) fn clear_image(&mut self, node_id: NodeId) {
+        if self.svg_images.remove(&node_id).is_some() {
+            self.nodes[node_id].insert_damage(style::selector_parser::RestyleDamage::REPAINT);
+        }
+        self.nodes[node_id].clear_image_data();
+    }
+
+    /// Whether `node_id` fires `load` and `error` events for its image: an
+    /// `<img>`, or an SVG `<image>` when inline SVG is rendered natively.
+    pub(crate) fn image_fires_events(&self, node_id: NodeId) -> bool {
+        self.get_node(node_id)
+            .and_then(|node| node.element_data())
+            .is_some_and(|element| {
+                element.is_html_img()
+                    || (self.native_svg && element.name.expanded() == nsname!(svg:"image"))
+            })
+    }
+
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
     fn apply_loaded_image(&mut self, request_url: &str, request_id: usize, image: ImageData) {
@@ -1894,30 +1947,12 @@ impl BaseDocument {
         self.image_cache
             .insert(request_url.to_string(), image.clone());
 
-        let timestamp = self.frame_time();
-
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
             match image_type {
                 ImageType::Image => {
-                    if !self.node_matches_image_url(node_id, request_url) {
-                        continue;
-                    }
-                    let node = &mut self.nodes[node_id];
-                    let element = node.element_data_mut().unwrap();
-                    #[cfg(feature = "custom-widget")]
-                    if element.custom_widget_data().is_some() {
-                        continue;
-                    }
-                    let is_html_img = element.is_html_img();
-                    element.special_data = SpecialElementData::Image(Box::new(image.clone()));
-
-                    // Clear layout cache
-                    node.clear_layout_cache();
-                    node.insert_damage(ALL_DAMAGE);
-
-                    if is_html_img {
-                        self.queue_ua_event(node_id, DomEventData::Load, timestamp);
+                    if self.node_matches_image_url(node_id, request_url) {
+                        self.apply_image_to_node(node_id, image.clone());
                     }
                 }
                 ImageType::Background(idx) | ImageType::Mask(idx) => {
@@ -1951,17 +1986,17 @@ impl BaseDocument {
 
         for (node_id, image_type) in waiting_nodes {
             if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
-                let node = &mut self.nodes[node_id];
-                let element = node.element_data().unwrap();
                 #[cfg(feature = "custom-widget")]
-                if element.custom_widget_data().is_some() {
+                if self.nodes[node_id]
+                    .element_data()
+                    .is_some_and(|element| element.custom_widget_data().is_some())
+                {
                     continue;
                 }
-                let is_html_img = element.is_html_img();
-                node.clear_image_data();
-                if is_html_img {
+                if self.image_fires_events(node_id) {
                     self.queue_ua_event(node_id, DomEventData::Error, timestamp);
                 }
+                self.clear_image(node_id);
             }
         }
     }

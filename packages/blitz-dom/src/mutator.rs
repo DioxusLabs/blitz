@@ -456,12 +456,7 @@ impl DocumentMutator<'_> {
         if (tag, attr) == tag_and_attr!("input", "checked") {
             set_input_checked_state(element, value.to_string());
         } else if (tag, attr) == tag_and_attr!("img", "src")
-            || (cfg!(feature = "svg-usvg")
-                && matches!(
-                    element.name.expanded(),
-                    nsname!(svg:"image") | nsname!(svg:"feImage")
-                )
-                && *attr == local_name!("href"))
+            || (loads_svg_href(self.doc.native_svg, element) && *attr == local_name!("href"))
         {
             self.load_image(node_id);
         } else if (tag, attr) == tag_and_attr!("canvas", "src") {
@@ -601,6 +596,9 @@ impl DocumentMutator<'_> {
         } else if (tag, attr) == tag_and_attr!("img", "src") && node_is_in_document {
             self.doc.remove_pending_image_waiter(node_id);
             self.doc.nodes[node_id].clear_image_data();
+        } else if self.doc.native_svg && is_svg_image(element) && *attr == local_name!("href") {
+            // Fall back to `xlink:href` after `href` is removed (or show nothing).
+            self.load_image(node_id);
         }
         if selection_changed {
             self.doc
@@ -1298,9 +1296,7 @@ impl<'doc> DocumentMutator<'doc> {
                 _ if has_custom_widget => {}
                 "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
                 "img" => self.eager_op_queue.push(SpecialOp::LoadImage(node_id)),
-                "image" | "feImage"
-                    if cfg!(feature = "svg-usvg") && element.name.ns == ns!(svg) =>
-                {
+                "image" | "feImage" if loads_svg_href(doc.native_svg, element) => {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
                 }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),
@@ -1514,15 +1510,15 @@ impl<'doc> DocumentMutator<'doc> {
         let Some(element) = self.doc.nodes[target_id].element_data() else {
             return;
         };
-        let is_html_img = element.is_html_img();
-        let raw_src = element.image_source_attr();
+        let fires_events = self.doc.image_fires_events(target_id);
+        let raw_src = element.image_source_attr(self.doc.native_svg);
         let has_src = raw_src.is_some();
         let Some(src) = raw_src
             .filter(|src| !src.is_empty())
             .and_then(|src| self.doc.resolve_url(src))
         else {
-            if is_html_img {
-                self.doc.nodes[target_id].clear_image_data();
+            if fires_events {
+                self.doc.clear_image(target_id);
                 if has_src {
                     let timestamp = self.doc.frame_time();
                     self.doc.queue_ua_event(
@@ -1539,19 +1535,8 @@ impl<'doc> DocumentMutator<'doc> {
         if let Some(cached_image) = self.doc.image_cache.get(src.as_str()) {
             #[cfg(feature = "tracing")]
             tracing::info!("Loading image {src} from cache");
-            let node = &mut self.doc.nodes[target_id];
-            node.element_data_mut().unwrap().special_data =
-                SpecialElementData::Image(Box::new(cached_image.clone()));
-            node.clear_layout_cache();
-            node.insert_damage(ALL_DAMAGE);
-            if is_html_img {
-                let timestamp = self.doc.frame_time();
-                self.doc.queue_ua_event(
-                    target_id,
-                    blitz_traits::events::DomEventData::Load,
-                    timestamp,
-                );
-            }
+            let image = cached_image.clone();
+            self.doc.apply_image_to_node(target_id, image);
             return;
         }
 
@@ -1722,6 +1707,24 @@ impl Drop for ViewportMut<'_> {
         let changes = DeviceChanges::from_viewports(&self.initial_viewport, &self.doc.viewport);
         self.doc.queue_device_changes(changes);
     }
+}
+
+/// Whether an SVG element's `href` is an image to load: `<image>` when the
+/// document renders inline SVG natively, else what usvg reads from the image cache.
+fn loads_svg_href(native_svg: bool, element: &ElementData) -> bool {
+    if native_svg {
+        is_svg_image(element)
+    } else {
+        cfg!(feature = "svg-usvg")
+            && element.name.ns == ns!(svg)
+            && matches!(&*element.name.local, "image" | "feImage")
+    }
+}
+
+/// An SVG `<image>`, which loads its `href` like an `<img>` loads its `src`
+/// when the document renders inline SVG natively.
+fn is_svg_image(element: &crate::node::ElementData) -> bool {
+    element.name.ns == markup5ever::ns!(svg) && element.name.local == local_name!("image")
 }
 
 #[cfg(test)]
