@@ -48,7 +48,7 @@ pub(crate) fn stylesheet_request(mut request: Request) -> Request {
 #[derive(Clone, Debug)]
 pub enum Resource {
     Image(ImageType, u32, u32, Arc<Vec<u8>>),
-    #[cfg(feature = "svg")]
+    #[cfg(feature = "svg-usvg")]
     Svg(ImageType, crate::node::SvgImageData),
     Css(DocumentStyleSheet),
     /// Stylesheet loaded for an `@import` rule, to be attached to the rule on the document thread
@@ -557,7 +557,7 @@ impl NetHandler for ResourceHandler<DocumentSrcHandler> {
 pub struct ImageHandler {
     kind: ImageType,
     /// The document's font context, which SVG text uses
-    #[cfg_attr(not(feature = "svg"), allow(dead_code))]
+    #[cfg_attr(not(feature = "svg-usvg"), allow(dead_code))]
     font_ctx: Arc<Mutex<FontContext>>,
 }
 impl ImageHandler {
@@ -594,7 +594,7 @@ impl ImageHandler {
             Err(e) => e.to_string(),
         };
 
-        #[cfg(feature = "svg")]
+        #[cfg(feature = "svg-usvg")]
         let svg_err = {
             use crate::util::parse_svg;
             match parse_svg(&bytes, &self.font_ctx, None) {
@@ -602,7 +602,7 @@ impl ImageHandler {
                 Err(e) => e.to_string(),
             }
         };
-        #[cfg(not(feature = "svg"))]
+        #[cfg(not(feature = "svg-usvg"))]
         let svg_err = "svg feature disabled";
 
         Err(format!(
