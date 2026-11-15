@@ -39,7 +39,7 @@ pub fn decode_font_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
     }
 }
 
-#[cfg(feature = "svg")]
+#[cfg(feature = "svg-usvg")]
 use std::sync::{Arc, Mutex};
 
 /// Which kind of CSS image layer list (`background-image` or `mask-image`) to
@@ -159,7 +159,7 @@ pub fn walk_tree(indent: usize, node: &Node) {
 /// Either way usvg never reads a local file.
 ///
 /// Text uses the fonts of `font_ctx`, the document's font context.
-#[cfg(feature = "svg")]
+#[cfg(feature = "svg-usvg")]
 pub(crate) fn parse_svg(
     source: &[u8],
     font_ctx: &Mutex<parley::FontContext>,
@@ -182,7 +182,7 @@ pub(crate) fn parse_svg(
 }
 
 /// A loaded image as an image usvg can render
-#[cfg(feature = "svg")]
+#[cfg(feature = "svg-usvg")]
 fn svg_image_kind(image: &crate::node::ImageData) -> Option<usvg::ImageKind> {
     use crate::node::ImageData;
     match image {
@@ -196,7 +196,7 @@ fn svg_image_kind(image: &crate::node::ImageData) -> Option<usvg::ImageKind> {
     }
 }
 
-#[cfg(feature = "svg")]
+#[cfg(feature = "svg-usvg")]
 fn encode_png(image: &crate::node::RasterImageData) -> Option<Vec<u8>> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
@@ -223,7 +223,7 @@ impl ToColorColor for AbsoluteColor {
     }
 }
 
-#[cfg(all(test, feature = "svg"))]
+#[cfg(all(test, feature = "svg-usvg"))]
 mod svg_tests {
     use super::parse_svg;
 
