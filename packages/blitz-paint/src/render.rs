@@ -1412,6 +1412,12 @@ impl ElementCx<'_, '_> {
 
     fn draw_image(&self, scene: &mut impl PaintScene) {
         if let Some(image) = self.element.raster_image_data() {
+            // An element can carry image data for its intrinsic size alone, with no
+            // pixel buffer, because the embedder paints its pixels itself (a video
+            // frame, for one). Such data has nothing to draw.
+            if image.data.is_empty() {
+                return;
+            }
             let content_box = self.frame.content_box();
             if content_box.width() <= 0.0 || content_box.height() <= 0.0 {
                 return;
