@@ -753,19 +753,31 @@ pub(crate) fn handle_click(
                         }
                     }
                 }
-                // Clicking labels triggers click, and possibly input event, of associated input
                 local_name!("label") => {
                     if let Some(target_node_id) =
                         doc.label_bound_input_element(node_id).map(|n| n.id)
                     {
-                        // Apply default click event action for target node
+                        let mut current = Some(target);
+                        while let Some(id) = current
+                            && id != node_id
+                        {
+                            if id == target_node_id
+                                || doc.nodes[id]
+                                    .element_data()
+                                    .is_some_and(|el| el.is_interactive())
+                            {
+                                break 'matched;
+                            }
+                            current = doc.nodes[id].parent;
+                        }
+
                         let target_node = doc.get_node_mut(target_node_id).unwrap();
-                        let disabled = target_node
-                            .element_data()
-                            .is_some_and(|el| el.has_attr(local_name!("disabled")));
                         let syn_event = target_node.synthetic_click_event_data(event.mods);
                         handle_click(doc, target_node_id, &syn_event, timestamp);
-                        if !disabled {
+                        let target_node = &doc.nodes[target_node_id];
+                        if target_node.is_focussable()
+                            && !target_node.element_state().contains(ElementState::DISABLED)
+                        {
                             doc.set_focus_to_at(target_node_id, timestamp);
                         }
                         break 'matched;
