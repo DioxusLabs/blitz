@@ -1,7 +1,8 @@
 //! Blitz's use of the `parley_web` offset map: the parts that depend on Blitz's box tree
 //! and Stylo. The collapsing and mapping themselves are tested in `parley_web`.
 
-use blitz_dom::node::TextLayout;
+use blitz_dom::text::InlineText as _;
+use blitz_dom::text::parley::TextLayout;
 use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::node_id::NodeId;
@@ -30,6 +31,7 @@ fn inline_layout(doc: &HtmlDocument) -> &TextLayout {
         .unwrap()
         .inline_layout_data
         .as_deref()
+        .map(|layout| &layout.backend)
         .unwrap()
 }
 
@@ -63,8 +65,8 @@ fn list_marker_text_comes_first() {
     let [node] = text_nodes(&doc)[..] else {
         panic!()
     };
-    let marker_len = layout.text.len() - 1;
-    assert!(marker_len > 0, "{:?}", layout.text);
+    let marker_len = layout.text().len() - 1;
+    assert!(marker_len > 0, "{:?}", layout.text());
     assert_eq!(
         layout_offsets(layout, node, 1),
         [marker_len, marker_len + 1]
@@ -79,7 +81,7 @@ fn display_contents_collapses_to_its_own_space() {
          <img id=i style='width:1px;height:1px'></div>",
     );
     let layout = inline_layout(&doc);
-    assert_eq!(layout.text, "ａ\u{3000}\u{FFFC}");
+    assert_eq!(layout.text(), "ａ\u{3000}\u{FFFC}");
     let img = doc.query_selector("#i").unwrap().unwrap();
     assert_eq!(layout.offset_map.layout_range(img), Some(6..9));
 }
@@ -92,6 +94,6 @@ fn stylo_text_transform_conversion() {
     let [node] = text_nodes(&doc)[..] else {
         panic!()
     };
-    assert_eq!(layout.text, "ＡＳＳＢ");
+    assert_eq!(layout.text(), "ＡＳＳＢ");
     assert_eq!(layout_offsets(layout, node, 4), [0, 3, 9, 9, 12]);
 }
