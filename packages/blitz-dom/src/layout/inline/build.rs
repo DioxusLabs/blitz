@@ -1,432 +1,149 @@
-use blitz_traits::node_id::NodeId;
+//! Walking the DOM of an inline formatting context into a text backend's builder.
+
 use markup5ever::local_name;
-use parley::{
-    FloatedBox, FontContext, InlineBox, LayoutContext, StyleRunBuilder, WhiteSpaceCollapse,
-};
-use style::{
-    computed_values::position::T as PositionProperty,
-    values::{
-        computed::{Display, Float},
-        specified::box_::{DisplayInside, DisplayOutside},
-    },
-};
+use style::properties::ComputedValues;
+use style::values::computed::Display;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use stylo_taffy::CopyStyleGetters;
 
-use crate::{
-    NodeData,
-    layout::list::BULLET_FONT_FAMILY,
-    layout::replaced::is_inline_box_element,
-    node::{
-        InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout, ListItemLayoutPosition, Marker,
-        TextBrush, TextLayout,
-    },
-    stylo_to_parley,
-};
-use parley_css_text::{CaseTransform, TextTransformer, WhiteSpace, WhiteSpaceCollapser};
+use crate::layout::replaced::is_inline_box_element;
+use crate::node::{ListItemLayout, ListItemLayoutPosition};
+use crate::text::{InlineBoxKind, InlineBuilder, SpanKind};
+use crate::{Node, NodeData, NodeTree};
 
-pub(crate) fn build_inline_layout_into(
-    nodes: &crate::NodeTree,
-    layout_ctx: &mut LayoutContext<TextBrush>,
-    font_ctx: &mut FontContext,
-    text_layout: &mut TextLayout,
-    scale: f32,
-    inline_context_root_node_id: NodeId,
+/// Pushes the content of the inline formatting context rooted at `root` into `builder`: the
+/// marker of a list item whose marker is inside it, then its `::before`, its children and its
+/// `::after`, in tree order.
+pub(crate) fn push_inline_content<B: InlineBuilder>(
+    nodes: &NodeTree,
+    root: &Node,
+    builder: &mut B,
 ) {
-    // Get the inline context's root node's text styles
-    let root_node = &nodes[inline_context_root_node_id];
-    let root_node_style = root_node.primary_styles().or_else(|| {
-        root_node
-            .parent
-            .and_then(|parent_id| nodes[parent_id].primary_styles())
+    // An anonymous block has no style of its own: its text is set in the box around it.
+    let root_style = root.primary_styles().or_else(|| {
+        root.parent
+            .and_then(|parent| nodes[parent].primary_styles())
     });
 
-    let parley_style = root_node_style
-        .as_ref()
-        .map(|s| stylo_to_parley::style(inline_context_root_node_id, s))
-        .unwrap_or_else(|| parley::TextStyle {
-            white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..Default::default()
-        });
-
-    // Create a parley style run builder
-    let mut builder = layout_ctx.style_run_builder(font_ctx, scale, true);
-    let root_style_index = builder.push_style(parley_style, None);
-    let root_span = StyleSpan {
-        index: root_style_index,
-        parent: None,
-    };
-    if let Some(style) = root_node_style.as_deref() {
-        builder.set_base_direction(stylo_to_parley::base_direction(
-            style.clone_direction(),
-            style.clone_unicode_bidi(),
-        ));
-    }
-
-    let mut collapser = WhiteSpaceCollapser::with_text(std::mem::take(&mut text_layout.text));
-    let root_white_space = white_space(root_node_style.as_deref().map(|style| &**style));
-
-    let text_transform = root_node_style
-        .as_deref()
-        .map(|s| stylo_to_parley::case_transform(s))
-        .unwrap_or(CaseTransform::NONE);
-
-    // Render position-inside list items
     if let Some(ListItemLayout {
         marker,
         position: ListItemLayoutPosition::Inside,
         ..
-    }) = root_node
+    }) = root
         .element_data()
-        .and_then(|el| el.list_item_data.as_deref())
+        .and_then(|element| element.list_item_data.as_deref())
     {
-        match marker {
-            // Bullet glyphs live in the bundled bullet font. The position-outside
-            // path already asks for it; without the same span here a marker like
-            // disclosure-closed (U+25B8) falls back to the element's own font and
-            // renders as a missing glyph.
-            Marker::Char(char) => {
-                let marker_style_index = builder.push_modified_style(
-                    root_style_index,
-                    None,
-                    [parley::StyleProperty::FontFamily(BULLET_FONT_FAMILY.into())],
-                );
-                collapser.push_generated(
-                    &mut builder,
-                    marker_style_index,
-                    None,
-                    inline_context_root_node_id,
-                    &format!("{char} "),
-                    root_white_space,
-                );
-            }
-            Marker::String(str) => collapser.push_generated(
-                &mut builder,
-                root_style_index,
-                None,
-                inline_context_root_node_id,
-                str,
-                root_white_space,
-            ),
-        }
-    };
-    // The marker is a separate box, so words in the content don't continue from it.
-    let mut text_transformer = TextTransformer::default();
-    text_transformer.word_break(collapser.text().len());
-    let boxes = &mut text_layout.boxes;
-    boxes.clear();
-
-    if let Some(before_id) = root_node.before() {
-        build_inline_layout_recursive(
-            &mut builder,
-            boxes,
-            &mut collapser,
-            &mut text_transformer,
-            nodes,
-            before_id,
-            root_span,
-            &text_transform,
-        );
+        builder.push_marker(marker);
     }
-    for child_id in root_node.children.iter().copied() {
-        build_inline_layout_recursive(
-            &mut builder,
-            boxes,
-            &mut collapser,
-            &mut text_transformer,
-            nodes,
-            child_id,
-            root_span,
-            &text_transform,
-        );
-    }
-    if let Some(after_id) = root_node.after() {
-        build_inline_layout_recursive(
-            &mut builder,
-            boxes,
-            &mut collapser,
-            &mut text_transformer,
-            nodes,
-            after_id,
-            root_span,
-            &text_transform,
-        );
-    }
+    let walk = Walk { nodes };
+    walk.children_and_pseudos(builder, root, root_style.as_deref().map(|style| &**style));
+}
 
-    let (text, offset_map) = collapser.finish();
-    builder.build_into(&mut text_layout.layout, &text);
-    text_layout.text = text;
-    text_layout.offset_map = offset_map;
-    return;
+/// The walk of an inline formatting context's DOM.
+struct Walk<'a> {
+    nodes: &'a NodeTree,
+}
 
-    #[derive(Clone, Copy)]
-    struct StyleSpan {
-        index: u16,
-        parent: Option<u16>,
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn build_inline_layout_recursive(
-        builder: &mut StyleRunBuilder<TextBrush>,
-        boxes: &mut Vec<InlineLayoutBox>,
-        collapser: &mut WhiteSpaceCollapser<NodeId>,
-        text_transformer: &mut TextTransformer,
-        nodes: &crate::NodeTree,
-        node_id: NodeId,
-        parent_span: StyleSpan,
-        parent_text_transform: &CaseTransform,
+impl Walk<'_> {
+    /// Pushes `parent`'s `::before`, children and `::after`, whose text is set in `style`.
+    fn children_and_pseudos<B: InlineBuilder>(
+        &self,
+        builder: &mut B,
+        parent: &Node,
+        style: Option<&ComputedValues>,
     ) {
-        let node = &nodes[node_id];
+        if let Some(before) = parent.before() {
+            self.node(builder, &self.nodes[before], style);
+        }
+        for &child in &parent.children {
+            self.node(builder, &self.nodes[child], style);
+        }
+        if let Some(after) = parent.after() {
+            self.node(builder, &self.nodes[after], style);
+        }
+    }
 
-        let style = node.primary_styles();
-        let style = style.as_ref();
-
-        let text_transform = style
-            .map(|s| stylo_to_parley::case_transform(s))
-            .unwrap_or(CaseTransform::NONE);
-
-        match &node.data {
-            NodeData::Element(element_data) | NodeData::AnonymousBlock(element_data) => {
-                // if the input type is hidden, hide it
-                if *element_data.name.local == *"input" {
-                    if let Some("hidden") = element_data.attr(local_name!("type")) {
-                        return;
-                    }
-                }
-
-                let display = node.display_style().unwrap_or(Display::inline());
-                let tag_name = &element_data.name.local;
-                match (display.outside(), display.inside()) {
-                    (DisplayOutside::None, DisplayInside::None) => {
-                        // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                    }
-                    (DisplayOutside::None, DisplayInside::Contents) => {
-                        let child_span = style.map_or(parent_span, |s| StyleSpan {
-                            index: builder.push_modified_style(
-                                parent_span.index,
-                                parent_span.parent,
-                                [
-                                    parley::StyleProperty::WhiteSpaceCollapse(
-                                        stylo_to_parley::white_space_collapse(
-                                            s.clone_white_space_collapse(),
-                                        ),
-                                    ),
-                                    parley::StyleProperty::TextWrapMode(
-                                        stylo_to_parley::text_wrap_mode(s.clone_text_wrap_mode()),
-                                    ),
-                                    parley::StyleProperty::CollapsedSpace(
-                                        stylo_to_parley::collapsed_space(s.clone_text_transform()),
-                                    ),
-                                ],
-                            ),
-                            parent: parent_span.parent,
-                        });
-                        if let Some(before_id) = node.before() {
-                            build_inline_layout_recursive(
-                                builder,
-                                boxes,
-                                collapser,
-                                text_transformer,
-                                nodes,
-                                before_id,
-                                child_span,
-                                &text_transform,
-                            );
-                        }
-                        for child_id in node.children.iter().copied() {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                            build_inline_layout_recursive(
-                                builder,
-                                boxes,
-                                collapser,
-                                text_transformer,
-                                nodes,
-                                child_id,
-                                child_span,
-                                &text_transform,
-                            );
-                        }
-                        if let Some(after_id) = node.after() {
-                            build_inline_layout_recursive(
-                                builder,
-                                boxes,
-                                collapser,
-                                text_transformer,
-                                nodes,
-                                after_id,
-                                child_span,
-                                &text_transform,
-                            );
-                        }
-                    }
-                    (DisplayOutside::Inline, DisplayInside::Flow)
-                        if !is_inline_box_element(tag_name) =>
-                    {
-                        if *tag_name == local_name!("br") {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                            // TODO: update span id for br spans
-                            collapser.push_line_break(builder, parent_span.index, node_id);
-                            text_transformer.word_break(collapser.text().len());
-                        } else if node.before().is_some()
-                            || !node.children.is_empty()
-                            || node.after().is_some()
-                        {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                            let style = node
-                                .primary_styles()
-                                .map(|s| stylo_to_parley::style(node.id, &s))
-                                .unwrap_or_else(|| parley::TextStyle {
-                                    white_space_collapse: WhiteSpaceCollapse::Collapse,
-                                    ..Default::default()
-                                });
-
-                            let style_index = builder.push_style(style, Some(parent_span.index));
-                            let child_span = StyleSpan {
-                                index: style_index,
-                                parent: Some(parent_span.index),
-                            };
-
-                            if let Some(before_id) = node.before() {
-                                build_inline_layout_recursive(
-                                    builder,
-                                    boxes,
-                                    collapser,
-                                    text_transformer,
-                                    nodes,
-                                    before_id,
-                                    child_span,
-                                    &text_transform,
-                                );
-                            }
-
-                            for child_id in node.children.iter().copied() {
-                                build_inline_layout_recursive(
-                                    builder,
-                                    boxes,
-                                    collapser,
-                                    text_transformer,
-                                    nodes,
-                                    child_id,
-                                    child_span,
-                                    &text_transform,
-                                );
-                            }
-                            if let Some(after_id) = node.after() {
-                                build_inline_layout_recursive(
-                                    builder,
-                                    boxes,
-                                    collapser,
-                                    text_transformer,
-                                    nodes,
-                                    after_id,
-                                    child_span,
-                                    &text_transform,
-                                );
-                            }
-                        }
-                    }
-                    (_, _) => {
-                        let position = style
-                            .map(|s| s.clone_position())
-                            .unwrap_or(PositionProperty::Static);
-                        let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
-                        let (kind, text_index) = if position.is_absolutely_positioned() {
-                            (
-                                InlineLayoutBoxKind::Absolute,
-                                collapser.push_out_of_flow_box(node_id),
-                            )
-                        } else if cfg!(feature = "floats") && float.is_floating() {
-                            let text_index = collapser.push_out_of_flow_box(node_id);
-                            builder.push_floated_box(FloatedBox {
-                                id: node_id.as_u64(),
-                                index: text_index,
-                            });
-                            (InlineLayoutBoxKind::Floated, text_index)
-                        } else {
-                            let text_index = collapser.push_inline_box(
-                                builder,
-                                parent_span.index,
-                                node_id,
-                                InlineBox {
-                                    id: node_id.as_u64(),
-                                    index: 0,
-                                    width: 0.0,
-                                    height: 0.0,
-                                    baseline: None,
-                                    vertical_align: style
-                                        .map(|s| stylo_to_parley::vertical_align(s))
-                                        .unwrap_or_default(),
-                                },
-                            );
-                            text_transformer.word_break(collapser.text().len());
-                            (InlineLayoutBoxKind::Inline, text_index)
-                        };
-                        boxes.push(InlineLayoutBox {
-                            node_id,
-                            text_index,
-                            kind,
-                        });
-                    }
-                };
-            }
+    /// Pushes `node`, whose text is set in its parent's `parent_style`.
+    fn node<B: InlineBuilder>(
+        &self,
+        builder: &mut B,
+        node: &Node,
+        parent_style: Option<&ComputedValues>,
+    ) {
+        let element = match &node.data {
+            NodeData::Element(element) | NodeData::AnonymousBlock(element) => element,
             NodeData::Text(data) => {
-                // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                // dbg!(&data.content);
-
-                let (text, changes) = text_transformer.transform(
-                    &data.content,
-                    parent_text_transform,
-                    collapser.text(),
-                    collapser.has_pending_whitespace(),
-                );
-                let white_space = white_space(text_style(nodes, node_id).as_deref());
-                collapser.push_text(
-                    builder,
-                    parent_span.index,
-                    parent_span.parent,
-                    node_id,
-                    &data.content,
-                    text,
-                    changes,
-                    white_space,
-                );
+                builder.push_text(node, &data.content, parent_style);
+                return;
             }
-            NodeData::Comment { .. } => {
-                // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-            }
-            NodeData::Document(_) => unreachable!(),
-        }
-    }
-}
-
-/// The styles that apply to the text node `node_id`: those of its nearest styled ancestor.
-fn text_style(
-    nodes: &crate::NodeTree,
-    node_id: NodeId,
-) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
-    let mut parent = nodes[node_id].parent;
-    while let Some(id) = parent {
-        if let Some(style) = nodes[id].primary_styles() {
-            return Some(style.clone());
-        }
-        parent = nodes[id].parent;
-    }
-    None
-}
-
-fn white_space(style: Option<&style::properties::ComputedValues>) -> WhiteSpace {
-    let Some(style) = style else {
-        return WhiteSpace {
-            collapse: WhiteSpaceCollapse::Collapse,
-            collapsed_space: " ",
-            wrap: true,
+            NodeData::Comment { .. } | NodeData::Document(_) => return,
         };
-    };
-    WhiteSpace {
-        collapse: stylo_to_parley::white_space_collapse(style.clone_white_space_collapse()),
-        collapsed_space: match stylo_to_parley::collapsed_space(style.clone_text_transform()) {
-            parley::CollapsedSpace::IdeographicSpace => "\u{3000}",
-            parley::CollapsedSpace::Space => " ",
-        },
-        wrap: style.clone_text_wrap_mode() == stylo_to_parley::stylo::TextWrapMode::Wrap,
+        if *element.name.local == *"input" && element.attr(local_name!("type")) == Some("hidden") {
+            return;
+        }
+        let Some(style) = node.primary_styles() else {
+            return;
+        };
+        let display = node.display_style().unwrap_or(Display::inline());
+        match (display.outside(), display.inside()) {
+            (DisplayOutside::None, DisplayInside::None) => {}
+            // No box, but its children inherit from it.
+            (DisplayOutside::None, DisplayInside::Contents) => {
+                builder.push_span(node, &style, SpanKind::Contents);
+                self.children_and_pseudos(builder, node, Some(&**style));
+                builder.pop_span(SpanKind::Contents);
+            }
+            _ if style.clone_position().is_absolutely_positioned() => {
+                builder.push_inline_box(node, &style, InlineBoxKind::Absolute);
+            }
+            (DisplayOutside::Inline, DisplayInside::Flow) => {
+                let tag = &element.name.local;
+                if is_inline_box_element(tag) {
+                    builder.push_inline_box(node, &style, InlineBoxKind::Atomic);
+                } else if *tag == local_name!("br") {
+                    builder.push_line_break(node, &style);
+                } else if *tag == local_name!("wbr") {
+                    builder.push_break_opportunity(node);
+                } else {
+                    let kind = if *tag == local_name!("ruby") {
+                        SpanKind::Ruby
+                    } else if *tag == local_name!("rt") {
+                        SpanKind::Annotation {
+                            in_container: node.parent.is_some_and(|parent| {
+                                self.nodes[parent]
+                                    .data
+                                    .is_element_with_tag_name(&local_name!("rtc"))
+                            }),
+                        }
+                    } else if *tag == local_name!("rtc") {
+                        // An annotation container is the annotation itself where it holds no
+                        // `<rt>`; one that does is transparent, each `<rt>` an annotation.
+                        let holds_annotation = node.children.iter().any(|&child| {
+                            self.nodes[child]
+                                .data
+                                .is_element_with_tag_name(&local_name!("rt"))
+                        });
+                        if holds_annotation {
+                            SpanKind::AnnotationContainer
+                        } else {
+                            SpanKind::Annotation {
+                                in_container: false,
+                            }
+                        }
+                    } else {
+                        SpanKind::Span
+                    };
+                    builder.push_span(node, &style, kind);
+                    self.children_and_pseudos(builder, node, Some(&**style));
+                    builder.pop_span(kind);
+                }
+            }
+            _ if style.clone_float().is_floating() => {
+                builder.push_inline_box(node, &style, InlineBoxKind::Float);
+            }
+            _ => {
+                builder.push_inline_box(node, &style, InlineBoxKind::Atomic);
+            }
+        }
     }
 }

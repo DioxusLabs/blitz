@@ -5,13 +5,12 @@
 //! occurred since the last resolve.
 
 use std::hash::BuildHasher;
-use std::sync::{Arc, Mutex};
 
 use bitflags::bitflags;
 use blitz_traits::shell::{ColorScheme, Viewport};
-use parley::FontContext;
 use selectors::matching::QuirksMode;
 use style::device::Device;
+use style::device::servo::FontMetricsProvider;
 use style::device::servo::MediaData;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
@@ -20,8 +19,6 @@ use style::queries::values::{
     PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
 };
 use style::servo::media_features::PointerCapabilities;
-
-use crate::font_metrics::BlitzFontMetricsProvider;
 
 bitflags! {
     /// The set of changes to the [`Device`] that have accumulated since the
@@ -67,11 +64,11 @@ impl DeviceChanges {
 pub(crate) fn make_device(
     viewport: &Viewport,
     media_type: MediaType,
-    font_ctx: Arc<Mutex<FontContext>>,
+    font_metrics_provider: Box<dyn FontMetricsProvider>,
 ) -> Device {
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
-        Box::new(BlitzFontMetricsProvider { font_ctx }),
+        font_metrics_provider,
         "Submit Query".into(),
         document_random_hasher_key(),
         make_media_data(viewport, media_type),
