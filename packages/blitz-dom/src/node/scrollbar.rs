@@ -6,25 +6,8 @@ use blitz_traits::node_id::NodeId;
 use kurbo::Rect as KurboRect;
 use stylo_taffy::CopyStyleGetters;
 use taffy::AbsoluteAxis;
-use web_time::Duration;
 
 use super::Node;
-
-/// How long overlay scrollbars stay fully opaque after their last activity
-/// (a scroll, or the pointer leaving the thumb), and how long the fade-out
-/// takes. Chromium's overlay values.
-pub(crate) const FADE_DELAY: Duration = Duration::from_millis(500);
-pub(crate) const FADE_DURATION: Duration = Duration::from_millis(200);
-
-/// Overlay scrollbar opacity as a function of time since the scroll
-/// container's last scrollbar activity: fully opaque through the fade
-/// delay, then fading linearly to hidden.
-pub(crate) fn opacity_at(elapsed: Duration) -> f32 {
-    match elapsed.checked_sub(FADE_DELAY) {
-        None => 1.0,
-        Some(fading) => 1.0 - (fading.as_secs_f32() / FADE_DURATION.as_secs_f32()).min(1.0),
-    }
-}
 
 /// A specific scrollbar: one axis of one scroll container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,44 +178,5 @@ impl Node {
             return 0.0;
         }
         scroll_extent / track_play
-    }
-
-    /// The scrollbar thumb containing the given point (in this node's
-    /// border-box coordinates), if any. The `scrollbars` feature's single
-    /// behavioral gate: returning `None` keeps unpainted thumbs from ever
-    /// claiming pointer events.
-    pub(crate) fn scrollbar_at_local(&self, x: f64, y: f64) -> Option<ScrollbarRef> {
-        if !cfg!(feature = "scrollbars") {
-            return None;
-        }
-        for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
-            if !self.wants_scrollbar(axis) {
-                continue;
-            }
-            if let Some(thumb) = self.scrollbar_thumb(axis)
-                && thumb.contains(kurbo::Point::new(x, y))
-            {
-                return Some(ScrollbarRef {
-                    node_id: self.id,
-                    axis,
-                });
-            }
-        }
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn opacity_holds_through_the_fade_delay_then_fades_out() {
-        assert_eq!(opacity_at(Duration::ZERO), 1.0);
-        assert_eq!(opacity_at(FADE_DELAY), 1.0);
-        let mid_fade = opacity_at(FADE_DELAY + FADE_DURATION / 2);
-        assert!((mid_fade - 0.5).abs() < 0.01, "got {mid_fade}");
-        assert_eq!(opacity_at(FADE_DELAY + FADE_DURATION), 0.0);
-        assert_eq!(opacity_at(Duration::from_secs(3600)), 0.0);
     }
 }

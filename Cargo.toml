@@ -1,34 +1,11 @@
 [workspace]
 members = [
-    "packages/accesskit_xplat",
-    "packages/debug_timer",
     "packages/blitz-traits",
     "packages/blitz-dom",
     "packages/blitz-html",
-    "packages/blitz-net",
-    "packages/blitz-paint",
-    "packages/blitz-vibey-script",
-    "packages/blitz-shell",
-    "packages/blitz-vibey-cdp-server",
-    "packages/blitz",
     "packages/stylo_taffy",
-    "packages/dioxus-native",
-    "packages/dioxus-native-dom",
-    "packages/blitz-test-harness",
-    "packages/parley_code_editor",
-    "apps/browser",
-    "apps/browser/persistence",
-    "apps/readme",
-    "wpt/runner",
-    "tests/blitz-tests",
-    "examples/counter",
-    "examples/transparent",
-    "examples/seven_guis",
-    "examples/todomvc",
-    "examples/wgpu_texture",
-    "examples/wasm_hello",
+    "packages/debug_timer",
 ]
-exclude = ["sites"]
 resolver = "2"
 
 [workspace.package]
@@ -40,23 +17,12 @@ edition = "2024"
 rust-version = "1.91.0"
 
 [workspace.dependencies]
-# Blitz dependencies(in-repo)
-blitz = { version = "=0.3.0-beta.6", path = "./packages/blitz" }
+# In-repo crates that remain after the mail-render trim.
 blitz-dom = { version = "=0.3.0-beta.6", path = "./packages/blitz-dom", default-features = false }
 blitz-html = { version = "=0.3.0-beta.6", path = "./packages/blitz-html", default-features = false }
-blitz-net = { version = "=0.3.0-beta.6", path = "./packages/blitz-net", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.6", path = "./packages/blitz-paint", default-features = false }
-blitz-vibey-script = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-script", default-features = false }
-blitz-shell = { version = "=0.3.0-beta.6", path = "./packages/blitz-shell", default-features = false }
-blitz-vibey-cdp-server = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-cdp-server", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.6", path = "./packages/blitz-traits", default-features = false }
 stylo_taffy = { version = "=0.3.0-beta.6", path = "./packages/stylo_taffy", default-features = false }
-dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
-dioxus-native-dom = { version = "0.7.0", path = "./packages/dioxus-native-dom", default-features = false }
 debug_timer = { version = "0.1.2", path = "./packages/debug_timer" }
-accesskit_xplat = { version = "0.2", path = "./packages/accesskit_xplat", default-features = false }
-browser-persistence = { path = "./apps/browser/persistence" }
-blitz-test-harness = { path = "./packages/blitz-test-harness" }
 
 # Servo dependencies
 style = { version = "0.24.0", package = "stylo" }
@@ -243,63 +209,6 @@ opt-level = 3
 opt-level = 3
 [profile.tiny.package.skrifa]
 opt-level = 3
-
-# This is a "virtual package"
-# It is not meant to be published, but is used so "cargo run --example XYZ" works properly
-[package]
-name = "blitz-examples"
-version = "0.0.1"
-authors = ["Jonathan Kelley"]
-edition = "2024"
-description = "Top level crate for Blitz"
-license = "MIT OR Apache-2.0"
-keywords = ["dom", "ui", "gui", "react", "wasm"]
-rust-version = "1.91.0"
-publish = false
-
-[features]
-log-times = ["log-frame-times", "log-phase-times"]
-log-frame-times = ["dioxus-native/log-frame-times"]
-log-phase-times = ["dioxus-native/log-phase-times"]
-
-[dev-dependencies]
-anyrender = { workspace = true }
-anyrender_vello = { workspace = true }
-anyrender_vello_cpu = { workspace = true, features = ["multithreading"] }
-anyrender_vello_gpu = { workspace = true }
-blitz-dom = { workspace = true, features = ["default"] }
-blitz-html = { workspace = true }
-blitz-traits = { workspace = true }
-blitz-paint = { workspace = true }
-blitz-shell = { workspace = true }
-blitz-net = { workspace = true }
-blitz-vibey-script = { workspace = true }
-blitz = { workspace = true, features = ["net"] }
-dioxus-native = { workspace = true, features = [
-    "vello-gpu",
-    "floats",
-    "svg",
-    "prelude",
-    "data-uri",
-    "net",
-    "html",
-] }
-euclid = { workspace = true }
-url = { workspace = true }
-reqwest = { workspace = true }
-tokio = { workspace = true, features = ["macros"] }
-image = { workspace = true }
-png = { workspace = true }
-rand = "0.9"
-peniko = { workspace = true }
-color = { workspace = true }
-env_logger = "0.11"
-tracing-subscriber = "0.3"
-vello = "0.12"
-vello_cpu = "0.4"
-vello_gpu = "0.4"
-wgpu = { workspace = true }
-wgpu_context = { workspace = true }
 
 # [patch.crates-io]
 # anyrender = { path = "../anyrender/crates/anyrender" }

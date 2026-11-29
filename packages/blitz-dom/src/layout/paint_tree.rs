@@ -466,11 +466,9 @@ impl Node {
             || !matches!(box_style.overflow_x, Overflow::Visible)
             || !matches!(box_style.overflow_y, Overflow::Visible)
             || box_style.slow_clone_contain().contains(Contain::PAINT)
-            || self.element_data().is_some_and(|e| {
-                e.raster_image_data().is_some()
-                    || e.sub_doc_data().is_some()
-                    || e.text_input_data().is_some()
-            })
+            || self
+                .element_data()
+                .is_some_and(|e| e.raster_image_data().is_some() || e.text_input_data().is_some())
     }
 
     /// Whether this is a `position: relative` or `sticky` box.

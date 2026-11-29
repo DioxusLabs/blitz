@@ -3,10 +3,6 @@
 //!
 //! <https://drafts.csswg.org/css-text/#text-transform-property>
 
-#[cfg(feature = "text-transform-icu")]
-use icu_casemap::options::{LeadingAdjustment, TitlecaseOptions, TrailingCase};
-#[cfg(feature = "text-transform-icu")]
-use icu_casemap::{CaseMapper, CaseMapperBorrowed, TitlecaseMapper, TitlecaseMapperBorrowed};
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use icu_properties::{CodePointMapData, CodePointMapDataBorrowed};
@@ -17,13 +13,7 @@ use style::properties::ComputedValues;
 use style::values::computed::TextTransform;
 use style::values::specified::text::TextTransformCase;
 use stylo_taffy::CopyStyleGetters;
-#[cfg(feature = "text-transform-icu")]
-use writeable::Writeable;
 
-#[cfg(feature = "text-transform-icu")]
-const CASE_MAPPER: CaseMapperBorrowed<'static> = CaseMapper::new();
-#[cfg(feature = "text-transform-icu")]
-const TITLECASE_MAPPER: TitlecaseMapperBorrowed<'static> = TitlecaseMapper::new();
 const WORD_SEGMENTER: WordSegmenterBorrowed<'static> =
     WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
 const GENERAL_CATEGORY: CodePointMapDataBorrowed<'static, GeneralCategory> =
@@ -68,12 +58,6 @@ impl CaseTransform {
             white_space_collapse,
             lang,
         }
-    }
-
-    /// Whether the language has case mappings for ASCII characters that differ from the
-    /// default ones (`i` ↔ `İ` and `ı` ↔ `I`).
-    fn has_turkic_casing(&self) -> bool {
-        cfg!(feature = "text-transform-icu") && matches!(self.lang.language.as_str(), "tr" | "az")
     }
 }
 
@@ -142,10 +126,7 @@ impl TextTransformer {
         builder: &TreeBuilder<'_, B>,
     ) -> &'a str {
         let case = transform.text_transform.case();
-        if text.is_ascii()
-            && !transform.has_turkic_casing()
-            && !transform.text_transform.contains(TextTransform::FULL_WIDTH)
-        {
+        if text.is_ascii() && !transform.text_transform.contains(TextTransform::FULL_WIDTH) {
             match case {
                 TextTransformCase::Uppercase => {
                     return map_ascii(
@@ -402,25 +383,11 @@ impl<'a> OutputSink<'a> {
         self.buffer.push_str(s);
     }
 
-    #[cfg(feature = "text-transform-icu")]
-    fn write(&mut self, writeable: impl Writeable) {
-        // Writing to an `OutputSink` is infallible.
-        let _ = writeable.write_to(self);
-    }
-
     fn finish(self) -> &'a str {
         match self.unchanged_len {
             Some(len) => &self.original[..len],
             None => self.buffer,
         }
-    }
-}
-
-#[cfg(feature = "text-transform-icu")]
-impl std::fmt::Write for OutputSink<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.push_str(s);
-        Ok(())
     }
 }
 
@@ -468,34 +435,12 @@ fn capitalize(
     }
 }
 
-#[cfg(feature = "text-transform-icu")]
-fn uppercase(text: &str, lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
-    output.write(CASE_MAPPER.uppercase(text, lang));
-}
-
-#[cfg(feature = "text-transform-icu")]
-fn lowercase(text: &str, lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
-    output.write(CASE_MAPPER.lowercase(text, lang));
-}
-
-/// Titlecases the first character of `text`, which must start with a typographic letter unit,
-/// leaving the rest unchanged.
-#[cfg(feature = "text-transform-icu")]
-fn titlecase_segment(text: &str, lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
-    let mut options = TitlecaseOptions::default();
-    options.leading_adjustment = Some(LeadingAdjustment::None);
-    options.trailing_case = Some(TrailingCase::Unchanged);
-    output.write(TITLECASE_MAPPER.titlecase_segment(text, lang, options));
-}
-
-#[cfg(not(feature = "text-transform-icu"))]
 fn uppercase(text: &str, _lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
     for c in text.chars() {
         push_chars(output, c.to_uppercase());
     }
 }
 
-#[cfg(not(feature = "text-transform-icu"))]
 fn lowercase(text: &str, _lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
     // Only `str::to_lowercase` implements the context-sensitive final sigma rule.
     if text.contains('Σ') {
@@ -508,7 +453,6 @@ fn lowercase(text: &str, _lang: &LanguageIdentifier, output: &mut OutputSink<'_>
 }
 
 /// Approximates titlecasing with uppercasing, as the standard library has no titlecase mapping.
-#[cfg(not(feature = "text-transform-icu"))]
 fn titlecase_segment(text: &str, _lang: &LanguageIdentifier, output: &mut OutputSink<'_>) {
     let mut chars = text.chars();
     if let Some(first) = chars.next() {
@@ -517,7 +461,6 @@ fn titlecase_segment(text: &str, _lang: &LanguageIdentifier, output: &mut Output
     output.push_str(chars.as_str());
 }
 
-#[cfg(not(feature = "text-transform-icu"))]
 fn push_chars(output: &mut OutputSink<'_>, chars: impl Iterator<Item = char>) {
     for c in chars {
         output.push_str(c.encode_utf8(&mut [0; 4]));
@@ -602,14 +545,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "text-transform-icu")]
-    fn capitalize_uses_titlecase() {
-        assert_eq!(capitalize(&["ǆǆ"]), ["ǅǆ"]);
-        assert_eq!(capitalize(&["ßa"]), ["Ssa"]);
-        assert_eq!(capitalize(&["ᾳᾳ"]), ["ᾼᾳ"]);
-    }
-
-    #[test]
     fn capitalize_across_text_nodes() {
         assert_eq!(
             capitalize(&["hel", "lo ", "world"]),
@@ -670,15 +605,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "text-transform-icu")]
-    fn capitalize_language_sensitive() {
-        assert_eq!(
-            transform(TextTransform::CAPITALIZE, "nl", &["ijsland"]),
-            ["IJsland"]
-        );
-    }
-
-    #[test]
     fn unchanged_text_is_borrowed() {
         let cases = [
             (TextTransform::UPPERCASE, "ABC 123", true),
@@ -701,25 +627,6 @@ mod tests {
                 builder.push_text(" ");
             }
         });
-    }
-
-    #[test]
-    #[cfg(feature = "text-transform-icu")]
-    fn ascii_fast_path_matches_icu() {
-        let ascii: String = (0..128u8).map(char::from).collect();
-        for lang in ["und", "en", "lt", "nl", "el", "tr", "az"] {
-            let locale = LanguageIdentifier::try_from_str(lang).unwrap();
-            assert_eq!(
-                transform(TextTransform::UPPERCASE, lang, &[&ascii]),
-                [CASE_MAPPER.uppercase_to_string(&ascii, &locale)],
-                "{lang}"
-            );
-            assert_eq!(
-                transform(TextTransform::LOWERCASE, lang, &[&ascii]),
-                [CASE_MAPPER.lowercase_to_string(&ascii, &locale)],
-                "{lang}"
-            );
-        }
     }
 
     #[test]
@@ -962,20 +869,5 @@ mod tests {
             }
             assert_eq!(transformer.output.capacity(), 0);
         });
-    }
-
-    #[test]
-    #[cfg(feature = "text-transform-icu")]
-    fn uppercase_and_lowercase_language_sensitive() {
-        assert_eq!(transform(TextTransform::UPPERCASE, "tr", &["i"]), ["İ"]);
-        assert_eq!(transform(TextTransform::LOWERCASE, "tr", &["I"]), ["ı"]);
-        assert_eq!(
-            transform(TextTransform::LOWERCASE, "tr-Latn", &["I"]),
-            ["ı"]
-        );
-        assert_eq!(
-            transform(TextTransform::LOWERCASE, "tr-Cyrl", &["I"]),
-            ["i"]
-        );
     }
 }

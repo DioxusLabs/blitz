@@ -42,32 +42,6 @@ impl BaseDocument {
             return;
         }
 
-        // Process messages that have been sent to our message channel (e.g. loaded resource)
-        self.handle_messages();
-
-        // While render-blocking resources (e.g. stylesheets linked from the `<head>`) are
-        // still loading, don't resolve styles or layout (matching how browsers block
-        // rendering). Resolving styles before the document's stylesheets have loaded would
-        // give elements computed styles based on an incomplete cascade, and a later restyle
-        // (once the stylesheet loads) would treat those as genuine "before-change styles",
-        // spuriously starting CSS transitions from unstyled values. See issue #689.
-        //
-        // `handle_messages` above must still run so that loaded resources are ingested and
-        // this state can clear.
-        if self.has_pending_critical_resources() {
-            return;
-        }
-
-        self.resolve_scroll_animation();
-
-        // Drop scrollbar-activity entries whose fade-out has finished (also
-        // sheds entries for removed nodes).
-        {
-            use crate::node::scrollbar::{FADE_DELAY, FADE_DURATION};
-            self.scrollbar_activity
-                .retain(|_, last| last.elapsed() < FADE_DELAY + FADE_DURATION);
-        }
-
         let root_node_id = self.root_element().id;
         debug_timer!(timer, feature = "log-phase-times");
 
@@ -106,9 +80,6 @@ impl BaseDocument {
 
         // Next we resolve layout with the data resolved by stlist
         self.resolve_layout();
-        self.clamp_viewport_scroll();
-        self.clamp_scroll_animation();
-        self.check_resize_observers();
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 
@@ -129,42 +100,6 @@ impl BaseDocument {
         let doc_node_id = self.root_node().id;
         self.clear_damage_and_dirty_flags(doc_node_id);
         timer.record_time("c_damage");
-
-        // Re-resolve the hover node from the pointer position against the fresh
-        // layout. This must run *after* the damage/dirty flags are cleared
-        // above, so that the restyle hint and ancestor `dirty_descendants`
-        // flags set by any resulting hover change survive into the next resolve
-        // pass (the clearing loop would otherwise wipe them). Any resulting
-        // restyle is picked up on the next resolve pass; a redraw is requested
-        // if the hovered node actually changes.
-        self.refresh_hover();
-
-        let mut subdoc_is_animating = false;
-        for &node_id in &self.sub_document_nodes {
-            let node = &mut self.nodes[node_id];
-            let size = node.final_layout().size;
-            if let Some(mut sub_doc) = node.subdoc_mut().map(|doc| doc.inner_mut()) {
-                // Set viewport
-                // viewport_mut handles change detection. So we just unconditionally set the values;
-                let mut sub_viewport = sub_doc.viewport_mut();
-                sub_viewport.hidpi_scale = self.viewport.hidpi_scale;
-                sub_viewport.zoom = self.viewport.zoom;
-                sub_viewport.color_scheme = self.viewport.color_scheme;
-
-                let viewport_scale = self.viewport.scale();
-                sub_viewport.window_size = (
-                    (size.width * viewport_scale) as u32,
-                    (size.height * viewport_scale) as u32,
-                );
-                drop(sub_viewport);
-
-                sub_doc.resolve(current_time_for_animations);
-
-                subdoc_is_animating |= sub_doc.is_animating();
-            }
-        }
-        self.subdoc_is_animating = subdoc_is_animating;
-        timer.record_time("subdocs");
 
         timer.print_times(&format!("Resolve({}): ", self.id()));
     }

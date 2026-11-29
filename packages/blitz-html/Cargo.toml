@@ -10,12 +10,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-accessibility = ["blitz-dom/accessibility"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 
 [dependencies]
 # Blitz dependencies
-blitz-dom = { workspace = true }
+blitz-dom = { workspace = true, default-features = false }
 blitz-traits = { workspace = true }
 
 # Servo dependencies

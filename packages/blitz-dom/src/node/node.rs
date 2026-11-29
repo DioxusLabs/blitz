@@ -1,13 +1,8 @@
-use crate::Document;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
-use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, DomEventData, HitResult, PointerCoords,
-};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
 use euclid::{Point2D, Rect, Size2D};
-use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
 use markup5ever::{LocalName, local_name};
 use parley::{BreakReason, Cluster, ClusterSide};
@@ -43,6 +38,15 @@ use thin_vec::ThinVec;
 
 use super::stylo_data::{ComputedStyleRef, StyloData};
 use super::{Attribute, DocumentData, ElementData, LayoutData};
+
+/// The node found by a hit test, and the point within it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitResult {
+    pub node_id: NodeId,
+    pub x: f32,
+    pub y: f32,
+    pub is_text: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayOuter {
@@ -864,14 +868,6 @@ impl Node {
         self.mark_ancestors_dirty();
     }
 
-    pub fn subdoc(&self) -> Option<&dyn Document> {
-        self.element_data().and_then(|el| el.sub_doc_data())
-    }
-
-    pub fn subdoc_mut(&mut self) -> Option<&mut dyn Document> {
-        self.element_data_mut().and_then(|el| el.sub_doc_data_mut())
-    }
-
     pub fn text_input_v_centering_offset(&self, scale: f64) -> f64 {
         // For single-line inputs, add an offset to vertically center the text input layout
         // within the content box of it's node.
@@ -1463,20 +1459,10 @@ impl Node {
     /// TODO: z-index
     /// (If multiple children are positioned at the position then a random one will be recursed into)
     pub fn hit(&self, x: f32, y: f32, scale: f64) -> Option<HitResult> {
-        self.hit_inner(x, y, scale, &mut None)
+        self.hit_inner(x, y, scale)
     }
 
-    /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
-    /// thumb under the point into `scrollbar` during the same descent (so
-    /// thumb hit-testing shares the exact coordinate handling — transforms
-    /// included — of every other hit test).
-    pub(crate) fn hit_inner(
-        &self,
-        x: f32,
-        y: f32,
-        scale: f64,
-        scrollbar: &mut Option<crate::node::ScrollbarRef>,
-    ) -> Option<HitResult> {
+    pub(crate) fn hit_inner(&self, x: f32, y: f32, scale: f64) -> Option<HitResult> {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
@@ -1568,17 +1554,6 @@ impl Node {
             return None;
         }
 
-        // Descendants overwrite, so the innermost scroll container's thumb
-        // wins. Thumb coords are border-box relative (unscrolled).
-        if matches_self
-            && let Some(sb) = self.scrollbar_at_local(
-                (x - self.scroll_offset().x as f32) as f64,
-                (y - self.scroll_offset().y as f32) as f64,
-            )
-        {
-            *scrollbar = Some(sb);
-        }
-
         // Text clusters and callers of the returned coordinates work in the
         // inline root's content box, but embedded boxes store border-box
         // relative locations like every other child; apply the offset only
@@ -1604,7 +1579,7 @@ impl Node {
                     let pos = hoisted_child.position(self.tree(), self.id);
                     let x = x - pos.x;
                     let y = y - pos.y;
-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
+                    if let Some(hit) = child.hit_inner(x, y, scale) {
                         return Some(hit);
                     }
                 }
@@ -1635,7 +1610,7 @@ impl Node {
                 child_x -= offset.x;
                 child_y -= offset.y;
             }
-            if let Some(hit) = child.hit_inner(child_x, child_y, scale, scrollbar) {
+            if let Some(hit) = child.hit_inner(child_x, child_y, scale) {
                 return Some(hit);
             }
         }
@@ -1650,7 +1625,7 @@ impl Node {
                     let pos = hoisted_child.position(self.tree(), self.id);
                     let x = x - pos.x;
                     let y = y - pos.y;
-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
+                    if let Some(hit) = child.hit_inner(x, y, scale) {
                         return Some(hit);
                     }
                 }
@@ -2106,25 +2081,6 @@ impl Node {
         })
     }
 
-    /// Whether the node's `overscroll-behavior` stops scroll chaining on each axis.
-    /// `contain` and `none` both do, as Blitz draws no overscroll effect.
-    pub(crate) fn contains_overscroll(&self) -> crate::Point<bool> {
-        use style::values::computed::OverscrollBehavior;
-        let contains = |behavior| {
-            matches!(
-                behavior,
-                OverscrollBehavior::Contain | OverscrollBehavior::None
-            )
-        };
-        match self.primary_styles() {
-            Some(styles) => crate::Point {
-                x: contains(styles.get_box().overscroll_behavior_x),
-                y: contains(styles.get_box().overscroll_behavior_y),
-            },
-            None => crate::Point { x: false, y: false },
-        }
-    }
-
     /// Does the node generate any boxes? (e.g. `getClientRects()` returns an empty
     /// list for boxless nodes, such as `display: none`, `display: contents`, or
     /// detached elements)
@@ -2137,38 +2093,6 @@ impl Node {
                         | style::values::specified::box_::DisplayInside::Contents
                 )
             })
-    }
-
-    /// Creates a synthetic click event
-    pub fn synthetic_click_event(&self, mods: Modifiers) -> DomEventData {
-        DomEventData::Click(self.synthetic_click_event_data(mods))
-    }
-
-    pub fn synthetic_click_event_data(&self, mods: Modifiers) -> BlitzPointerEvent {
-        let absolute_position = self.absolute_position(0.0, 0.0);
-        let x = absolute_position.x + (self.final_layout().size.width / 2.0);
-        let y = absolute_position.y + (self.final_layout().size.height / 2.0);
-
-        BlitzPointerEvent {
-            id: BlitzPointerId::MOUSE,
-            is_primary: true,
-            coords: PointerCoords {
-                page_x: x,
-                page_y: y,
-
-                // TODO: should these be different?
-                screen_x: x,
-                screen_y: y,
-                client_x: x,
-                client_y: y,
-            },
-            mods,
-            button: Default::default(),
-            buttons: Default::default(),
-            details: Default::default(),
-            element: Default::default(),
-            active_pointers: Default::default(),
-        }
     }
 }
 

@@ -10,12 +10,5 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-atomic_refcell = { workspace = true }
-http = { workspace = true }
-url = { workspace = true }
-bytes = { workspace = true }
-keyboard-types = { workspace = true }
-smol_str = { workspace = true }
-bitflags = { workspace = true }
 cursor-icon = { workspace = true }
-serde = { workspace = true }
+smol_str = { workspace = true }

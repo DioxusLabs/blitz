@@ -56,13 +56,6 @@ impl NodeTree {
         self.viewport_scroll
     }
 
-    /// Memoised paint geometry may depend on the viewport scroll, so this
-    /// bumps the geometry generation like any other scroll write.
-    pub(crate) fn set_viewport_scroll(&mut self, scroll: crate::Point<f64>) {
-        self.viewport_scroll = scroll;
-        self.bump_geometry_generation();
-    }
-
     /// See the `geometry_generation` field.
     pub fn geometry_generation(&self) -> u64 {
         self.geometry_generation.load(Ordering::Relaxed)

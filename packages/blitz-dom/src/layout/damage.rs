@@ -1,15 +1,10 @@
 use blitz_traits::node_id::NodeId;
-#[cfg(feature = "svg")]
-use markup5ever::local_name;
 use stylo_taffy::CopyStyleGetters;
 
-use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
 use crate::tree::NodeTree;
-use crate::{
-    BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,
-};
+use crate::{BaseDocument, node::ImageResourceData, node::Status, util::ImageLayerKind};
 use style::matching::StyleChange;
 use style::properties::ComputedValues;
 use style::properties::generated::longhands::position::computed_value::T as Position;
@@ -116,18 +111,6 @@ impl BaseDocument {
         if reorder {
             damage.insert(CONSTRUCT_BOX);
             damage_for_parent.insert(CONSTRUCT_DESCENDENT);
-        }
-
-        // An inline `<svg>` is rendered from a snapshot of its subtree (with
-        // `currentColor` resolved) taken during box construction, so it must be
-        // rebuilt whenever the style of the `<svg>` or any descendant changes.
-        #[cfg(feature = "svg")]
-        if !damage.is_empty()
-            && self.nodes[node_id]
-                .data
-                .is_element_with_tag_name(&local_name!("svg"))
-        {
-            damage.insert(CONSTRUCT_BOX);
         }
 
         // Reconstruction replaces the anonymous boxes with freshly styled ones.
@@ -553,7 +536,7 @@ impl BaseDocument {
     /// Flush a CSS image layer list (`background-image` or `mask-image`) from style
     /// to dedicated storage on the node, fetching any images which are not yet loaded.
     fn flush_image_layers_from_style(&mut self, node_id: NodeId, kind: ImageLayerKind) {
-        let doc_id = self.id();
+        let _doc_id = self.id();
         let node = self.nodes.get_mut(node_id).unwrap();
         // Clone the primary style `Arc` into an owned value so the immutable
         // borrow of `node` (held by the stylo element data guard) is released
@@ -593,7 +576,9 @@ impl BaseDocument {
                         continue;
                     }
 
-                    // Check cache first
+                    // Check cache first. The mail-render fork has no network
+                    // provider: an image layer that is not already cached is
+                    // left absent.
                     let url_str = new_url.as_str();
                     if let Some(cached_image) = self.image_cache.get(url_str) {
                         #[cfg(feature = "tracing")]
@@ -603,34 +588,7 @@ impl BaseDocument {
                             status: Status::Ok,
                             image: cached_image.clone(),
                         })
-                    } else if let Some(waiting_list) = self.pending_images.get_mut(url_str) {
-                        // Image is already being fetched, queue this node
-                        #[cfg(feature = "tracing")]
-                        tracing::info!("Image {url_str} already pending, queueing node {node_id}");
-                        waiting_list.push((node_id, kind.image_type(idx)));
-                        Some(ImageResourceData::new(new_url.clone()))
                     } else {
-                        // Start fetch and track as pending
-                        #[cfg(feature = "tracing")]
-                        tracing::info!("Fetching image {url_str}");
-                        self.pending_images
-                            .insert(url_str.to_string(), vec![(node_id, kind.image_type(idx))]);
-
-                        self.net_provider.fetch(
-                            doc_id,
-                            crate::net::stamped_request(
-                                (**new_url).clone(),
-                                self.abort_signal.as_ref(),
-                            ),
-                            ResourceHandler::boxed(
-                                self.tx.clone(),
-                                doc_id,
-                                None, // Don't pass node_id, we'll handle via pending_images
-                                self.shell_provider.clone(),
-                                ImageHandler::new(kind.image_type(idx)),
-                            ),
-                        );
-
                         Some(ImageResourceData::new(new_url.clone()))
                     }
                 }

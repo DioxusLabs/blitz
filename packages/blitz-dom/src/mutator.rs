@@ -1,7 +1,3 @@
-#[cfg(feature = "devtools")]
-use blitz_traits::devtools::{
-    AttributeChanged, CharacterDataChanged, MutationRecord, NodeInserted, NodeRemoved,
-};
 use blitz_traits::node_id::NodeId;
 use markup5ever::{LocalName, ns};
 use std::collections::HashSet;
@@ -9,12 +5,10 @@ use std::mem;
 use std::ops::{Deref, DerefMut, Range};
 
 use crate::layout::damage::ALL_DAMAGE;
-use crate::net::{ResourceHandler, StylesheetHandler};
 use crate::node::{CanvasData, NodeFlags, SpecialElementData};
 use crate::stylo::DeviceChanges;
-use crate::util::ImageType;
 use crate::{
-    Attribute, BaseDocument, Document, ElementData, Node, NodeData, QualName, local_name, qual_name,
+    Attribute, BaseDocument, ElementData, Node, NodeData, QualName, local_name, qual_name,
 };
 use blitz_traits::shell::Viewport;
 use selectors::matching::ElementSelectorFlags;
@@ -30,15 +24,10 @@ macro_rules! tag_and_attr {
     };
 }
 
-/// Buffer a mutation record for the document's devtools provider (if any).
-/// The record is only built if there is a provider.
+/// Devtools reporting was removed with the mail-render trim. Call sites stay
+/// so the mutation paths read the same; the record is never built.
 macro_rules! devtools {
-    ($mutr:expr, $record:expr) => {
-        #[cfg(feature = "devtools")]
-        if $mutr.doc.devtools_provider.is_some() {
-            $mutr.devtools_records.push($record);
-        }
-    };
+    ($mutr:expr, $record:expr) => {};
 }
 
 #[derive(Debug, Clone)]
@@ -50,15 +39,9 @@ pub enum AppendTextErr {
 /// Operations that happen almost immediately, but are deferred within a
 /// function for borrow-checker reasons.
 enum SpecialOp {
-    LoadImage(NodeId),
-    LoadIframe(NodeId),
-    LoadStylesheet(NodeId),
     UnloadStylesheet(NodeId),
     LoadCustomPaintSource(NodeId),
     ProcessButtonInput(NodeId),
-    UnloadSubDocument(NodeId),
-    #[cfg(feature = "custom-widget")]
-    UnloadCustomWidget(NodeId),
 }
 
 pub struct DocumentMutator<'doc> {
@@ -82,10 +65,6 @@ pub struct DocumentMutator<'doc> {
     /// The (latest) node which has been mounted in and had autofocus=true, if any
     #[cfg(feature = "autofocus")]
     node_to_autofocus: Option<NodeId>,
-
-    /// Mutations to report to the document's devtools provider on flush
-    #[cfg(feature = "devtools")]
-    devtools_records: Vec<MutationRecord>,
 }
 
 impl Drop for DocumentMutator<'_> {
@@ -110,8 +89,6 @@ impl DocumentMutator<'_> {
             mutations_occurred: false,
             #[cfg(feature = "autofocus")]
             node_to_autofocus: None,
-            #[cfg(feature = "devtools")]
-            devtools_records: Vec::new(),
         }
     }
 
@@ -340,14 +317,6 @@ impl DocumentMutator<'_> {
         };
 
         self.mutations_occurred |= node_is_in_document;
-        // If element is a CustomWidget, then Ccall attribute_changed on it
-        #[cfg(feature = "custom-widget")]
-        if let SpecialElementData::CustomWidget(widget_data) = &mut element.special_data {
-            let old_value = element.attrs.get(&name).as_ref().map(|attr| &*attr.value);
-            widget_data
-                .widget
-                .attribute_changed(&name.local, old_value, Some(value));
-        }
 
         element.attrs.set(name.clone(), value);
         element.presentational_hints.take();
@@ -426,31 +395,14 @@ impl DocumentMutator<'_> {
             return;
         }
 
-        // Custom widgets replace the element's built-in tag-specific behaviour
-        #[cfg(feature = "custom-widget")]
-        if element.custom_widget_data().is_some() {
-            return;
-        }
-
         if (tag, attr) == tag_and_attr!("input", "checked") {
             set_input_checked_state(element, value.to_string());
-        } else if (tag, attr) == tag_and_attr!("img", "src")
-            || (cfg!(feature = "svg")
-                && element.name.ns == ns!(svg)
-                && matches!(&**tag, "image" | "feImage")
-                && *attr == local_name!("href"))
-        {
-            self.load_image(node_id);
         } else if (tag, attr) == tag_and_attr!("canvas", "src") {
             self.load_custom_paint_src(node_id);
         } else if (tag, attr) == tag_and_attr!("link", "href")
             || (tag, attr) == tag_and_attr!("link", "rel")
         {
-            self.load_linked_stylesheet(node_id);
-        } else if (tag, attr) == tag_and_attr!("iframe", "src")
-            || (tag, attr) == tag_and_attr!("iframe", "srcdoc")
-        {
-            self.load_iframe(node_id);
+            self.unload_stylesheet(node_id);
         }
     }
 
@@ -492,15 +444,6 @@ impl DocumentMutator<'_> {
                     name: blitz_traits::SmolStr::new(&*name.local),
                 })
             );
-        }
-
-        // If element is a CustomWidget, then call attribute_changed on it
-        #[cfg(feature = "custom-widget")]
-        if let SpecialElementData::CustomWidget(widget_data) = &mut element.special_data {
-            let old_value = removed_attr.as_ref().map(|attr| &*attr.value);
-            widget_data
-                .widget
-                .attribute_changed(&name.local, old_value, None);
         }
 
         if name.ns == ns!() && name.local == local_name!("id") {
@@ -556,9 +499,6 @@ impl DocumentMutator<'_> {
             self.recompute_is_animating = true;
         } else if (tag, attr) == tag_and_attr!("link", "href") {
             self.unload_stylesheet(node_id);
-        } else if (tag, attr) == tag_and_attr!("iframe", "srcdoc") && node_is_in_document {
-            // Fall back to loading from the `src` attribute (if any)
-            self.load_iframe(node_id);
         }
     }
 
@@ -571,32 +511,6 @@ impl DocumentMutator<'_> {
     pub fn remove_style_property(&mut self, node_id: NodeId, name: &str) {
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
         self.doc.remove_style_property(node_id, name);
-        self.mutations_occurred |= node_is_in_document;
-    }
-
-    pub fn set_sub_document(&mut self, node_id: NodeId, sub_document: Box<dyn Document>) {
-        let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
-        self.doc.set_sub_document(node_id, sub_document);
-        self.mutations_occurred |= node_is_in_document;
-    }
-
-    pub fn remove_sub_document(&mut self, node_id: NodeId) {
-        let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
-        self.doc.remove_sub_document(node_id);
-        self.mutations_occurred |= node_is_in_document;
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn set_custom_widget(&mut self, node_id: NodeId, widget: Box<dyn crate::Widget>) {
-        let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
-        self.doc.set_custom_widget(node_id, widget);
-        self.mutations_occurred |= node_is_in_document;
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn remove_custom_widget(&mut self, node_id: NodeId) {
-        let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
-        self.doc.remove_custom_widget(node_id);
         self.mutations_occurred |= node_is_in_document;
     }
 
@@ -975,18 +889,6 @@ impl DocumentMutator<'_> {
         self.maybe_record_node(parent_id);
     }
 
-    /// The nearest preceding sibling of `node_id` in `parent_id`'s children
-    /// that devtools show (not a whitespace-only text node or anonymous block)
-    #[cfg(feature = "devtools")]
-    fn devtools_previous_sibling(&self, parent_id: NodeId, node_id: NodeId) -> Option<NodeId> {
-        let parent = &self.doc.nodes[parent_id];
-        let index = parent.index_of_child(node_id)?;
-        parent.children[..index].iter().rev().copied().find(|id| {
-            let node = &self.doc.nodes[*id];
-            !node.is_whitespace_node() && !node.is_anonymous()
-        })
-    }
-
     // Tree mutation methods (that defer to other methods)
     pub fn insert_nodes_after(&mut self, anchor_node_id: NodeId, new_node_ids: &[NodeId]) {
         match self.next_sibling_id(anchor_node_id) {
@@ -1153,14 +1055,6 @@ impl<'doc> DocumentMutator<'doc> {
                 self.doc.set_focus_to(node_id);
             }
         }
-
-        #[cfg(feature = "devtools")]
-        if !self.devtools_records.is_empty() {
-            if let Some(provider) = &self.doc.devtools_provider {
-                provider.mutations(&self.devtools_records);
-            }
-            self.devtools_records.clear();
-        }
     }
 
     pub fn set_inner_html(&mut self, node_id: NodeId, html: &str) {
@@ -1175,15 +1069,9 @@ impl<'doc> DocumentMutator<'doc> {
         let mut ops = mem::take(&mut self.eager_op_queue);
         for op in ops.drain(0..) {
             match op {
-                SpecialOp::LoadImage(node_id) => self.load_image(node_id),
-                SpecialOp::LoadIframe(node_id) => self.load_iframe(node_id),
-                SpecialOp::LoadStylesheet(node_id) => self.load_linked_stylesheet(node_id),
                 SpecialOp::UnloadStylesheet(node_id) => self.unload_stylesheet(node_id),
                 SpecialOp::LoadCustomPaintSource(node_id) => self.load_custom_paint_src(node_id),
                 SpecialOp::ProcessButtonInput(node_id) => self.process_button_input(node_id),
-                SpecialOp::UnloadSubDocument(node_id) => self.remove_sub_document(node_id),
-                #[cfg(feature = "custom-widget")]
-                SpecialOp::UnloadCustomWidget(node_id) => self.remove_custom_widget(node_id),
             }
         }
 
@@ -1207,12 +1095,6 @@ impl<'doc> DocumentMutator<'doc> {
                 return;
             };
 
-            // Custom widgets replace the element's built-in tag-specific behaviour
-            #[cfg(feature = "custom-widget")]
-            let has_custom_widget = element.custom_widget_data().is_some();
-            #[cfg(not(feature = "custom-widget"))]
-            let has_custom_widget = false;
-
             // Custom post-processing by element tag name
             let tag = element.name.local.as_ref();
             match tag {
@@ -1220,13 +1102,6 @@ impl<'doc> DocumentMutator<'doc> {
                 "style" => {
                     self.style_nodes.insert(node_id);
                 }
-                _ if has_custom_widget => {}
-                "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
-                "img" => self.eager_op_queue.push(SpecialOp::LoadImage(node_id)),
-                "image" | "feImage" if cfg!(feature = "svg") && element.name.ns == ns!(svg) => {
-                    self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
-                }
-                "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),
                 "canvas" => self
                     .eager_op_queue
                     .push(SpecialOp::LoadCustomPaintSource(node_id)),
@@ -1258,25 +1133,11 @@ impl<'doc> DocumentMutator<'doc> {
 
     fn process_removed_subtree(&mut self, node_id: NodeId) {
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
-            doc.reset_node_scroll_state(node_id);
             doc.nodes[node_id]
                 .flags
                 .set(NodeFlags::IS_IN_DOCUMENT, false);
 
-            // Clear any interaction state that references this node, running
-            // the usual teardown steps (unhover/unactive the surviving
-            // ancestor chain, IME disable on blur of a focused input).
-            doc.clear_interaction_state_for_removed_node(node_id);
-
             let node = &mut doc.nodes[node_id];
-
-            // Clear the text selection if one of its endpoints references this node.
-            // This prevents stale selection endpoint references.
-            if doc.text_selection.anchor.node_or_parent == Some(node_id)
-                || doc.text_selection.focus.node_or_parent == Some(node_id)
-            {
-                doc.text_selection.clear();
-            }
 
             // Remove any snapshot for this node to prevent stale snapshot references
             // during style invalidation.
@@ -1297,15 +1158,6 @@ impl<'doc> DocumentMutator<'doc> {
             };
 
             match &element.special_data {
-                SpecialElementData::SubDocument(_) => {
-                    self.eager_op_queue
-                        .push(SpecialOp::UnloadSubDocument(node_id));
-                }
-                #[cfg(feature = "custom-widget")]
-                SpecialElementData::CustomWidget(_) => {
-                    self.eager_op_queue
-                        .push(SpecialOp::UnloadCustomWidget(node_id));
-                }
                 SpecialElementData::Stylesheet(_) => self
                     .eager_op_queue
                     .push(SpecialOp::UnloadStylesheet(node_id)),
@@ -1313,12 +1165,7 @@ impl<'doc> DocumentMutator<'doc> {
                 SpecialElementData::Canvas(_) => {
                     self.recompute_is_animating = true;
                 }
-                SpecialElementData::TableRoot(_) => {}
-                SpecialElementData::TextInput(_) => {}
-                SpecialElementData::CheckboxInput(_) => {}
-                #[cfg(feature = "file-input")]
-                SpecialElementData::FileInput(_) => {}
-                SpecialElementData::None => {}
+                _ => {}
             }
         });
 
@@ -1347,61 +1194,6 @@ impl<'doc> DocumentMutator<'doc> {
         }
     }
 
-    fn load_linked_stylesheet(&mut self, target_id: NodeId) {
-        let node = &self.doc.nodes[target_id];
-
-        let mut is_in_head = false;
-        let mut parent_id = node.parent;
-        while let Some(id) = parent_id
-            && !is_in_head
-        {
-            let parent = &self.doc.nodes[id];
-            is_in_head |= parent.data.is_element_with_tag_name(&local_name!("head"));
-            parent_id = parent.parent;
-        }
-
-        let rel_attr = node.attr(local_name!("rel"));
-        let href_attr = node.attr(local_name!("href"));
-
-        let (Some(rels), Some(href)) = (rel_attr, href_attr) else {
-            return;
-        };
-        if !rels
-            .split_ascii_whitespace()
-            .any(|rel| rel.eq_ignore_ascii_case("stylesheet"))
-        {
-            return;
-        }
-
-        let Some(url) = self.doc.url.resolve_relative(href) else {
-            return;
-        };
-        let handler = ResourceHandler::new(
-            self.doc.tx.clone(),
-            self.doc.id(),
-            Some(node.id),
-            self.doc.shell_provider.clone(),
-            StylesheetHandler {
-                source_url: url.clone(),
-                guard: self.doc.guard.clone(),
-                net_provider: self.doc.net_provider.clone(),
-                abort_signal: self.doc.abort_signal.clone(),
-            },
-        );
-
-        if is_in_head && !self.doc.net_provider.is_noop() {
-            self.doc
-                .pending_critical_resources
-                .insert(handler.request_id());
-        }
-
-        self.doc.net_provider.fetch(
-            self.doc.id(),
-            self.doc.build_request(url),
-            Box::new(handler),
-        );
-    }
-
     fn unload_stylesheet(&mut self, node_id: NodeId) {
         let node = &mut self.doc.nodes[node_id];
         let Some(element) = node.element_data_mut() else {
@@ -1425,78 +1217,6 @@ impl<'doc> DocumentMutator<'doc> {
 
         self.doc.nodes_to_stylesheet.remove(&node_id);
         self.doc.stylesheet_generation += 1;
-    }
-
-    /// Load the image of an `<img>`, or the href of an SVG `<image>` or `<feImage>`,
-    /// which usvg reads from the image cache when parsing the `<svg>`.
-    fn load_image(&mut self, target_id: NodeId) {
-        let Some(element) = self.doc.nodes[target_id].element_data() else {
-            return;
-        };
-        let raw_src = if element.name.ns == ns!(svg) {
-            // usvg resolves `data:` URLs and `#fragment` references itself
-            element
-                .svg_href()
-                .filter(|href| !href.starts_with('#') && !is_data_url(href))
-        } else {
-            element.attr(local_name!("src"))
-        };
-        let Some(raw_src) = raw_src.filter(|src| !src.is_empty()) else {
-            return;
-        };
-        let Some(src) = self.doc.resolve_url(raw_src) else {
-            return;
-        };
-
-        // Check cache first
-        if let Some(cached_image) = self.doc.image_cache.get(src.as_str()) {
-            #[cfg(feature = "tracing")]
-            tracing::info!("Loading image {src} from cache");
-            let node = &mut self.doc.nodes[target_id];
-            node.element_data_mut().unwrap().special_data =
-                SpecialElementData::Image(Box::new(cached_image.clone()));
-            node.clear_layout_cache();
-            node.insert_damage(ALL_DAMAGE);
-            return;
-        }
-
-        self.doc.fetch_image(src, target_id, ImageType::Image);
-    }
-
-    fn load_iframe(&mut self, target_id: NodeId) {
-        if self.doc.subdocument_depth >= crate::iframe::MAX_SUBDOCUMENT_DEPTH {
-            #[cfg(feature = "tracing")]
-            tracing::warn!(
-                "Not loading iframe: max sub-document nesting depth ({}) reached",
-                crate::iframe::MAX_SUBDOCUMENT_DEPTH
-            );
-            return;
-        }
-
-        let node = &self.doc.nodes[target_id];
-        let Some(element) = node.element_data() else {
-            return;
-        };
-
-        // `srcdoc` takes precedence over `src`
-        if let Some(srcdoc) = element.attr(local_name!("srcdoc")) {
-            let srcdoc = srcdoc.to_string();
-            self.doc.load_iframe_srcdoc(target_id, &srcdoc);
-            return;
-        }
-
-        let Some(raw_src) = element.attr(local_name!("src")) else {
-            return;
-        };
-        if raw_src.is_empty() {
-            return;
-        }
-        let Some(url) = self.doc.url.resolve_relative(raw_src) else {
-            #[cfg(feature = "tracing")]
-            tracing::warn!("Not loading iframe: could not resolve url {raw_src}");
-            return;
-        };
-        self.doc.start_iframe_load(target_id, url);
     }
 
     fn load_custom_paint_src(&mut self, target_id: NodeId) {
@@ -1544,36 +1264,7 @@ impl<'doc> DocumentMutator<'doc> {
             self.append_children(target_id, &[id]);
             return;
         }
-        #[cfg(feature = "file-input")]
-        if let ("input", Some("file")) = (tagname, type_attr) {
-            let button_id = self.create_element(
-                qual_name!("button", html),
-                vec![
-                    Attribute {
-                        name: qual_name!("type", html),
-                        value: "button".to_string(),
-                    },
-                    Attribute {
-                        name: qual_name!("tabindex", html),
-                        value: "-1".to_string(),
-                    },
-                ],
-            );
-            let label_id = self.create_element(qual_name!("label", html), vec![]);
-            let text_id = self.create_text_node("No File Selected");
-            let button_text_id = self.create_text_node("Browse");
-            self.append_children(target_id, &[button_id, label_id]);
-            self.append_children(label_id, &[text_id]);
-            self.append_children(button_id, &[button_text_id]);
-        }
     }
-}
-
-/// Set 'checked' state on an input based on given attributevalue
-fn is_data_url(url: &str) -> bool {
-    url.trim_start()
-        .get(..5)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
 fn set_input_checked_state(element: &mut ElementData, value: String) {
@@ -1714,79 +1405,6 @@ mod test {
         drop(mutator);
 
         document.resolve(0.0);
-    }
-
-    #[cfg(feature = "custom-widget")]
-    #[test]
-    fn custom_widget_replays_initial_attributes() {
-        use std::sync::Mutex;
-
-        type AttributeChange = (String, Option<String>, Option<String>);
-        struct RecordingWidget(Arc<Mutex<Vec<AttributeChange>>>);
-
-        impl crate::Widget for RecordingWidget {
-            fn attribute_changed(&mut self, name: &str, old: Option<&str>, new: Option<&str>) {
-                self.0.lock().unwrap().push((
-                    name.to_owned(),
-                    old.map(str::to_owned),
-                    new.map(str::to_owned),
-                ));
-            }
-        }
-
-        for via_mutator in [false, true] {
-            for initially_empty in [false, true] {
-                let mut document = BaseDocument::new(DocumentConfig::default());
-                let attrs = if initially_empty {
-                    vec![]
-                } else {
-                    vec![
-                        Attribute {
-                            name: qual_name!("title"),
-                            value: "initial".into(),
-                        },
-                        Attribute {
-                            name: qual_name!("lang"),
-                            value: "".into(),
-                        },
-                    ]
-                };
-                let id = document.create_node(NodeData::Element(Box::new(ElementData::new(
-                    qual_name!("div"),
-                    attrs,
-                ))));
-                let calls = Arc::new(Mutex::new(Vec::new()));
-                let widget = Box::new(RecordingWidget(Arc::clone(&calls)));
-                if via_mutator {
-                    document.mutate().set_custom_widget(id, widget);
-                } else {
-                    document.set_custom_widget(id, widget);
-                }
-
-                let mut expected = if initially_empty {
-                    vec![]
-                } else {
-                    vec![
-                        ("title".into(), None, Some("initial".into())),
-                        ("lang".into(), None, Some("".into())),
-                    ]
-                };
-                assert_eq!(*calls.lock().unwrap(), expected);
-
-                let mut mutator = document.mutate();
-                mutator.set_attribute(id, qual_name!("title"), "updated");
-                mutator.clear_attribute(id, qual_name!("title"));
-                expected.extend([
-                    (
-                        "title".into(),
-                        (!initially_empty).then(|| "initial".into()),
-                        Some("updated".into()),
-                    ),
-                    ("title".into(), Some("updated".into()), None),
-                ]);
-                assert_eq!(*calls.lock().unwrap(), expected);
-            }
-        }
     }
 
     #[test]
@@ -2041,123 +1659,6 @@ mod test {
             mutator.append_children(detached_target_id, &[child_id]);
         }
         assert_eq!(shell.redraw_requests.load(Ordering::Relaxed), 3);
-    }
-
-    #[cfg(feature = "devtools")]
-    #[test]
-    fn devtools_provider_records_in_document_mutations() {
-        use blitz_traits::devtools::{
-            AttributeChanged, CharacterDataChanged, DevtoolsProvider, MutationRecord, NodeInserted,
-            NodeRemoved,
-        };
-        use std::sync::Mutex;
-
-        #[derive(Default)]
-        struct Recorder(Mutex<Vec<MutationRecord>>);
-        impl DevtoolsProvider for Recorder {
-            fn mutations(&self, records: &[MutationRecord]) {
-                self.0.lock().unwrap().extend_from_slice(records);
-            }
-        }
-
-        let inserted = |parent_id, node_id, previous_sibling_id| {
-            MutationRecord::NodeInserted(NodeInserted {
-                parent_id,
-                node_id,
-                previous_sibling_id,
-            })
-        };
-        let removed =
-            |parent_id, node_id| MutationRecord::NodeRemoved(NodeRemoved { parent_id, node_id });
-        let attr_changed = |node_id, name: &str| {
-            MutationRecord::AttributeChanged(AttributeChanged {
-                node_id,
-                name: name.into(),
-            })
-        };
-        let text_changed =
-            |node_id| MutationRecord::CharacterDataChanged(CharacterDataChanged { node_id });
-
-        let recorder = Arc::new(Recorder::default());
-        let mut document = BaseDocument::new(DocumentConfig {
-            devtools_provider: Some(recorder.clone()),
-            ..Default::default()
-        });
-        let root_id = document.root_node().id;
-        let take = || std::mem::take(&mut *recorder.0.lock().unwrap());
-
-        // Building a detached subtree is not reported; inserting it reports its root only
-        let mut mutator = document.mutate();
-        let div = mutator.create_element(qual_name!("div"), vec![]);
-        let text = mutator.create_text_node("a");
-        mutator.append_children(div, &[text]);
-        mutator.set_attribute(div, qual_name!("id"), "x");
-        mutator.set_node_text(text, "b");
-        mutator.flush();
-        assert!(take().is_empty());
-        // Mutations are delivered when the mutator is flushed
-        mutator.append_children(root_id, &[div]);
-        assert!(take().is_empty());
-        mutator.flush();
-        assert_eq!(take(), [inserted(root_id, div, None)]);
-
-        mutator.set_attribute(div, qual_name!("class"), "c");
-        mutator.clear_attribute(div, qual_name!("class"));
-        mutator.clear_attribute(div, qual_name!("class"));
-        mutator.set_node_text(text, "c");
-        mutator.set_node_text(text, "c");
-        mutator.append_text_to_node(text, "d").unwrap();
-        let comment = mutator.create_comment_node("e");
-        mutator.set_node_text(comment, "f");
-        mutator.append_children(div, &[comment]);
-        mutator.set_node_text(comment, "g");
-        mutator.set_node_text(comment, "g");
-        mutator.flush();
-        assert_eq!(
-            take(),
-            [
-                attr_changed(div, "class"),
-                attr_changed(div, "class"),
-                text_changed(text),
-                text_changed(text),
-                inserted(div, comment, Some(text)),
-                text_changed(comment),
-            ]
-        );
-        assert!(matches!(
-            &mutator.doc.get_node(comment).unwrap().data,
-            NodeData::Comment { contents } if contents == "g"
-        ));
-
-        // Moving a node reports its removal and insertion
-        let span = mutator.create_element(qual_name!("span"), vec![]);
-        mutator.append_children(root_id, &[span]);
-        mutator.append_children(span, &[text]);
-        mutator.remove_node(span);
-        mutator.append_children(root_id, &[span]);
-        mutator.remove_and_drop_all_children(span);
-        mutator.remove_and_drop_node(div);
-        mutator.flush();
-        assert_eq!(
-            take(),
-            [
-                inserted(root_id, span, Some(div)),
-                removed(div, text),
-                inserted(span, text, None),
-                removed(root_id, span),
-                inserted(root_id, span, Some(div)),
-                removed(span, text),
-                removed(root_id, div),
-            ]
-        );
-
-        // Whitespace-only text is skipped when finding the previous sibling
-        let ws = mutator.create_text_node(" ");
-        let b = mutator.create_element(qual_name!("b"), vec![]);
-        mutator.append_children(span, &[ws, b]);
-        mutator.flush();
-        assert_eq!(take(), [inserted(span, ws, None), inserted(span, b, None)]);
-        drop(mutator);
     }
 
     #[test]

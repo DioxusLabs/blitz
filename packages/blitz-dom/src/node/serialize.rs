@@ -1,4 +1,4 @@
-//! Serialization of nodes to HTML, and of inline `<svg>` subtrees to SVG source for usvg.
+//! Serialization of nodes to HTML.
 
 use html_escape::{encode_quoted_attribute_to_string, encode_text_to_string};
 use markup5ever::{Namespace, QualName, local_name, ns};
@@ -152,22 +152,6 @@ impl Node {
         self.write_outer_html_in_style(writer, SerializeOpts::html(OutputStyle::Pretty), 0);
     }
 
-    /// Serializes this `<svg>` subtree as a standalone SVG document for usvg, with
-    /// `currentColor` resolved against each element's computed `color`.
-    #[cfg(feature = "svg")]
-    pub fn svg_source(&self) -> String {
-        let mut output = String::new();
-        let opts = SerializeOpts {
-            style: OutputStyle::Normal,
-            resolve_current_color: true,
-            xml_namespaces: true,
-            skip_root_transform: true,
-            skip_root_background: true,
-        };
-        self.write_outer_html_in_style(&mut output, opts, 0);
-        output
-    }
-
     fn write_outer_html_in_style(&self, writer: &mut String, opts: SerializeOpts, nesting: usize) {
         const INDENT: &str = "  ";
         let style = opts.style;
@@ -314,88 +298,6 @@ impl Node {
                     }
                 }
             }
-        }
-    }
-}
-
-#[cfg(all(test, feature = "svg"))]
-mod tests {
-    use markup5ever::{LocalName, Namespace, Prefix, QualName, local_name, ns};
-
-    use crate::{Attribute, BaseDocument, DocumentConfig, ElementData, NodeData};
-
-    fn qual_name(prefix: Option<&str>, ns: Namespace, local: &str) -> QualName {
-        QualName::new(prefix.map(Prefix::from), ns, LocalName::from(local))
-    }
-
-    #[test]
-    fn svg_source_declares_namespaces() {
-        let mut doc = BaseDocument::new(DocumentConfig::default());
-        let mut element = |name: QualName, attrs: Vec<Attribute>| {
-            doc.create_node(NodeData::Element(Box::new(ElementData::new(name, attrs))))
-        };
-        let svg = element(qual_name(None, ns!(svg), "svg"), vec![]);
-        let foreign = element(
-            qual_name(None, Namespace::from("urn:notsvg"), "rect"),
-            vec![],
-        );
-        let rect = element(
-            QualName::new(None, ns!(svg), local_name!("rect")),
-            vec![
-                Attribute {
-                    name: qual_name(Some("svg"), ns!(svg), "href"),
-                    value: "#a".into(),
-                },
-                Attribute {
-                    name: qual_name(Some("xlink"), Namespace::from("urn:notxlink"), "href"),
-                    value: "#b".into(),
-                },
-            ],
-        );
-        doc.mutate().append_children(svg, &[foreign, rect]);
-
-        let source = doc.get_node(svg).unwrap().svg_source();
-        assert_eq!(
-            source,
-            concat!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="background-color:initial!important">"#,
-                r#"<rect xmlns="urn:notsvg" />"#,
-                r##"<rect xmlns:svg="http://www.w3.org/2000/svg" svg:href="#a" xmlns:ns="urn:notxlink" ns:href="#b" />"##,
-                "</svg>",
-            )
-        );
-        assert!(crate::util::parse_svg(source.as_bytes(), None).is_ok());
-    }
-
-    #[test]
-    fn svg_source_leaves_root_background_to_css() {
-        for background in [None, Some(""), Some("background-color:red")] {
-            let mut doc = BaseDocument::new(DocumentConfig::default());
-            let mut attrs = vec![Attribute {
-                name: qual_name(None, ns!(), "background-color"),
-                value: "blue".into(),
-            }];
-            if let Some(value) = background {
-                attrs.push(Attribute {
-                    name: qual_name(None, ns!(), "style"),
-                    value: value.into(),
-                });
-            }
-            let svg = doc.create_node(NodeData::Element(Box::new(ElementData::new(
-                qual_name(None, ns!(svg), "svg"),
-                attrs,
-            ))));
-            let style = doc.create_node(NodeData::Element(Box::new(ElementData::new(
-                qual_name(None, ns!(svg), "style"),
-                vec![],
-            ))));
-            let text = doc.create_text_node("svg { background-color: green }");
-            doc.mutate().append_children(style, &[text]);
-            doc.mutate().append_children(svg, &[style]);
-
-            let source = doc.get_node(svg).unwrap().svg_source();
-            let image = crate::util::parse_svg(source.as_bytes(), None).unwrap();
-            assert!(image.tree.root().children().is_empty(), "{source}");
         }
     }
 }

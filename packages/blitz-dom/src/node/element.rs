@@ -28,15 +28,9 @@ use thin_vec::ThinVec;
 use url::Url;
 
 use super::stylo_data::StyloData;
-#[cfg(feature = "svg")]
-use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
-use crate::Document;
 use crate::layout::table::TableContext;
 use crate::node::{TextBrush, TextInputData, TextLayout};
-
-#[cfg(feature = "custom-widget")]
-use super::custom_widget::CustomWidgetData;
 
 macro_rules! local_names {
     ($($name:tt),+) => {
@@ -361,8 +355,6 @@ pub enum SpecialElementType {
     TableRoot,
     TextInput,
     CheckboxInput,
-    #[cfg(feature = "file-input")]
-    FileInput,
     #[default]
     None,
 }
@@ -370,11 +362,6 @@ pub enum SpecialElementType {
 /// Heterogeneous data that depends on the element's type.
 #[derive(Default)]
 pub enum SpecialElementData {
-    /// A sub-document such an \<iframe\> or \<web-view\> element
-    SubDocument(Box<dyn Document>),
-    /// A custom widget
-    #[cfg(feature = "custom-widget")]
-    CustomWidget(CustomWidgetData),
     /// A stylesheet
     Stylesheet(DocumentStyleSheet),
     /// An \<img\> element's image data
@@ -387,9 +374,6 @@ pub enum SpecialElementData {
     TextInput(TextInputData),
     /// Checkbox checked state
     CheckboxInput(bool),
-    /// Selected files
-    #[cfg(feature = "file-input")]
-    FileInput(FileData),
     /// No data (for nodes that don't need any node-specific data)
     #[default]
     None,
@@ -398,17 +382,12 @@ pub enum SpecialElementData {
 impl Clone for SpecialElementData {
     fn clone(&self) -> Self {
         match self {
-            Self::SubDocument(_) => Self::None, // TODO
-            #[cfg(feature = "custom-widget")]
-            Self::CustomWidget(_) => Self::None, // TODO
             Self::Stylesheet(data) => Self::Stylesheet(data.clone()),
             Self::Image(data) => Self::Image(data.clone()),
             Self::Canvas(data) => Self::Canvas(data.clone()),
             Self::TableRoot(data) => Self::TableRoot(data.clone()),
             Self::TextInput(data) => Self::TextInput(data.clone()),
             Self::CheckboxInput(data) => Self::CheckboxInput(*data),
-            #[cfg(feature = "file-input")]
-            Self::FileInput(data) => Self::FileInput(data.clone()),
             Self::None => Self::None,
         }
     }
@@ -592,28 +571,6 @@ impl ElementData {
         }
     }
 
-    pub fn sub_doc_data(&self) -> Option<&dyn Document> {
-        match &self.special_data {
-            SpecialElementData::SubDocument(data) => Some(data.as_ref()),
-            _ => None,
-        }
-    }
-
-    pub fn sub_doc_data_mut(&mut self) -> Option<&mut dyn Document> {
-        match &mut self.special_data {
-            SpecialElementData::SubDocument(data) => Some(data.as_mut()),
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "svg")]
-    pub fn svg_data(&self) -> Option<&usvg::Tree> {
-        match self.image_data()? {
-            ImageData::Svg(data) => Some(&data.tree),
-            _ => None,
-        }
-    }
-
     pub fn text_input_data(&self) -> Option<&TextInputData> {
         match &self.special_data {
             SpecialElementData::TextInput(data) => Some(data),
@@ -624,22 +581,6 @@ impl ElementData {
     pub fn text_input_data_mut(&mut self) -> Option<&mut TextInputData> {
         match &mut self.special_data {
             SpecialElementData::TextInput(data) => Some(data),
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn custom_widget_data(&self) -> Option<&CustomWidgetData> {
-        match &self.special_data {
-            SpecialElementData::CustomWidget(data) => Some(data),
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn custom_widget_data_mut(&mut self) -> Option<&mut CustomWidgetData> {
-        match &mut self.special_data {
-            SpecialElementData::CustomWidget(data) => Some(data),
             _ => None,
         }
     }
@@ -668,54 +609,36 @@ impl ElementData {
         self.element_state.set(ElementState::CHECKED, checked);
     }
 
-    #[cfg(feature = "file-input")]
-    pub fn file_data(&self) -> Option<&FileData> {
-        match &self.special_data {
-            SpecialElementData::FileInput(data) => Some(data),
-            _ => None,
-        }
-    }
-
-    #[cfg(feature = "file-input")]
-    pub fn file_data_mut(&mut self) -> Option<&mut FileData> {
-        match &mut self.special_data {
-            SpecialElementData::FileInput(data) => Some(data),
-            _ => None,
-        }
-    }
-
     pub fn flush_is_focussable(&mut self) {
         let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
-        let contains_sub_document: bool = self.sub_doc_data().is_some();
 
-        self.is_focussable = contains_sub_document
-            || (!disabled
-                && match tabindex {
-                    Some(index) => index >= 0,
-                    None => {
-                        // Some focusable HTML elements have a default tabindex value of 0 set under the hood by the user agent.
-                        // These elements are:
-                        //   - <a> or <area> with href attribute
-                        //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
-                        //   - <summary> element that provides summary for a <details> element.
+        self.is_focussable = !disabled
+            && match tabindex {
+                Some(index) => index >= 0,
+                None => {
+                    // Some focusable HTML elements have a default tabindex value of 0 set under the hood by the user agent.
+                    // These elements are:
+                    //   - <a> or <area> with href attribute
+                    //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
+                    //   - <summary> element that provides summary for a <details> element.
 
-                        if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
-                            self.attr(local_name!("href")).is_some()
-                        } else {
-                            const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [
-                                local_name!("button"),
-                                local_name!("input"),
-                                local_name!("select"),
-                                local_name!("textarea"),
-                                local_name!("frame"),
-                                local_name!("iframe"),
-                                local_name!("summary"),
-                            ];
-                            DEFAULT_FOCUSSABLE_ELEMENTS.contains(&self.name.local)
-                        }
+                    if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
+                        self.attr(local_name!("href")).is_some()
+                    } else {
+                        const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [
+                            local_name!("button"),
+                            local_name!("input"),
+                            local_name!("select"),
+                            local_name!("textarea"),
+                            local_name!("frame"),
+                            local_name!("iframe"),
+                            local_name!("summary"),
+                        ];
+                        DEFAULT_FOCUSSABLE_ELEMENTS.contains(&self.name.local)
                     }
-                })
+                }
+            };
     }
 
     pub fn flush_style_attribute(&mut self, guard: &SharedRwLock, url_extra_data: &UrlExtraData) {
@@ -838,39 +761,8 @@ impl ElementData {
         false
     }
 
-    pub fn set_sub_document(&mut self, sub_document: Box<dyn Document>) {
-        self.special_data = SpecialElementData::SubDocument(sub_document);
-    }
-
-    pub fn remove_sub_document(&mut self) {
-        self.special_data = SpecialElementData::None;
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn set_custom_widget(&mut self, mut widget: Box<dyn crate::Widget>) {
-        use crate::node::custom_widget::CustomWidgetData;
-        for attr in self.attrs.iter() {
-            widget.attribute_changed(&attr.name.local, None, Some(&attr.value));
-        }
-        self.special_data = SpecialElementData::CustomWidget(CustomWidgetData::new(widget));
-    }
-
-    #[cfg(feature = "custom-widget")]
-    pub fn remove_custom_widget(&mut self) -> Vec<anyrender::ResourceId> {
-        let resource_ids = self
-            .custom_widget_data_mut()
-            .map(|widget_data| widget_data.take_resource_ids())
-            .unwrap_or_default();
-        self.special_data = SpecialElementData::None;
-        resource_ids
-    }
-
     pub fn take_inline_layout(&mut self) -> Option<Box<TextLayout>> {
         std::mem::take(&mut self.inline_layout_data)
-    }
-
-    pub(crate) fn is_button(&self) -> bool {
-        self.name.local == local_name!("button") || self.is_button_input()
     }
 
     pub(crate) fn is_button_input(&self) -> bool {
@@ -916,8 +808,6 @@ impl RasterImageData {
 #[derive(Debug, Clone)]
 pub enum ImageData {
     Raster(RasterImageData),
-    #[cfg(feature = "svg")]
-    Svg(SvgImageData),
     None,
 }
 
@@ -956,22 +846,15 @@ pub struct CanvasData {
 impl std::fmt::Debug for SpecialElementData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SpecialElementData::SubDocument(_) => f.write_str("NodeSpecificData::SubDocument"),
-            #[cfg(feature = "custom-widget")]
-            SpecialElementData::CustomWidget(_) => f.write_str("NodeSpecificData::CustomWidget"),
             SpecialElementData::Stylesheet(_) => f.write_str("NodeSpecificData::Stylesheet"),
             SpecialElementData::Image(data) => match **data {
                 ImageData::Raster(_) => f.write_str("NodeSpecificData::Image(Raster)"),
-                #[cfg(feature = "svg")]
-                ImageData::Svg(_) => f.write_str("NodeSpecificData::Image(Svg)"),
                 ImageData::None => f.write_str("NodeSpecificData::Image(None)"),
             },
             SpecialElementData::Canvas(_) => f.write_str("NodeSpecificData::Canvas"),
             SpecialElementData::TableRoot(_) => f.write_str("NodeSpecificData::TableRoot"),
             SpecialElementData::TextInput(_) => f.write_str("NodeSpecificData::TextInput"),
             SpecialElementData::CheckboxInput(_) => f.write_str("NodeSpecificData::CheckboxInput"),
-            #[cfg(feature = "file-input")]
-            SpecialElementData::FileInput(_) => f.write_str("NodeSpecificData::FileInput"),
             SpecialElementData::None => f.write_str("NodeSpecificData::None"),
         }
     }
@@ -1007,34 +890,6 @@ impl std::fmt::Debug for ListItemLayout {
         write!(f, "ListItemLayout - marker {:?}", self.marker)
     }
 }
-
-#[cfg(feature = "file-input")]
-mod file_data {
-    use std::ops::{Deref, DerefMut};
-    use std::path::PathBuf;
-
-    #[derive(Clone, Debug)]
-    pub struct FileData(pub Vec<PathBuf>);
-    impl Deref for FileData {
-        type Target = Vec<PathBuf>;
-
-        fn deref(&self) -> &Self::Target {
-            &self.0
-        }
-    }
-    impl DerefMut for FileData {
-        fn deref_mut(&mut self) -> &mut Self::Target {
-            &mut self.0
-        }
-    }
-    impl From<Vec<PathBuf>> for FileData {
-        fn from(files: Vec<PathBuf>) -> Self {
-            Self(files)
-        }
-    }
-}
-#[cfg(feature = "file-input")]
-pub use file_data::FileData;
 
 #[cfg(test)]
 mod tests {

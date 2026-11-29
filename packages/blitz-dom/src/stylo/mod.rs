@@ -5,8 +5,6 @@ mod device;
 mod dom;
 mod prefs;
 mod presentational_hints;
-#[cfg(feature = "svg")]
-mod svg_attrs;
 mod traversal;
 mod user_agent;
 
