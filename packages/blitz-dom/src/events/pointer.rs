@@ -566,7 +566,6 @@ pub(crate) fn handle_pointerup(
                 node = doc.get_node(parent_id).unwrap();
             }
         }
-        doc.debug_log_node(node.id);
         doc.devtools_mut().highlight_hover = false;
         return;
     }
