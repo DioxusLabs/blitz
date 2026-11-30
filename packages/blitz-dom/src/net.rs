@@ -211,6 +211,10 @@ impl ServoStylesheetLoader for StylesheetLoader {
         // An `@import` whose URL does not parse (`url("http://[::1")`) has
         // nothing to fetch.
         let resolved = url.url().cloned();
+        #[cfg(feature = "tracing")]
+        if resolved.is_none() {
+            tracing::warn!("Skipping @import rule with unresolvable URL");
+        }
         if self.import_depth >= MAX_IMPORT_DEPTH
             || !supports.as_ref().is_none_or(|s| s.enabled)
             || resolved.is_none()

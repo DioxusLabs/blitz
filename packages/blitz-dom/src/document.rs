@@ -3464,6 +3464,21 @@ mod hover_invalidation_tests {
     }
 
     #[test]
+    fn setting_class_before_initial_style_does_not_snapshot() {
+        let (mut doc, div, _) = make_doc();
+        let mut mutator = doc.mutate();
+        let span = mutator.create_element(qual_name!("span"), vec![]);
+        mutator.append_children(div, &[span]);
+        mutator.set_attribute(span, qual_name!("class"), "new");
+        drop(mutator);
+
+        assert!(doc.nodes[span].primary_styles().is_none());
+        assert!(!doc.nodes[span].has_snapshot());
+        doc.resolve(0.0);
+        assert!(doc.nodes[span].primary_styles().is_some());
+    }
+
+    #[test]
     fn hover_styles_apply_and_clear() {
         let (mut doc, div, span) = make_doc();
         let initial_bg = bg_color(&doc, div);
