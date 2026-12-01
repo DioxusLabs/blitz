@@ -99,7 +99,7 @@ dioxus-cli-config = { version = "0.8.0-alpha.4" }
 dioxus-vdom-macro = { version = "0.8.0-alpha.4" }
 
 # Taffy + Parley + Fontations
-taffy = { version = "0.16.0", default-features = false, features = [
+taffy = { version = "0.16.1", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
