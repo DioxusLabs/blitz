@@ -36,8 +36,10 @@ use crate::{
 };
 
 impl BaseDocument {
-    /// Restyle the tree and then relayout it
-    pub fn resolve(&mut self, current_time_for_animations: f64) {
+    /// Restyle the tree and then relayout it, sampling animations at the time of the
+    /// current frame (see [`begin_frame`](Self::begin_frame))
+    pub fn resolve(&mut self) {
+        let current_time_for_animations = (self.frame_time - self.time_origin).as_secs_f64();
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
@@ -161,7 +163,9 @@ impl BaseDocument {
                 );
                 drop(sub_viewport);
 
-                sub_doc.resolve(current_time_for_animations);
+                // Sub-documents share the embedder's clock
+                sub_doc.begin_frame(self.frame_time);
+                sub_doc.resolve();
 
                 subdoc_is_animating |= sub_doc.is_animating();
             }

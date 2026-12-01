@@ -38,7 +38,7 @@ fn load_todomvc() -> ScriptDocument {
 /// editors, checkbox state, ...) as would happen before rendering each frame
 /// in a windowed application.
 fn resolve(doc: &mut ScriptDocument) {
-    doc.inner_mut().resolve(0.0);
+    doc.inner_mut().resolve();
 }
 
 fn query(doc: &ScriptDocument, selector: &str) -> Option<NodeId> {

@@ -31,6 +31,7 @@ use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
+use blitz_traits::time::Timestamp;
 use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
@@ -165,13 +166,13 @@ pub trait Document: Any + 'static {
     ///
     /// The loop is capped. If events are still pending when the cap is reached, `waker` is
     /// woken so that they are dispatched by a later [`poll`](Self::poll).
-    fn resolve_and_settle(&mut self, animation_time: f64, waker: Option<&Waker>) {
+    fn resolve_and_settle(&mut self, waker: Option<&Waker>) {
         const MAX_SETTLE_PASSES: usize = 3;
 
         for pass in 0..=MAX_SETTLE_PASSES {
             let has_pending_events = {
                 let mut inner = self.inner_mut();
-                inner.resolve(animation_time);
+                inner.resolve();
                 inner.has_pending_events()
             };
             // Settled: resolving queued no events
@@ -275,6 +276,10 @@ pub struct BaseDocument {
     /// every node is treated as damaged on every `resolve`, so the same damage
     /// pipeline reconstructs and relays out the whole tree.
     pub(crate) incremental_layout: bool,
+    /// The time the document was created, on the embedder's clock
+    pub(crate) time_origin: Timestamp,
+    /// The time of the current frame, set by [`begin_frame`](Self::begin_frame)
+    pub(crate) frame_time: Timestamp,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -550,6 +555,8 @@ impl BaseDocument {
             flags: DocumentFlags::empty(),
             style_threading: config.style_threading,
             incremental_layout: config.incremental.unwrap_or(true),
+            time_origin: config.time_origin,
+            frame_time: config.time_origin,
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -2529,6 +2536,26 @@ impl BaseDocument {
             .and_then(|el| el.sub_doc_data_mut())
     }
 
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)). Every [`resolve`](Self::resolve) until the
+    /// next call samples animations at this time, so that style and layout queries made
+    /// between frames see the same animation state as the frame's paint.
+    ///
+    /// Embedders should call this once per frame, before resolving the frame.
+    pub fn begin_frame(&mut self, now: Timestamp) {
+        self.frame_time = now;
+    }
+
+    /// The time of the current frame, as set by [`begin_frame`](Self::begin_frame)
+    pub fn frame_time(&self) -> Timestamp {
+        self.frame_time
+    }
+
+    /// The time the document was created, on the embedder's clock
+    pub fn time_origin(&self) -> Timestamp {
+        self.time_origin
+    }
+
     pub fn is_animating(&self) -> bool {
         #[cfg(feature = "custom-widget")]
         let custom_widget_is_animating = self.custom_widget_nodes.iter().any(|&node_id| {
@@ -3345,7 +3372,7 @@ mod zoom_tests {
             shell_provider: Some(shell_provider.clone() as _),
             ..Default::default()
         });
-        doc.resolve(0.0);
+        doc.resolve();
 
         let base = shell_provider.redraw_count.load(Ordering::SeqCst);
         doc.zoom_by(0.5);
@@ -3392,7 +3419,7 @@ mod hover_state_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         (doc, container)
     }
 
@@ -3495,7 +3522,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         (doc, div, span)
     }
 
@@ -3526,7 +3553,7 @@ mod hover_invalidation_tests {
         // Hover the div
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         let hovered_bg = bg_color(&doc, div);
         let hovered_color = text_color(&doc, span);
         assert_ne!(initial_bg, hovered_bg, "hover should change div background");
@@ -3538,7 +3565,7 @@ mod hover_invalidation_tests {
         // Move the pointer off the div (below it, over the body)
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             bg_color(&doc, div),
             initial_bg,
@@ -3600,12 +3627,12 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         let initial_color = text_color(&doc, span);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[a].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         let hovered_color = text_color(&doc, span);
         assert_ne!(
             initial_color, hovered_color,
@@ -3614,7 +3641,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[a].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             text_color(&doc, span),
             initial_color,
@@ -3657,7 +3684,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         let initial_input_color = text_color(&doc, input);
         let initial_label_color = text_color(&doc, label);
 
@@ -3668,7 +3695,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.resolve(0.0);
+        doc.resolve();
         assert_ne!(
             text_color(&doc, input),
             initial_input_color,
@@ -3687,7 +3714,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             text_color(&doc, input),
             initial_input_color,
@@ -3734,13 +3761,13 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         let before = doc.nodes[div].before().expect("::before node should exist");
         let initial_color = text_color(&doc, before);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_ne!(
             text_color(&doc, before),
             initial_color,
@@ -3749,7 +3776,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             text_color(&doc, before),
             initial_color,
@@ -3797,7 +3824,7 @@ mod hover_invalidation_tests {
                 .map(|img| img.url.as_str().to_string())
         };
 
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3806,7 +3833,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/b.png"),
@@ -3815,7 +3842,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3849,7 +3876,7 @@ mod picture_display_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         let display = doc.nodes[picture]
             .primary_styles()
             .expect("picture should be styled")
@@ -3940,7 +3967,7 @@ mod inline_with_only_block_children_tests {
         mutator.append_children(block_with_block, &[nested_block]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(doc.nodes[inline_with_block].is_inline_with_only_block_children());
         assert!(doc.nodes[inline_with_whitespace_and_block].is_inline_with_only_block_children());
         assert!(!doc.nodes[inline_with_text_and_block].is_inline_with_only_block_children());
@@ -3976,20 +4003,20 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.remove_and_drop_node(text);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let inline_child = mutator.create_element(qual_name!("span"), vec![]);
         mutator.append_children(span, &[inline_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -4015,13 +4042,13 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.append_text_to_node(whitespace, "x").unwrap();
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -4049,14 +4076,14 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let text = mutator.create_text_node("text");
         mutator.append_children(contents, &[text]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 }
@@ -4160,7 +4187,7 @@ mod change_tracking_tests {
         mutator.append_children(html, &[body]);
         mutator.append_children(root_id, &[html]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve();
         assert!(doc.has_changes());
 
         doc.clear_changes();

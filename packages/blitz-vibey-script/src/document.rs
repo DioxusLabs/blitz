@@ -9,6 +9,7 @@ use std::task::{Context as TaskContext, Waker};
 use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver};
 use blitz_html::{DocumentHtmlParser, HtmlProvider};
 use blitz_traits::events::{DomEvent, UiEvent};
+use blitz_traits::time::Timestamp;
 use url::Url;
 use web_time::Instant;
 
@@ -124,13 +125,13 @@ impl ScriptDocument {
     }
 
     /// The current time according to the document's clock (virtual or real)
-    pub fn clock_now(&self) -> Instant {
+    pub fn clock_now(&self) -> Timestamp {
         self.runtime.ctx.state.borrow().clock.now()
     }
 
     /// Advance a virtual clock to `deadline` (never backwards). Does nothing
     /// unless [`with_virtual_time`](Self::with_virtual_time) was used.
-    pub fn advance_clock_to(&mut self, deadline: Instant) {
+    pub fn advance_clock_to(&mut self, deadline: Timestamp) {
         self.runtime.ctx.state.borrow().clock.advance_to(deadline);
     }
 
@@ -285,7 +286,7 @@ impl ScriptDocument {
     /// Embedders which drive the document manually (rather than through an
     /// event loop `Waker`) can sleep until this deadline and then call
     /// [`poll`](Document::poll) to run due timers.
-    pub fn next_timer_deadline(&self) -> Option<Instant> {
+    pub fn next_timer_deadline(&self) -> Option<Timestamp> {
         self.runtime.next_timer_deadline()
     }
 
@@ -359,6 +360,7 @@ impl ScriptDocument {
         let Some(deadline) = self.runtime.next_timer_deadline() else {
             return;
         };
+        let deadline = Instant::now() + (deadline - self.clock_now());
 
         let sender = self.timer_thread.get_or_insert_with(|| {
             let (tx, rx) = channel::<Instant>();

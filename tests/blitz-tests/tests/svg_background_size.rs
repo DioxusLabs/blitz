@@ -32,7 +32,7 @@ fn pixel(background: &str, svg_src: &str, x: usize, y: usize) -> [u8; 3] {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve();
     let box_id = doc.query_selector("#box").unwrap().expect("#box");
     {
         let svg = SvgImageData::from_data(svg_src.as_bytes(), &usvg::Options::default())
@@ -44,7 +44,7 @@ fn pixel(background: &str, svg_src: &str, x: usize, y: usize) -> [u8; 3] {
             layer.image = ImageData::Svg(svg.clone());
         }
     }
-    doc.resolve(0.0);
+    doc.resolve();
     let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
         |scene| paint_scene(scene, doc.as_mut(), 1.0, 100, 100, 0, 0),
         100,
