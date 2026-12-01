@@ -90,8 +90,32 @@ impl crate::document::BaseDocument {
         }
         let is_class = name.ns == ns!() && name.local == local_name!("class");
         let is_id = name.ns == ns!() && name.local == local_name!("id");
-        let new_classes = new_value.filter(|_| is_class).map(parse_classes);
-        let new_id = new_value.filter(|_| is_id).map(Atom::from);
+        // Only the classes and id that are added or removed can change what
+        // matches.
+        let mut changed_classes = SmallVec::<[Atom; 4]>::new();
+        if is_class {
+            let old_classes = element.element_data().map_or(&[][..], |data| &data.classes);
+            let new_classes = new_value.map(parse_classes).unwrap_or_default();
+            changed_classes.extend(
+                old_classes
+                    .iter()
+                    .filter(|class| !new_classes.contains(class))
+                    .chain(
+                        new_classes
+                            .iter()
+                            .filter(|class| !old_classes.contains(class)),
+                    )
+                    .cloned(),
+            );
+        }
+        let mut changed_ids = SmallVec::<[Atom; 2]>::new();
+        if is_id {
+            let old_id = element.id();
+            let new_id = new_value.map(Atom::from);
+            if old_id != new_id.as_ref() {
+                changed_ids.extend(old_id.cloned().into_iter().chain(new_id));
+            }
+        }
         RelativeSelectorInvalidator {
             element,
             quirks_mode: self.stylist.quirks_mode(),
@@ -104,25 +128,19 @@ impl crate::document::BaseDocument {
             |element, scope, data, quirks_mode, collector| {
                 let map = data.relative_selector_invalidation_map();
                 let mut add = |dependency| collector.add_dependency(dependency, *element, scope);
-                if is_class {
-                    let mut add_class = |class: &Atom| {
-                        map.class_to_selector
-                            .get(class, quirks_mode)
-                            .into_iter()
-                            .flatten()
-                            .for_each(&mut add);
-                    };
-                    element.each_class(|class| add_class(&class.0));
-                    new_classes.iter().flatten().for_each(add_class);
+                for class in &changed_classes {
+                    map.class_to_selector
+                        .get(class, quirks_mode)
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut add);
                 }
-                if is_id {
-                    for id in element.id().into_iter().chain(new_id.as_ref()) {
-                        map.id_to_selector
-                            .get(id, quirks_mode)
-                            .into_iter()
-                            .flatten()
-                            .for_each(&mut add);
-                    }
+                for id in &changed_ids {
+                    map.id_to_selector
+                        .get(id, quirks_mode)
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut add);
                 }
                 map.other_attribute_affecting_selectors
                     .get(&name.local)
