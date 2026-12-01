@@ -14,6 +14,7 @@ use blitz_traits::events::{
     BlitzWheelSource, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
 };
 use blitz_traits::shell::Viewport;
+use blitz_traits::time::Timestamp;
 use winit::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
 use winit::keyboard::PhysicalKey;
 
@@ -109,7 +110,8 @@ pub struct View<Rend: WindowRenderer> {
     /// avoid a reference cycle.
     pub active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
     pointer_ids: PointerIds,
-    pub animation_timer: Option<Instant>,
+    /// The origin of the clock which drives the document's frame times
+    clock_origin: Instant,
     pub is_visible: bool,
     pub safe_area_insets: PhysicalInsets<u32>,
 
@@ -220,7 +222,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         Self {
             renderer: config.renderer,
             waker: None,
-            animation_timer: None,
+            clock_origin: Instant::now(),
             keyboard_modifiers: Default::default(),
             incoming_drag: None,
             proxy: proxy.clone(),
@@ -289,14 +291,9 @@ impl<Rend: WindowRenderer> View<Rend> {
             .unwrap()
     }
 
-    pub fn current_animation_time(&mut self) -> f64 {
-        match &self.animation_timer {
-            Some(start) => Instant::now().duration_since(*start).as_secs_f64(),
-            None => {
-                self.animation_timer = Some(Instant::now());
-                0.0
-            }
-        }
+    /// The current time on the clock which drives the document's frame times
+    pub fn now(&self) -> Timestamp {
+        Timestamp::from_duration(self.clock_origin.elapsed())
     }
 }
 
@@ -308,11 +305,12 @@ impl<Rend: WindowRenderer> View<Rend> {
     /// [`WindowRenderer::is_pending`]) are completed from [`redraw`](Self::redraw).
     pub fn resume(&mut self) {
         let window_id = self.window_id();
-        let animation_time = self.current_animation_time();
+        let now = self.now();
 
         let (width, height) = {
             let mut inner = self.doc.inner_mut();
-            inner.resolve(animation_time);
+            inner.begin_frame(now);
+            inner.resolve();
             inner.viewport().window_size
         };
 
@@ -351,9 +349,9 @@ impl<Rend: WindowRenderer> View<Rend> {
         // (its `set_size` only matches Active), so the surface created during
         // resume could be at a stale size by the time we get here.
         self.waker = Some(create_waker(&self.proxy, window_id));
-        let animation_time = self.current_animation_time();
-        self.doc
-            .resolve_and_settle(animation_time, self.waker.as_ref());
+        let now = self.now();
+        self.doc.inner_mut().begin_frame(now);
+        self.doc.resolve_and_settle(self.waker.as_ref());
         let mut inner = self.doc.inner_mut();
         let (width, height) = inner.viewport().window_size;
         let scale = inner.viewport().scale_f64();
@@ -425,11 +423,11 @@ impl<Rend: WindowRenderer> View<Rend> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_safe_area();
 
-        let animation_time = self.current_animation_time();
+        let now = self.now();
         let is_visible = self.is_visible;
 
-        self.doc
-            .resolve_and_settle(animation_time, self.waker.as_ref());
+        self.doc.inner_mut().begin_frame(now);
+        self.doc.resolve_and_settle(self.waker.as_ref());
 
         let mut inner = self.doc.inner_mut();
 
