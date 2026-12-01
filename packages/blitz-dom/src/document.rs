@@ -2052,6 +2052,34 @@ impl BaseDocument {
         true
     }
 
+    /// Focus the nearest inclusive ancestor of `target` that is focussable (including
+    /// `tabindex="-1"` elements), or clear focus if there is none. A disabled element
+    /// ends the search without changing focus.
+    pub fn focus_nearest_focussable_ancestor(&mut self, target: NodeId) {
+        let mut maybe_node_id = Some(target);
+        let focus_target = loop {
+            let Some(node_id) = maybe_node_id else {
+                break None;
+            };
+            let node = &self.nodes[node_id];
+            if let Some(el) = node.element_data() {
+                if el.has_attr(local_name!("disabled")) {
+                    return;
+                }
+                if el.is_focussable || el.attr_parsed::<i32>(local_name!("tabindex")).is_some() {
+                    break Some(node_id);
+                }
+            }
+            maybe_node_id = node.parent;
+        };
+
+        if let Some(node_id) = focus_target {
+            self.set_focus_to(node_id);
+        } else {
+            self.clear_focus();
+        }
+    }
+
     pub fn active_node(&mut self) -> bool {
         let Some(hover_node_id) = self.get_hover_node_id() else {
             return false;
