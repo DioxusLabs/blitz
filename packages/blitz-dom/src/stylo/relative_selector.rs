@@ -133,35 +133,49 @@ impl crate::document::BaseDocument {
         );
     }
 
-    /// Invalidate `:has()` anchors affected by inserting `node_id` (and its
-    /// subtree) into the document. Call after the node is attached.
-    pub(crate) fn invalidate_relative_selectors_for_insertion(&self, node_id: NodeId) {
-        let element = BlitzNode(&self.nodes[node_id]);
-        if !element.is_element() || !self.has_relative_selector_dependencies() {
+    /// Invalidate `:has()` anchors affected by inserting `child_ids` (and
+    /// their subtrees), which must be adjacent siblings. Call after they are
+    /// all attached.
+    pub(crate) fn invalidate_relative_selectors_for_insertion(&self, child_ids: &[NodeId]) {
+        let mut elements = child_ids
+            .iter()
+            .map(|id| BlitzNode(&self.nodes[*id]))
+            .filter(|node| node.is_element());
+        let Some(first) = elements.next() else {
+            return;
+        };
+        let last = elements.next_back().unwrap_or(first);
+        if !self.has_relative_selector_dependencies() {
             return;
         }
-        let inherited = inherit_relative_selector_search_direction(
-            Element::parent_element(&element),
-            element.prev_sibling_element(),
-        );
+        let prev = first.prev_sibling_element();
+        let inherited =
+            inherit_relative_selector_search_direction(Element::parent_element(&first), prev);
         if inherited.is_empty() {
             return;
         }
         let quirks_mode = self.stylist.quirks_mode();
-        // The element may have been inserted between two siblings that were
-        // connected through a next-sibling combinator (`.a:has(+ .b)`).
-        if let (Some(prev), Some(next)) = (
-            element.prev_sibling_element(),
-            element.next_sibling_element(),
-        ) {
-            if prev
-                .relative_selector_search_direction()
-                .intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING)
-            {
-                element.apply_selector_flags(
-                    ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING,
-                );
-                // Pretend the inserted element isn't there.
+        let inserted = || {
+            child_ids
+                .iter()
+                .map(|id| BlitzNode(&self.nodes[*id]))
+                .filter(|node| node.is_element())
+        };
+        // The elements may have been inserted between two siblings that were
+        // connected through a sibling combinator (`.a:has(+ .b)`, `:has(.a + .b)`).
+        if let (Some(prev), Some(next)) = (prev, last.next_sibling_element()) {
+            let prev_direction = prev.relative_selector_search_direction();
+            if !prev_direction.is_empty() {
+                if prev_direction
+                    .intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING)
+                {
+                    for element in inserted() {
+                        element.apply_selector_flags(
+                            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING,
+                        );
+                    }
+                }
+                // Pretend the inserted elements aren't there.
                 let map = SiblingTraversalMap::new(prev, prev.prev_sibling_element(), Some(next));
                 self.invalidate_relative_selector_side_effect(
                     prev,
@@ -176,19 +190,21 @@ impl crate::document::BaseDocument {
                 );
             }
         }
-        RelativeSelectorInvalidator {
-            element,
-            quirks_mode,
-            snapshots: None,
-            invalidated: relative_selector_invalidated,
-            sibling_traversal_map: SiblingTraversalMap::default(),
+        for element in inserted() {
+            RelativeSelectorInvalidator {
+                element,
+                quirks_mode,
+                snapshots: None,
+                invalidated: relative_selector_invalidated,
+                sibling_traversal_map: SiblingTraversalMap::default(),
+            }
+            .invalidate_relative_selectors_for_dom_mutation(
+                true,
+                &self.stylist,
+                inherited,
+                DomMutationOperation::Insert,
+            );
         }
-        .invalidate_relative_selectors_for_dom_mutation(
-            true,
-            &self.stylist,
-            inherited,
-            DomMutationOperation::Insert,
-        );
     }
 
     /// Invalidate `:has()` anchors affected by removing `node_id` (and its

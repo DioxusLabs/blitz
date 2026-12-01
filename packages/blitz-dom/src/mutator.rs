@@ -967,10 +967,8 @@ impl DocumentMutator<'_> {
         // Once all the children are attached (so their siblings are in place),
         // invalidate the `:has()` anchors that may now match.
         if new_parent_is_in_document {
-            for child_id in child_ids.iter().copied() {
-                self.doc
-                    .invalidate_relative_selectors_for_insertion(child_id);
-            }
+            self.doc
+                .invalidate_relative_selectors_for_insertion(child_ids);
         }
 
         // Transfer :focus-within from the old ancestor chain to the new one (the

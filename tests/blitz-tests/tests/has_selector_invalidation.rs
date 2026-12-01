@@ -211,3 +211,22 @@ fn has_rematches_after_an_attribute_change_on_an_inserted_element() {
     harness.pump();
     assert_eq!(background_of(&harness, "#anchor"), GREEN);
 }
+
+#[test]
+fn has_rematches_after_inserting_several_siblings_between() {
+    let mut harness = page("<div id=anchor class=c></div><p class=x></p>");
+    assert_eq!(background_of(&harness, "#anchor"), GREEN);
+    let anchor = harness.node("#anchor");
+
+    {
+        let mut doc = harness.base_mut();
+        let mut mutator = doc.mutate();
+        let nodes = [
+            mutator.create_element(qual_name("p"), Vec::new()),
+            mutator.create_element(qual_name("p"), Vec::new()),
+        ];
+        mutator.insert_nodes_after(anchor, &nodes);
+    }
+    harness.pump();
+    assert_eq!(background_of(&harness, "#anchor"), RED);
+}
