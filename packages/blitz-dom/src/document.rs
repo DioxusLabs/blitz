@@ -340,6 +340,8 @@ pub struct BaseDocument {
     pub(crate) click_count: u16,
     /// Whether we're currently in a text selection drag (moved 2px+ from mousedown)
     pub(crate) drag_mode: DragMode,
+    /// The focused element a Space keydown armed for activation, clicked on the matching keyup
+    pub(crate) space_activation_target: Option<NodeId>,
     /// The scrollbar thumb currently under the pointer, if any
     pub(crate) hovered_scrollbar: Option<crate::node::ScrollbarRef>,
     /// When each scroll container's overlay scrollbars were last shown
@@ -591,6 +593,7 @@ impl BaseDocument {
             mousedown_position: taffy::Point::ZERO,
             click_count: 0,
             drag_mode: DragMode::None,
+            space_activation_target: None,
             pointer_captures: SmallVec::new(),
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
@@ -1206,6 +1209,9 @@ impl BaseDocument {
         }
         if self.mousedown_node_id == Some(node_id) {
             self.mousedown_node_id = None;
+        }
+        if self.space_activation_target == Some(node_id) {
+            self.space_activation_target = None;
         }
         self.pointer_captures
             .retain(|(_, target)| *target != node_id);
@@ -1969,6 +1975,7 @@ impl BaseDocument {
                 });
             }
             self.focus_node_id = None;
+            self.space_activation_target = None;
             self.has_changes = true;
             self.shell_provider.request_redraw();
 
@@ -1999,6 +2006,9 @@ impl BaseDocument {
         tracing::info!("Focussed node {focus_node_id}");
 
         let shell_provider = self.shell_provider.clone();
+
+        // A Space press armed on the old node no longer activates it
+        self.space_activation_target = None;
 
         // Remove focus from the old node
         let old_focus_node_id = self.focus_node_id;
