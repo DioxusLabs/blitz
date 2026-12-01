@@ -9,19 +9,21 @@
 //! affected anchors (Selectors 4 §4.5).
 
 use blitz_traits::node_id::NodeId;
+use markup5ever::{QualName, local_name, ns};
 use selectors::{Element, OpaqueElement, attr::CaseSensitivity, matching::ElementSelectorFlags};
 use smallvec::SmallVec;
 use style::Atom;
 use style::context::QuirksMode;
 use style::dom::TElement;
 use style::invalidation::element::element_wrapper::{ElementSnapshot, ElementWrapper, Snapshots};
-use style::invalidation::element::invalidation_map::{Dependency, InvalidationMap};
+use style::invalidation::element::invalidation_map::InvalidationMap;
 use style::invalidation::element::invalidator::{InvalidationResult, SiblingTraversalMap};
 use style::invalidation::element::relative_selector::{
     DomMutationOperation, RelativeSelectorDependencyCollector, RelativeSelectorInvalidator,
 };
 
 use super::dom::BlitzNode;
+use crate::node::parse_classes;
 
 impl crate::document::BaseDocument {
     /// Whether any stylesheet contains a relative selector. Documents without
@@ -32,8 +34,8 @@ impl crate::document::BaseDocument {
             .any(|(data, _)| data.relative_invalidation_map_attributes().used)
     }
 
-    /// Invalidate `:has()` anchors affected by the state and attribute changes
-    /// recorded in the document's snapshots. Must run before the style
+    /// Invalidate `:has()` anchors affected by the state changes recorded in
+    /// the document's snapshots. Must run before the style
     /// traversal consumes the snapshots.
     pub(super) fn invalidate_relative_selectors_for_snapshots(&self) {
         if self.snapshots.is_empty() || !self.has_relative_selector_dependencies() {
@@ -59,7 +61,7 @@ impl crate::document::BaseDocument {
             invalidator.invalidate_relative_selectors_for_this(
                 &self.stylist,
                 |element, scope, data, quirks_mode, collector| {
-                    collect_snapshot_dependencies(
+                    collect_state_dependencies(
                         *element,
                         scope,
                         data.relative_selector_invalidation_map(),
@@ -70,6 +72,65 @@ impl crate::document::BaseDocument {
                 },
             );
         }
+    }
+
+    /// Invalidate `:has()` anchors affected by changing the attribute `name`
+    /// of `node_id`. Call before the change, with the value it is changing to
+    /// (`None` if removed): the anchors are found from where the element is
+    /// now, so this must not be deferred past a later move or removal.
+    pub(crate) fn invalidate_relative_selectors_for_attribute(
+        &self,
+        node_id: NodeId,
+        name: &QualName,
+        new_value: Option<&str>,
+    ) {
+        let element = BlitzNode(&self.nodes[node_id]);
+        if !element.is_element() || !self.has_relative_selector_dependencies() {
+            return;
+        }
+        let is_class = name.ns == ns!() && name.local == local_name!("class");
+        let is_id = name.ns == ns!() && name.local == local_name!("id");
+        let new_classes = new_value.filter(|_| is_class).map(parse_classes);
+        let new_id = new_value.filter(|_| is_id).map(Atom::from);
+        RelativeSelectorInvalidator {
+            element,
+            quirks_mode: self.stylist.quirks_mode(),
+            snapshots: None,
+            invalidated: relative_selector_invalidated,
+            sibling_traversal_map: SiblingTraversalMap::default(),
+        }
+        .invalidate_relative_selectors_for_this(
+            &self.stylist,
+            |element, scope, data, quirks_mode, collector| {
+                let map = data.relative_selector_invalidation_map();
+                let mut add = |dependency| collector.add_dependency(dependency, *element, scope);
+                if is_class {
+                    let mut add_class = |class: &Atom| {
+                        map.class_to_selector
+                            .get(class, quirks_mode)
+                            .into_iter()
+                            .flatten()
+                            .for_each(&mut add);
+                    };
+                    element.each_class(|class| add_class(&class.0));
+                    new_classes.iter().flatten().for_each(add_class);
+                }
+                if is_id {
+                    for id in element.id().into_iter().chain(new_id.as_ref()) {
+                        map.id_to_selector
+                            .get(id, quirks_mode)
+                            .into_iter()
+                            .flatten()
+                            .for_each(&mut add);
+                    }
+                }
+                map.other_attribute_affecting_selectors
+                    .get(&name.local)
+                    .into_iter()
+                    .flatten()
+                    .for_each(&mut add);
+            },
+        );
     }
 
     /// Invalidate `:has()` anchors affected by inserting `node_id` (and its
@@ -210,9 +271,9 @@ impl crate::document::BaseDocument {
 }
 
 /// Collect the relative selector dependencies of `element` affected by the
-/// changes between its snapshot and its current state and attributes. Mirrors
-/// the change detection of Stylo's `StateAndAttrInvalidationProcessor`.
-fn collect_snapshot_dependencies<'a, 'b>(
+/// state changes between its snapshot and its current state. (Attribute
+/// changes are invalidated when they happen.)
+fn collect_state_dependencies<'a, 'b>(
     element: BlitzNode<'a>,
     scope: Option<OpaqueElement>,
     map: &'a InvalidationMap,
@@ -222,73 +283,42 @@ fn collect_snapshot_dependencies<'a, 'b>(
 ) {
     let wrapper = ElementWrapper::new(element, snapshots);
     let state_changes = wrapper.state_changes();
+    if state_changes.is_empty() {
+        return;
+    }
     let Some(snapshot) = wrapper.snapshot() else {
         return;
     };
 
-    let mut add = |dependency: &'a Dependency| collector.add_dependency(dependency, element, scope);
-
-    let mut removed_id = None;
-    if snapshot.id_changed() {
-        let old_id = snapshot.id_attr();
-        let new_id = element.id();
-        if old_id != new_id {
-            removed_id = old_id;
-            for id in [old_id, new_id].into_iter().flatten() {
-                map.id_to_selector
-                    .get(id, quirks_mode)
-                    .into_iter()
-                    .flatten()
-                    .for_each(&mut add);
-            }
-        }
-    }
-
+    // State dependencies are keyed by id and class, so also look them up by
+    // the ones the element had when the snapshot was taken.
+    let removed_id = snapshot
+        .id_changed()
+        .then(|| snapshot.id_attr())
+        .flatten()
+        .filter(|old_id| element.id() != Some(*old_id));
     let mut classes_removed = SmallVec::<[Atom; 8]>::new();
     if snapshot.class_changed() {
-        let mut classes_changed = SmallVec::<[Atom; 8]>::new();
         snapshot.each_class(|c| {
             if !element.has_class(c, CaseSensitivity::CaseSensitive) {
                 classes_removed.push(c.0.clone());
             }
         });
-        element.each_class(|c| {
-            if !snapshot.has_class(c, CaseSensitivity::CaseSensitive) {
-                classes_changed.push(c.0.clone());
+    }
+
+    map.state_affecting_selectors.lookup_with_additional(
+        element,
+        quirks_mode,
+        removed_id,
+        &classes_removed,
+        state_changes,
+        |dependency| {
+            if dependency.state.intersects(state_changes) {
+                collector.add_dependency(&dependency.dep, element, scope);
             }
-        });
-        for class in classes_changed.iter().chain(classes_removed.iter()) {
-            map.class_to_selector
-                .get(class, quirks_mode)
-                .into_iter()
-                .flatten()
-                .for_each(&mut add);
-        }
-    }
-
-    snapshot.each_attr_changed(|attr| {
-        map.other_attribute_affecting_selectors
-            .get(attr)
-            .into_iter()
-            .flatten()
-            .for_each(&mut add);
-    });
-
-    if !state_changes.is_empty() {
-        map.state_affecting_selectors.lookup_with_additional(
-            element,
-            quirks_mode,
-            removed_id,
-            &classes_removed,
-            state_changes,
-            |dependency| {
-                if dependency.state.intersects(state_changes) {
-                    add(&dependency.dep);
-                }
-                true
-            },
-        );
-    }
+            true
+        },
+    );
 }
 
 /// The search directions a newly attached element (or the next sibling of a

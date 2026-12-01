@@ -168,3 +168,46 @@ fn has_rematches_a_nested_negated_has_after_a_state_change() {
     harness.click("#box");
     assert_eq!(background_of(&harness, "#anchor"), RED);
 }
+
+#[test]
+fn has_rematches_after_an_attribute_change_then_a_removal_or_move() {
+    let mut harness = page(
+        "<div id=removed class=d><span><span id=x1 class=x></span></span></div>\
+         <div id=moved class=d><span><span id=x2 class=x></span></span></div>",
+    );
+    assert_eq!(background_of(&harness, "#removed"), GREEN);
+    assert_eq!(background_of(&harness, "#moved"), GREEN);
+    let (x1, x2) = (harness.node("#x1"), harness.node("#x2"));
+    let body = harness.node("body");
+
+    // Both in one batch: the anchor must be found before the element leaves it.
+    {
+        let mut doc = harness.base_mut();
+        let mut mutator = doc.mutate();
+        mutator.clear_attribute(x1, attr_name("class"));
+        mutator.remove_node(x1);
+        mutator.clear_attribute(x2, attr_name("class"));
+        mutator.append_children(body, &[x2]);
+    }
+    harness.pump();
+    assert_eq!(background_of(&harness, "#removed"), RED);
+    assert_eq!(background_of(&harness, "#moved"), RED);
+}
+
+#[test]
+fn has_rematches_after_an_attribute_change_on_an_inserted_element() {
+    let mut harness = page("<div id=anchor class=d><span id=parent></span></div>");
+    assert_eq!(background_of(&harness, "#anchor"), RED);
+    let parent = harness.node("#parent");
+
+    // The element has never been styled when its class is set.
+    {
+        let mut doc = harness.base_mut();
+        let mut mutator = doc.mutate();
+        let span = mutator.create_element(qual_name("span"), Vec::new());
+        mutator.append_children(parent, &[span]);
+        mutator.set_attribute(span, attr_name("class"), "x");
+    }
+    harness.pump();
+    assert_eq!(background_of(&harness, "#anchor"), GREEN);
+}
