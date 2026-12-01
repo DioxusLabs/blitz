@@ -516,7 +516,7 @@ pub(crate) fn handle_pointerdown(
             }
 
             if moves_focus {
-                update_focus_for_press(doc, target);
+                doc.focus_nearest_focussable_ancestor(target);
             }
         }
         ClickTarget::TextInput {
@@ -613,7 +613,7 @@ pub(crate) fn handle_pointerup(
     // Dispatch a click event
     if do_click && event.button == MouseEventButton::Main {
         if event.is_finger() {
-            update_focus_for_press(doc, target);
+            doc.focus_nearest_focussable_ancestor(target);
         }
         doc.queue_ua_event(target, DomEventData::Click(event.clone()));
     }
@@ -622,28 +622,6 @@ pub(crate) fn handle_pointerup(
     if do_click && event.button == MouseEventButton::Secondary {
         doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()));
     }
-}
-
-/// Focus the nearest inclusive ancestor of `target` that is focusable (including
-/// `tabindex="-1"` elements), or clear focus if there is none. A disabled element
-/// ends the search without changing focus.
-fn update_focus_for_press(doc: &mut BaseDocument, target: NodeId) {
-    let mut maybe_node_id = Some(target);
-    while let Some(node_id) = maybe_node_id {
-        let node = &doc.nodes[node_id];
-        if let Some(el) = node.element_data() {
-            if el.has_attr(local_name!("disabled")) {
-                return;
-            }
-            if el.is_focussable || el.attr_parsed::<i32>(local_name!("tabindex")).is_some() {
-                doc.set_focus_to(node_id);
-                return;
-            }
-        }
-        maybe_node_id = node.parent;
-    }
-
-    doc.clear_focus();
 }
 
 pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &BlitzPointerEvent) {
