@@ -2057,21 +2057,27 @@ impl BaseDocument {
     /// ends the search without changing focus.
     pub fn focus_nearest_focussable_ancestor(&mut self, target: NodeId) {
         let mut maybe_node_id = Some(target);
-        while let Some(node_id) = maybe_node_id {
+        let focus_target = loop {
+            let Some(node_id) = maybe_node_id else {
+                break None;
+            };
             let node = &self.nodes[node_id];
             if let Some(el) = node.element_data() {
                 if el.has_attr(local_name!("disabled")) {
                     return;
                 }
                 if el.is_focussable || el.attr_parsed::<i32>(local_name!("tabindex")).is_some() {
-                    self.set_focus_to(node_id);
-                    return;
+                    break Some(node_id);
                 }
             }
             maybe_node_id = node.parent;
-        }
+        };
 
-        self.clear_focus();
+        if let Some(node_id) = focus_target {
+            self.set_focus_to(node_id);
+        } else {
+            self.clear_focus();
+        }
     }
 
     pub fn active_node(&mut self) -> bool {
