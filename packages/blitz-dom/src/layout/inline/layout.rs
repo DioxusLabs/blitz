@@ -23,6 +23,7 @@ use stylo_taffy::StyleFlags;
 
 use crate::layout::LayoutPassState;
 use crate::layout::resolve_calc_value;
+use crate::node::InlineLayoutBoxKind;
 use crate::stylo_to_parley;
 
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
@@ -457,8 +458,7 @@ impl LayoutPassState<'_> {
             && node_min_size == Size::NONE
             && aspect_ratio.is_none()
             && inline_layout.text.is_empty()
-            && inline_layout.layout.inline_boxes().len() == 0
-            && inline_layout.out_of_flow_boxes.is_empty()
+            && inline_layout.boxes.is_empty()
         {
             // Put layout back
             self.nodes[node_id]
@@ -1086,16 +1086,11 @@ impl LayoutPassState<'_> {
 
         // Store sizes and positions of inline boxes. Walking a line's items builds every
         // glyph run on it, so lines are only walked when there are boxes to find.
-        let mut span_cb_flags = StyleFlags::empty();
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
         for line in lines.into_iter().flatten() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
-                    if inputs.run_mode == RunMode::PerformLayout {
-                        span_cb_flags |=
-                            self.inline_span_cb_flags(node_id, NodeId::from_u64(ibox.id));
-                    }
                     let node = &self.nodes[NodeId::from_u64(ibox.id)];
                     let style = self.child_layout_style(node);
                     let padding = style
@@ -1179,15 +1174,18 @@ impl LayoutPassState<'_> {
 
         // Parley no longer stores absolute boxes in its lines; anchor them at the caret
         // for their position in the text. Floats have already been placed during line breaking.
-        let mut inline_boxes = inline_layout.layout.inline_boxes().peekable();
-        let mut preceding_inline_count = 0;
+        let mut span_cb_flags = StyleFlags::empty();
         let mut preceding_inline_index = None;
-        for (oof_index, oof) in inline_layout.out_of_flow_boxes.iter().enumerate() {
+        for (order, inline_box) in inline_layout.boxes.iter().enumerate() {
             if inputs.run_mode == RunMode::PerformLayout {
-                span_cb_flags |= self.inline_span_cb_flags(node_id, oof.node_id);
+                span_cb_flags |= self.inline_span_cb_flags(node_id, inline_box.node_id);
             }
-            let style = self.child_layout_style(&self.nodes[oof.node_id]);
-            if oof.is_floated {
+            if inline_box.kind == InlineLayoutBoxKind::Inline {
+                preceding_inline_index = Some(inline_box.text_index);
+                continue;
+            }
+            let style = self.child_layout_style(&self.nodes[inline_box.node_id]);
+            if inline_box.kind == InlineLayoutBoxKind::Floated {
                 let padding = style
                     .padding()
                     .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
@@ -1198,7 +1196,7 @@ impl LayoutPassState<'_> {
                     .margin()
                     .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
                 drop(style);
-                let layout = self.nodes[oof.node_id].unrounded_layout_mut();
+                let layout = self.nodes[inline_box.node_id].unrounded_layout_mut();
                 layout.padding = padding;
                 layout.border = border;
                 layout.margin = margin;
@@ -1223,18 +1221,15 @@ impl LayoutPassState<'_> {
 
             drop(style);
 
-            let Some((line, caret_x)) = inline_layout.layout.primary_caret(oof.text_index) else {
+            let Some((line, caret_x)) = inline_layout.layout.primary_caret(inline_box.text_index)
+            else {
                 continue;
             };
-            while let Some(ibox) = inline_boxes.next_if(|ibox| ibox.index < oof.text_index) {
-                preceding_inline_count += 1;
-                preceding_inline_index = Some(ibox.index);
-            }
             let line_has_in_flow_content = !is_inline_level
                 && (preceding_inline_index.is_some_and(|index| line.text_range().contains(&index))
-                    || line
-                        .runs()
-                        .any(|run| run.text_range().start < oof.text_index && run.advance() > 0.0));
+                    || line.runs().any(|run| {
+                        run.text_range().start < inline_box.text_index && run.advance() > 0.0
+                    }));
 
             // The static-position rectangle
             // (https://www.w3.org/TR/css-position-3/#staticpos-rect):
@@ -1272,8 +1267,8 @@ impl LayoutPassState<'_> {
             };
 
             oof_candidates.push(OofCandidate {
-                node: crate::taffy_node_id(oof.node_id),
-                order: (oof_index + preceding_inline_count) as u32,
+                node: crate::taffy_node_id(inline_box.node_id),
+                order: order as u32,
                 position,
                 static_position: taffy::Point {
                     x: AxisStaticPosition::from_alignment(
@@ -1297,7 +1292,6 @@ impl LayoutPassState<'_> {
                 },
             });
         }
-        drop(inline_boxes);
 
         // println!("INLINE LAYOUT FOR {:?}. max_advance: {:?}", node_id, max_advance);
         // dbg!(&inline_layout.text);

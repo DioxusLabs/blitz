@@ -72,6 +72,27 @@ fn out_of_flow_box_retains_its_text_offset() {
 }
 
 #[test]
+fn inline_boxes_stay_in_document_order_across_collapsible_space() {
+    let harness = Harness::from_html(
+        "<div id='test'>one <span id='float' style='float:left'>a</span>\
+         <span id='abs' style='position:absolute'>b</span>\
+         <span id='inline' style='display:inline-block'>c</span>two</div>",
+    );
+    let doc = harness.base();
+    let text = inline(&doc, "#test");
+    let floated = doc.query_selector("#float").unwrap().unwrap();
+    let abs = doc.query_selector("#abs").unwrap().unwrap();
+    let inline_box = doc.query_selector("#inline").unwrap().unwrap();
+    assert_eq!(text.text, "one \u{fffc}two");
+    assert!(
+        text.boxes_in_document_order()
+            .eq([(3, floated), (3, abs), (4, inline_box)])
+    );
+    assert_eq!(text.inline_box_char_index(inline_box), Some(4));
+    assert!(text.is_inline_box_char(4));
+}
+
+#[test]
 fn break_spaces_wraps_preserved_spaces_across_spans_and_br() {
     for display in ["inline", "contents"] {
         let harness = Harness::from_html(&format!(

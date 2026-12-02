@@ -15,7 +15,10 @@ use crate::{
     layout::list::BULLET_FONT_FAMILY,
     layout::replaced::is_inline_box_element,
     layout::text_transform::{CaseTransform, TextTransformer},
-    node::{ListItemLayout, ListItemLayoutPosition, Marker, OutOfFlowBox, TextBrush, TextLayout},
+    node::{
+        INLINE_BOX_CHAR, InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout,
+        ListItemLayoutPosition, Marker, TextBrush, TextLayout,
+    },
     stylo_to_parley,
 };
 
@@ -84,13 +87,13 @@ pub(crate) fn build_inline_layout_into(
     // The marker is a separate box, so words in the content don't continue from it.
     let mut text_transformer = TextTransformer::default();
     text_transformer.word_break(&builder);
-    let out_of_flow_boxes = &mut text_layout.out_of_flow_boxes;
-    out_of_flow_boxes.clear();
+    let boxes = &mut text_layout.boxes;
+    boxes.clear();
 
     if let Some(before_id) = root_node.before() {
         build_inline_layout_recursive(
             &mut builder,
-            out_of_flow_boxes,
+            boxes,
             &mut text_transformer,
             nodes,
             before_id,
@@ -100,7 +103,7 @@ pub(crate) fn build_inline_layout_into(
     for child_id in root_node.children.iter().copied() {
         build_inline_layout_recursive(
             &mut builder,
-            out_of_flow_boxes,
+            boxes,
             &mut text_transformer,
             nodes,
             child_id,
@@ -110,7 +113,7 @@ pub(crate) fn build_inline_layout_into(
     if let Some(after_id) = root_node.after() {
         build_inline_layout_recursive(
             &mut builder,
-            out_of_flow_boxes,
+            boxes,
             &mut text_transformer,
             nodes,
             after_id,
@@ -123,7 +126,7 @@ pub(crate) fn build_inline_layout_into(
 
     fn build_inline_layout_recursive(
         builder: &mut TreeBuilder<TextBrush>,
-        out_of_flow_boxes: &mut Vec<OutOfFlowBox>,
+        boxes: &mut Vec<InlineLayoutBox>,
         text_transformer: &mut TextTransformer,
         nodes: &crate::NodeTree,
         node_id: NodeId,
@@ -153,21 +156,14 @@ pub(crate) fn build_inline_layout_into(
                     .unwrap_or(PositionProperty::Static);
                 let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
                 let mut push_box = || {
-                    let is_absolute = position.is_absolutely_positioned();
-                    let is_floated =
-                        !is_absolute && cfg!(feature = "floats") && float.is_floating();
-                    if is_absolute || is_floated {
-                        out_of_flow_boxes.push(OutOfFlowBox {
-                            node_id,
-                            text_index: builder.text().len(),
-                            is_floated,
+                    let (kind, text_index) = if position.is_absolutely_positioned() {
+                        (InlineLayoutBoxKind::Absolute, builder.text().len())
+                    } else if cfg!(feature = "floats") && float.is_floating() {
+                        builder.push_floated_box(FloatedBox {
+                            id: node_id.as_u64(),
+                            index: 0,
                         });
-                        if is_floated {
-                            builder.push_floated_box(FloatedBox {
-                                id: node_id.as_u64(),
-                                index: 0,
-                            });
-                        }
+                        (InlineLayoutBoxKind::Floated, builder.text().len())
                     } else {
                         text_transformer.word_break(builder);
                         builder.push_inline_box(InlineBox {
@@ -180,7 +176,17 @@ pub(crate) fn build_inline_layout_into(
                                 .map(|s| stylo_to_parley::vertical_align(s))
                                 .unwrap_or_default(),
                         });
-                    }
+                        // Parley appends U+FFFC after flushing any pending collapsible space.
+                        (
+                            InlineLayoutBoxKind::Inline,
+                            builder.text().len() - INLINE_BOX_CHAR.len_utf8(),
+                        )
+                    };
+                    boxes.push(InlineLayoutBox {
+                        node_id,
+                        text_index,
+                        kind,
+                    });
                 };
 
                 match (display.outside(), display.inside()) {
@@ -208,7 +214,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(before_id) = node.before() {
                             build_inline_layout_recursive(
                                 builder,
-                                out_of_flow_boxes,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 before_id,
@@ -219,7 +225,7 @@ pub(crate) fn build_inline_layout_into(
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                             build_inline_layout_recursive(
                                 builder,
-                                out_of_flow_boxes,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 child_id,
@@ -229,7 +235,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(after_id) = node.after() {
                             build_inline_layout_recursive(
                                 builder,
-                                out_of_flow_boxes,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 after_id,
@@ -269,7 +275,7 @@ pub(crate) fn build_inline_layout_into(
                             if let Some(before_id) = node.before() {
                                 build_inline_layout_recursive(
                                     builder,
-                                    out_of_flow_boxes,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     before_id,
@@ -280,7 +286,7 @@ pub(crate) fn build_inline_layout_into(
                             for child_id in node.children.iter().copied() {
                                 build_inline_layout_recursive(
                                     builder,
-                                    out_of_flow_boxes,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     child_id,
@@ -290,7 +296,7 @@ pub(crate) fn build_inline_layout_into(
                             if let Some(after_id) = node.after() {
                                 build_inline_layout_recursive(
                                     builder,
-                                    out_of_flow_boxes,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     after_id,
