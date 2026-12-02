@@ -3,6 +3,9 @@ use blitz_traits::{
     node_id::NodeId,
 };
 
+use std::time::Duration;
+use web_time::Instant;
+
 use crate::BaseDocument;
 
 /// The axes a wheel event's default scroll moves.
@@ -86,12 +89,34 @@ impl WheelGesture {
     }
 }
 
+/// How long after fingers lift from a trackpad momentum scrolling may still start
+const MOMENTUM_START_DELAY: Duration = Duration::from_millis(100);
+/// How long after the last event a wheel gesture without phases is taken to have ended
+const UNPHASED_WHEEL_END_DELAY: Duration = Duration::from_millis(500);
+
+impl BaseDocument {
+    /// Place a wheel event in the current gesture (see [`WheelGesture::track`]), and set
+    /// when the gesture is taken to have ended if no event will report it.
+    pub(crate) fn track_wheel_event(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
+        let axes = self.wheel_gesture.track(event);
+        let end_delay = match self.wheel_gesture {
+            WheelGesture::Lifted { .. } => Some(MOMENTUM_START_DELAY),
+            WheelGesture::Idle if event.phase == BlitzWheelPhase::Moved => {
+                Some(UNPHASED_WHEEL_END_DELAY)
+            }
+            _ => None,
+        };
+        self.scrollend_deadline = end_delay.map(|delay| Instant::now() + delay);
+        axes
+    }
+}
+
 /// How far (in CSS pixels) a wheel event scrolls for each line of its delta.
 const WHEEL_LINE_PX: f64 = 20.0;
 
 pub(crate) fn handle_wheel(doc: &mut BaseDocument, _: NodeId, event: BlitzWheelEvent) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
-    let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event) {
+    let (scroll_x, scroll_y) = match doc.track_wheel_event(&event) {
         WheelAxes::Both => (scroll_x, scroll_y),
         WheelAxes::Horizontal => (scroll_x, 0.0),
         WheelAxes::Vertical => (0.0, scroll_y),

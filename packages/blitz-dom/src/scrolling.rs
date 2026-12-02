@@ -5,8 +5,9 @@ use blitz_traits::events::{BlitzScrollEvent, DomEvent, DomEventData, EventDispat
 use blitz_traits::node_id::NodeId;
 use style::values::computed::Overflow;
 use stylo_taffy::CopyStyleGetters;
-use web_time::{SystemTime, UNIX_EPOCH};
+use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::events::{DragMode, WheelGesture};
 use crate::util::Point;
 use crate::{BaseDocument, Node};
 
@@ -282,7 +283,7 @@ impl BaseDocument {
         }
 
         let has_changed = self.write_scroll_offset(target, end);
-        if has_changed && self.tracks_scroll_end(request.source) {
+        if has_changed {
             self.track_scroll(target);
         }
 
@@ -473,11 +474,31 @@ impl BaseDocument {
         })
     }
 
-    /// Whether a scroll from `source` is followed by a `scrollend` event. Programmatic
-    /// scrolls and flings end when they settle; other user scrolls are not tracked yet.
-    fn tracks_scroll_end(&self, source: ScrollSource) -> bool {
-        source == ScrollSource::Programmatic
-            || matches!(self.scroll_animation, ScrollAnimationState::Fling(_))
+    /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
+    /// drag is under way, a trackpad gesture has not ended, or a wheel gesture's deadline
+    /// (see [`scrollend_deadline`](Self::scrollend_deadline)) has not passed.
+    fn scroll_gesture_in_progress(&mut self) -> bool {
+        if matches!(
+            self.drag_mode,
+            DragMode::Panning(_) | DragMode::ScrollbarDrag(_)
+        ) || matches!(self.wheel_gesture, WheelGesture::Active { .. })
+        {
+            return true;
+        }
+        match self.scrollend_deadline {
+            Some(deadline) if Instant::now() < deadline => true,
+            _ => {
+                self.scrollend_deadline = None;
+                false
+            }
+        }
+    }
+
+    /// When a moved scroller's `scrollend` is next due, if it waits on a wheel gesture with
+    /// no end event. The embedder should resolve the document once it passes.
+    pub fn scrollend_deadline(&self) -> Option<Instant> {
+        self.scrollend_deadline
+            .filter(|_| !self.active_scroll_nodes.is_empty())
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles
@@ -491,7 +512,7 @@ impl BaseDocument {
     /// Queue a `scrollend` event for each scroller which moved and which no scroll
     /// animation is still moving.
     pub(crate) fn queue_scrollend_events(&mut self) {
-        if self.active_scroll_nodes.is_empty() {
+        if self.active_scroll_nodes.is_empty() || self.scroll_gesture_in_progress() {
             return;
         }
         let animating = match &self.scroll_animation {
