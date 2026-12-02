@@ -4,7 +4,7 @@ use blitz_traits::{
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
-use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
+use parley::{ContentWidths, FontContext, LayoutContext};
 
 use crate::util::ACTION_MOD;
 
@@ -21,11 +21,19 @@ impl TextBrush {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct OutOfFlowBox {
+    pub node_id: NodeId,
+    pub text_index: usize,
+    pub is_floated: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct TextLayout {
     pub text: String,
     pub content_widths: Option<ContentWidths>,
     pub layout: parley::layout::Layout<TextBrush>,
+    pub(crate) out_of_flow_boxes: Vec<OutOfFlowBox>,
     /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
     /// box, as applied by `align-content`.
     pub block_offset: f32,
@@ -59,7 +67,7 @@ impl TextLayout {
             && self
                 .layout
                 .inline_boxes()
-                .any(|ibox| ibox.kind == InlineBoxKind::InFlow && ibox.index == byte_index)
+                .any(|ibox| ibox.index == byte_index)
     }
 
     /// The byte index in `text` of the U+FFFC character that stands in for `node_id`, if it is
@@ -67,8 +75,25 @@ impl TextLayout {
     pub fn inline_box_char_index(&self, node_id: NodeId) -> Option<usize> {
         self.layout
             .inline_boxes()
-            .find(|ibox| ibox.id == node_id.as_u64() && ibox.kind == InlineBoxKind::InFlow)
+            .find(|ibox| ibox.id == node_id.as_u64())
             .map(|ibox| ibox.index)
+    }
+
+    /// The byte index and node id of each box in document order.
+    pub fn boxes_in_document_order(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+        let mut inline = self.layout.inline_boxes().peekable();
+        let mut out_of_flow = self.out_of_flow_boxes.iter().peekable();
+        std::iter::from_fn(move || {
+            if let Some(oof) = out_of_flow.peek()
+                && inline
+                    .peek()
+                    .is_none_or(|ibox| oof.text_index <= ibox.index)
+            {
+                out_of_flow.next().map(|b| (b.text_index, b.node_id))
+            } else {
+                inline.next().map(|b| (b.index, NodeId::from_u64(b.id)))
+            }
+        })
     }
 }
 
