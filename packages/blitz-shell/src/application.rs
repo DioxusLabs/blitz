@@ -270,17 +270,16 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
             }
         }
 
-        // Wake when a wheel gesture without an end event is taken to have ended, so that
-        // the scrollers it moved get their scrollend event
+        // Wake each document when it asks to be (see `needs_wakeup_in`)
         let now = Instant::now();
         let mut next_deadline: Option<Instant> = None;
         for view in self.windows.values_mut() {
-            let Some(deadline) = view.wheel_end_deadline else {
+            let Some(deadline) = view.wakeup_deadline else {
                 continue;
             };
             if deadline <= now {
-                view.wheel_end_deadline = None;
-                view.doc.inner_mut().wheel_end_delay_elapsed();
+                view.wakeup_deadline = None;
+                view.doc.inner_mut().wakeup();
                 view.window.request_redraw();
             } else {
                 next_deadline = Some(next_deadline.map_or(deadline, |next| next.min(deadline)));
