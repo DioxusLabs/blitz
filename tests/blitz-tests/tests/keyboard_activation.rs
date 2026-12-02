@@ -1,16 +1,19 @@
 //! A focused control is activated from the keyboard the way browsers do it: Enter on
 //! keydown, Space on keyup. Activation is a click, so the click's default action runs too.
 
-use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, NodeId};
+use blitz_dom::{
+    Document, DocumentConfig, EventDriver, EventHandler, NodeId, QualName, local_name, ns,
+};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::pointer_event;
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerId, DomEvent, DomEventData, EventState, KeyState, MouseEventButton,
     MouseEventButtons, UiEvent,
 };
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Records the clicks it sees, and cancels key events when asked to.
 #[derive(Default)]
@@ -39,21 +42,39 @@ impl EventHandler for &mut Recorder {
     }
 }
 
-fn doc() -> HtmlDocument {
+/// Records the URLs the document navigates to.
+#[derive(Default)]
+struct Navigations(Mutex<Vec<String>>);
+
+impl NavigationProvider for Navigations {
+    fn navigate_to(&self, options: NavigationOptions) {
+        self.0.lock().unwrap().push(options.url.to_string());
+    }
+}
+
+fn doc_with(navigations: Arc<Navigations>) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
         r#"<html><body style="margin:0">
             <button id="button" style="display:block; width:100px; height:20px">Button</button>
             <input id="checkbox" type="checkbox">
             <div id="div" tabindex="0">Div</div>
+            <form action="https://example.com/sent"><button id="submit">Send</button></form>
+            <details id="details"><summary id="summary">Summary</summary>Content</details>
+            <summary id="lone-summary" tabindex="0">Lone summary</summary>
         </body></html>"#,
         DocumentConfig {
             viewport: Some(Viewport::new(400, 400, 1.0, ColorScheme::Light)),
             html_parser_provider: Some(Arc::new(HtmlProvider) as _),
+            navigation_provider: Some(navigations as _),
             ..Default::default()
         },
     );
     doc.resolve(0.0);
     doc
+}
+
+fn doc() -> HtmlDocument {
+    doc_with(Arc::default())
 }
 
 fn focus(doc: &mut HtmlDocument, selector: &str) -> NodeId {
@@ -141,6 +162,19 @@ fn space_released_after_the_focus_left_does_not_click() {
 }
 
 #[test]
+fn space_released_after_the_button_was_disabled_does_not_click() {
+    let mut doc = doc();
+    let button = focus(&mut doc, "#button");
+    let mut recorder = Recorder::default();
+
+    send(&mut doc, &mut recorder, vec![space(KeyState::Pressed)]);
+    let disabled = QualName::new(None, ns!(), local_name!("disabled"));
+    doc.mutate().set_attribute(button, disabled, "");
+    send(&mut doc, &mut recorder, vec![space(KeyState::Released)]);
+    assert!(recorder.clicks.is_empty());
+}
+
+#[test]
 fn a_cancelled_space_keyup_ends_the_press_without_clicking() {
     let mut doc = doc();
     focus(&mut doc, "#button");
@@ -206,6 +240,56 @@ fn space_toggles_a_checkbox_but_enter_does_not() {
         vec![space(KeyState::Pressed), space(KeyState::Released)],
     );
     assert!(checked(&doc), "Space toggles it through the click");
+}
+
+#[test]
+fn enter_submits_a_form_through_its_button() {
+    let navigations = Arc::new(Navigations::default());
+    let mut doc = doc_with(navigations.clone());
+    focus(&mut doc, "#submit");
+    let mut recorder = Recorder::default();
+
+    send(&mut doc, &mut recorder, vec![enter(KeyState::Pressed)]);
+    let urls = navigations.0.lock().unwrap();
+    assert_eq!(urls.len(), 1);
+    assert!(
+        urls[0].starts_with("https://example.com/sent"),
+        "{}",
+        urls[0]
+    );
+}
+
+#[test]
+fn only_the_summary_of_a_details_is_activated() {
+    let mut doc = doc();
+    let details = doc.query_selector("#details").unwrap().unwrap();
+    let summary = focus(&mut doc, "#summary");
+    let mut recorder = Recorder::default();
+
+    send(&mut doc, &mut recorder, vec![enter(KeyState::Pressed)]);
+    assert_eq!(recorder.clicks, vec![summary]);
+    let details_open = doc
+        .get_node(details)
+        .unwrap()
+        .data
+        .has_attr(local_name!("open"));
+    assert!(details_open);
+
+    focus(&mut doc, "#lone-summary");
+    send(
+        &mut doc,
+        &mut recorder,
+        vec![
+            enter(KeyState::Pressed),
+            space(KeyState::Pressed),
+            space(KeyState::Released),
+        ],
+    );
+    assert_eq!(
+        recorder.clicks,
+        vec![summary],
+        "a summary outside <details>"
+    );
 }
 
 #[test]

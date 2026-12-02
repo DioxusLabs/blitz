@@ -94,50 +94,32 @@ pub(crate) fn handle_key_or_input_event(
     }
 }
 
-/// The keys that activate a focused element, as browsers do it: Enter on keydown, Space on
-/// keyup (once the keydown armed it). Activation dispatches a click, whose default action
-/// does the rest (submitting, toggling a checkbox, opening a `<details>`, following a link).
-struct ActivationKeys {
-    enter: bool,
-    space: bool,
-}
-
-fn activation_keys(doc: &BaseDocument, node_id: NodeId) -> ActivationKeys {
-    const NONE: ActivationKeys = ActivationKeys {
-        enter: false,
-        space: false,
-    };
-    const BOTH: ActivationKeys = ActivationKeys {
-        enter: true,
-        space: true,
-    };
-
+/// Whether Enter and Space activate the element, as `(enter, space)`. Browsers activate on
+/// Enter's keydown and Space's keyup, with a click whose default action does the rest.
+fn activation_keys(doc: &BaseDocument, node_id: NodeId) -> (bool, bool) {
     let Some(el) = doc.get_node(node_id).and_then(|node| node.element_data()) else {
-        return NONE;
+        return (false, false);
     };
     // A text input needs its keys, whatever its `type` attribute says
     if el.text_input_data().is_some() {
-        return NONE;
+        return (false, false);
     }
     if el.can_be_disabled() && el.has_attr(local_name!("disabled")) {
-        return NONE;
+        return (false, false);
     }
 
     match el.name.local {
-        local_name!("button") | local_name!("summary") => BOTH,
+        local_name!("button") => (true, true),
+        local_name!("summary") => {
+            let toggles = doc.summarized_details(node_id).is_some();
+            (toggles, toggles)
+        }
         local_name!("input") => match el.attr(local_name!("type")) {
-            Some("submit" | "reset" | "button" | "image") => BOTH,
-            Some("checkbox" | "radio") => ActivationKeys {
-                enter: false,
-                space: true,
-            },
-            _ => NONE,
+            Some("submit" | "reset" | "button" | "image") => (true, true),
+            Some("checkbox" | "radio") => (false, true),
+            _ => (false, false),
         },
-        _ if el.is_link() => ActivationKeys {
-            enter: true,
-            space: false,
-        },
-        _ => NONE,
+        _ => (el.is_link(), false),
     }
 }
 
@@ -162,12 +144,12 @@ fn handle_activation_keydown(
         return false;
     }
 
-    let keys = activation_keys(doc, node_id);
-    if keys.enter && event.key == Key::Named(NamedKey::Enter) {
+    let (enter, space) = activation_keys(doc, node_id);
+    if enter && event.key == Key::Named(NamedKey::Enter) {
         dispatch_activation_click(doc, node_id, event.modifiers);
         return true;
     }
-    if keys.space && is_space(event) {
+    if space && is_space(event) {
         doc.space_activation_target = Some(node_id);
         return true;
     }
@@ -186,9 +168,14 @@ pub(crate) fn handle_keyup(
         return;
     }
 
-    // Only the element that saw the Space keydown, and kept the focus since, is activated
+    // Any focus change disarms Space, so only the element that kept the focus matches
     let armed = doc.space_activation_target.take();
-    if !default_prevented && armed == Some(target) && doc.focus_node_id == Some(target) {
+    if default_prevented || armed != Some(target) {
+        return;
+    }
+    // It may have been disabled while Space was held
+    let (_, space) = activation_keys(doc, target);
+    if space {
         dispatch_activation_click(doc, target, event.modifiers);
     }
 }

@@ -975,6 +975,21 @@ impl BaseDocument {
         }
     }
 
+    /// The `<details>` element this node is the first `<summary>` of, if any
+    pub(crate) fn summarized_details(&self, summary_id: NodeId) -> Option<NodeId> {
+        let parent_id = self.get_node(summary_id)?.parent?;
+        let parent = &self.nodes[parent_id];
+        let is_first_summary = parent
+            .data
+            .is_element_with_tag_name(&local_name!("details"))
+            && parent.children.iter().copied().find(|&child_id| {
+                self.nodes[child_id]
+                    .data
+                    .is_element_with_tag_name(&local_name!("summary"))
+            }) == Some(summary_id);
+        is_first_summary.then_some(parent_id)
+    }
+
     /// Toggle the `open` attribute of a `<details>` element, expanding or
     /// collapsing it. This is the default action triggered when the element's
     /// first `<summary>` child is activated.
