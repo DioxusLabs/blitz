@@ -4,7 +4,7 @@ use blitz_traits::{
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
-use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
+use parley::{ContentWidths, FontContext, LayoutContext};
 
 use crate::util::ACTION_MOD;
 
@@ -21,11 +21,26 @@ impl TextBrush {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineLayoutBoxKind {
+    Inline,
+    Floated,
+    Absolute,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct InlineLayoutBox {
+    pub node_id: NodeId,
+    pub text_index: usize,
+    pub kind: InlineLayoutBoxKind,
+}
+
 #[derive(Clone, Default)]
 pub struct TextLayout {
     pub text: String,
     pub content_widths: Option<ContentWidths>,
     pub layout: parley::layout::Layout<TextBrush>,
+    pub(crate) boxes: Vec<InlineLayoutBox>,
     /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
     /// box, as applied by `align-content`.
     pub block_offset: f32,
@@ -57,18 +72,23 @@ impl TextLayout {
             .get(byte_index..)
             .is_some_and(|rest| rest.starts_with(INLINE_BOX_CHAR))
             && self
-                .layout
-                .inline_boxes()
-                .any(|ibox| ibox.kind == InlineBoxKind::InFlow && ibox.index == byte_index)
+                .boxes
+                .iter()
+                .any(|b| b.text_index == byte_index && b.kind == InlineLayoutBoxKind::Inline)
     }
 
     /// The byte index in `text` of the U+FFFC character that stands in for `node_id`, if it is
     /// an in-flow inline box of this layout.
     pub fn inline_box_char_index(&self, node_id: NodeId) -> Option<usize> {
-        self.layout
-            .inline_boxes()
-            .find(|ibox| ibox.id == node_id.as_u64() && ibox.kind == InlineBoxKind::InFlow)
-            .map(|ibox| ibox.index)
+        self.boxes
+            .iter()
+            .find(|b| b.node_id == node_id && b.kind == InlineLayoutBoxKind::Inline)
+            .map(|b| b.text_index)
+    }
+
+    /// The byte index and node id of each box in document order.
+    pub fn boxes_in_document_order(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+        self.boxes.iter().map(|b| (b.text_index, b.node_id))
     }
 }
 

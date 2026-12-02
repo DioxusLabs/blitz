@@ -1,8 +1,6 @@
 use blitz_traits::node_id::NodeId;
 use markup5ever::local_name;
-use parley::{
-    FontContext, InlineBox, InlineBoxKind, LayoutContext, TreeBuilder, WhiteSpaceCollapse,
-};
+use parley::{FloatedBox, FontContext, InlineBox, LayoutContext, TreeBuilder, WhiteSpaceCollapse};
 use style::{
     computed_values::position::T as PositionProperty,
     values::{
@@ -16,7 +14,10 @@ use crate::{
     NodeData,
     layout::list::BULLET_FONT_FAMILY,
     layout::text_transform::{CaseTransform, TextTransformer},
-    node::{ListItemLayout, ListItemLayoutPosition, Marker, TextBrush, TextLayout},
+    node::{
+        INLINE_BOX_CHAR, InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout,
+        ListItemLayoutPosition, Marker, TextBrush, TextLayout,
+    },
     stylo_to_parley,
 };
 
@@ -85,10 +86,13 @@ pub(crate) fn build_inline_layout_into(
     // The marker is a separate box, so words in the content don't continue from it.
     let mut text_transformer = TextTransformer::default();
     text_transformer.word_break(&builder);
+    let boxes = &mut text_layout.boxes;
+    boxes.clear();
 
     if let Some(before_id) = root_node.before() {
         build_inline_layout_recursive(
             &mut builder,
+            boxes,
             &mut text_transformer,
             nodes,
             before_id,
@@ -98,6 +102,7 @@ pub(crate) fn build_inline_layout_into(
     for child_id in root_node.children.iter().copied() {
         build_inline_layout_recursive(
             &mut builder,
+            boxes,
             &mut text_transformer,
             nodes,
             child_id,
@@ -107,6 +112,7 @@ pub(crate) fn build_inline_layout_into(
     if let Some(after_id) = root_node.after() {
         build_inline_layout_recursive(
             &mut builder,
+            boxes,
             &mut text_transformer,
             nodes,
             after_id,
@@ -119,6 +125,7 @@ pub(crate) fn build_inline_layout_into(
 
     fn build_inline_layout_recursive(
         builder: &mut TreeBuilder<TextBrush>,
+        boxes: &mut Vec<InlineLayoutBox>,
         text_transformer: &mut TextTransformer,
         nodes: &crate::NodeTree,
         node_id: NodeId,
@@ -143,18 +150,7 @@ pub(crate) fn build_inline_layout_into(
                 }
 
                 let display = node.display_style().unwrap_or(Display::inline());
-                let position = style
-                    .map(|s| s.clone_position())
-                    .unwrap_or(PositionProperty::Static);
-                let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
-                let box_kind = if position.is_absolutely_positioned() {
-                    InlineBoxKind::OutOfFlow
-                } else if float.is_floating() {
-                    InlineBoxKind::CustomOutOfFlow
-                } else {
-                    InlineBoxKind::InFlow
-                };
-
+                let tag_name = &element_data.name.local;
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {
                         // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
@@ -180,6 +176,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(before_id) = node.before() {
                             build_inline_layout_recursive(
                                 builder,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 before_id,
@@ -190,6 +187,7 @@ pub(crate) fn build_inline_layout_into(
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                             build_inline_layout_recursive(
                                 builder,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 child_id,
@@ -199,6 +197,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(after_id) = node.after() {
                             build_inline_layout_recursive(
                                 builder,
+                                boxes,
                                 text_transformer,
                                 nodes,
                                 after_id,
@@ -207,28 +206,10 @@ pub(crate) fn build_inline_layout_into(
                         }
                         builder.pop_style_span();
                     }
-                    (DisplayOutside::Inline, DisplayInside::Flow) => {
-                        let tag_name = &element_data.name.local;
-
-                        if element_data.is_inline_box() {
-                            if box_kind == InlineBoxKind::InFlow {
-                                text_transformer.word_break(builder);
-                            }
-                            builder.push_inline_box(InlineBox {
-                                id: node_id.as_u64(),
-                                kind: box_kind,
-                                // Overridden by push_inline_box method
-                                index: 0,
-                                // Width and height are set during layout
-                                width: 0.0,
-                                height: 0.0,
-                                baseline: None,
-                                vertical_align: node
-                                    .primary_styles()
-                                    .map(|s| stylo_to_parley::vertical_align(&s))
-                                    .unwrap_or_default(),
-                            });
-                        } else if *tag_name == local_name!("br") {
+                    (DisplayOutside::Inline, DisplayInside::Flow)
+                        if !element_data.is_inline_box() =>
+                    {
+                        if *tag_name == local_name!("br") {
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                             // TODO: update span id for br spans
                             builder.push_style_modification_span(&[
@@ -254,6 +235,7 @@ pub(crate) fn build_inline_layout_into(
                             if let Some(before_id) = node.before() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     before_id,
@@ -264,6 +246,7 @@ pub(crate) fn build_inline_layout_into(
                             for child_id in node.children.iter().copied() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     child_id,
@@ -273,6 +256,7 @@ pub(crate) fn build_inline_layout_into(
                             if let Some(after_id) = node.after() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    boxes,
                                     text_transformer,
                                     nodes,
                                     after_id,
@@ -283,24 +267,41 @@ pub(crate) fn build_inline_layout_into(
                             builder.pop_style_span();
                         }
                     }
-                    // Inline box
                     (_, _) => {
-                        if box_kind == InlineBoxKind::InFlow {
+                        let position = style
+                            .map(|s| s.clone_position())
+                            .unwrap_or(PositionProperty::Static);
+                        let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
+                        let (kind, text_index) = if position.is_absolutely_positioned() {
+                            (InlineLayoutBoxKind::Absolute, builder.text().len())
+                        } else if cfg!(feature = "floats") && float.is_floating() {
+                            builder.push_floated_box(FloatedBox {
+                                id: node_id.as_u64(),
+                                index: 0,
+                            });
+                            (InlineLayoutBoxKind::Floated, builder.text().len())
+                        } else {
                             text_transformer.word_break(builder);
-                        }
-                        builder.push_inline_box(InlineBox {
-                            id: node_id.as_u64(),
-                            kind: box_kind,
-                            // Overridden by push_inline_box method
-                            index: 0,
-                            // Width and height are set during layout
-                            width: 0.0,
-                            height: 0.0,
-                            baseline: None,
-                            vertical_align: node
-                                .primary_styles()
-                                .map(|s| stylo_to_parley::vertical_align(&s))
-                                .unwrap_or_default(),
+                            builder.push_inline_box(InlineBox {
+                                id: node_id.as_u64(),
+                                index: 0,
+                                width: 0.0,
+                                height: 0.0,
+                                baseline: None,
+                                vertical_align: style
+                                    .map(|s| stylo_to_parley::vertical_align(s))
+                                    .unwrap_or_default(),
+                            });
+                            // Parley appends U+FFFC after flushing any pending collapsible space.
+                            (
+                                InlineLayoutBoxKind::Inline,
+                                builder.text().len() - INLINE_BOX_CHAR.len_utf8(),
+                            )
+                        };
+                        boxes.push(InlineLayoutBox {
+                            node_id,
+                            text_index,
+                            kind,
                         });
                     }
                 };
