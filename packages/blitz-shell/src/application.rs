@@ -274,11 +274,13 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
         // the scrollers it moved get their scrollend event
         let now = Instant::now();
         let mut next_deadline: Option<Instant> = None;
-        for view in self.windows.values() {
-            let Some(deadline) = view.doc.inner().scrollend_deadline() else {
+        for view in self.windows.values_mut() {
+            let Some(deadline) = view.wheel_end_deadline else {
                 continue;
             };
             if deadline <= now {
+                view.wheel_end_deadline = None;
+                view.doc.inner_mut().wheel_end_delay_elapsed();
                 view.window.request_redraw();
             } else {
                 next_deadline = Some(next_deadline.map_or(deadline, |next| next.min(deadline)));

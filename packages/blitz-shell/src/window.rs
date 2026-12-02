@@ -136,6 +136,9 @@ pub struct View<Rend: WindowRenderer> {
     // See https://github.com/rust-windowing/winit/issues/3406
     #[cfg(target_os = "ios")]
     pub ios_request_redraw: std::cell::Cell<bool>,
+
+    /// When the document's wheel end delay passes, if the last wheel event set one
+    pub(crate) wheel_end_deadline: Option<Instant>,
 }
 
 impl<Rend: WindowRenderer> Drop for View<Rend> {
@@ -247,6 +250,8 @@ impl<Rend: WindowRenderer> View<Rend> {
 
             #[cfg(target_os = "ios")]
             ios_request_redraw: std::cell::Cell::new(false),
+
+            wheel_end_deadline: None,
         }
     }
 
@@ -949,6 +954,11 @@ impl<Rend: WindowRenderer> View<Rend> {
                 };
 
                 self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
+                self.wheel_end_deadline = self
+                    .doc
+                    .inner()
+                    .wheel_end_delay()
+                    .map(|delay| Instant::now() + delay);
             }
             WindowEvent::Focused(_) => {}
             WindowEvent::TouchpadPressure { .. } => {}

@@ -8,7 +8,6 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
 use style::values::computed::Overflow;
 use stylo_taffy::CopyStyleGetters;
-use web_time::Instant;
 
 use crate::events::{DragMode, WheelGesture};
 use crate::util::Point;
@@ -487,30 +486,28 @@ impl BaseDocument {
     }
 
     /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
-    /// drag is under way, a trackpad gesture has not ended, or a wheel gesture's deadline
-    /// (see [`scrollend_deadline`](Self::scrollend_deadline)) has not passed.
-    fn scroll_gesture_in_progress(&mut self) -> bool {
-        if matches!(
+    /// drag is under way, a trackpad gesture has not ended, or a wheel gesture's
+    /// [`wheel_end_delay`](Self::wheel_end_delay) has not elapsed.
+    fn scroll_gesture_in_progress(&self) -> bool {
+        matches!(
             self.drag_mode,
             DragMode::Panning(_) | DragMode::ScrollbarDrag(_)
         ) || matches!(self.wheel_gesture, WheelGesture::Active { .. })
-        {
-            return true;
-        }
-        match self.scrollend_deadline {
-            Some(deadline) if Instant::now() < deadline => true,
-            _ => {
-                self.scrollend_deadline = None;
-                false
-            }
-        }
+            || self.wheel_end_delay.is_some()
     }
 
-    /// When a moved scroller's `scrollend` is next due, if it waits on a wheel gesture with
-    /// no end event. The embedder should resolve the document once it passes.
-    pub fn scrollend_deadline(&self) -> Option<Instant> {
-        self.scrollend_deadline
-            .filter(|_| !self.active_scroll_nodes.is_empty())
+    /// How long after the last wheel event its gesture is taken to have ended, when no
+    /// event will report the end. The embedder should read this after each wheel event and
+    /// call [`wheel_end_delay_elapsed`](Self::wheel_end_delay_elapsed) once it has passed
+    /// with no further wheel events.
+    pub fn wheel_end_delay(&self) -> Option<Duration> {
+        self.wheel_end_delay
+    }
+
+    /// Tell the document that [`wheel_end_delay`](Self::wheel_end_delay) has passed since
+    /// the last wheel event, so the scrollers its gesture moved get their `scrollend`
+    pub fn wheel_end_delay_elapsed(&mut self) {
+        self.wheel_end_delay = None;
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles

@@ -9,7 +9,6 @@ use blitz_traits::events::{
     MouseEventButtons, PointerCoords, UiEvent, UiEventData,
 };
 use keyboard_types::Modifiers;
-use std::time::Instant;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
@@ -149,7 +148,7 @@ fn trackpad_scrollend_waits_for_momentum_to_start() {
     // Momentum may follow the fingers lifting
     let events = dispatch(&mut harness, [wheel(x, y, 0.0, Ended, Finger)]);
     assert!(!events.contains(&"scrollend"));
-    assert!(harness.base().scrollend_deadline().is_some());
+    assert!(harness.base().wheel_end_delay().is_some());
 
     let events = dispatch(
         &mut harness,
@@ -174,10 +173,10 @@ fn trackpad_scrollend_fires_after_lift_without_momentum() {
             wheel(x, y, 0.0, Ended, Finger),
         ],
     );
-    let deadline = harness.base().scrollend_deadline().expect("a deadline");
-    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+    assert!(harness.base().wheel_end_delay().is_some());
+    assert!(dispatch(&mut harness, []).is_empty());
+    harness.base_mut().wheel_end_delay_elapsed();
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
-    assert_eq!(harness.base().scrollend_deadline(), None);
 }
 
 #[test]
@@ -196,8 +195,8 @@ fn unphased_wheel_scrollend_fires_after_a_delay() {
     );
     assert!(events.contains(&"scroll") && !events.contains(&"scrollend"));
 
-    let deadline = harness.base().scrollend_deadline().expect("a deadline");
-    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+    assert!(harness.base().wheel_end_delay().is_some());
+    harness.base_mut().wheel_end_delay_elapsed();
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
 }
 
