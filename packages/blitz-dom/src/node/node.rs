@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use style::computed_values::flex_direction::T as FlexDirection;
 use style::computed_values::isolation::T as Isolation;
 use style::computed_values::overflow_x::T as Overflow;
@@ -145,6 +145,20 @@ pub struct Node {
 unsafe impl Send for Node {}
 unsafe impl Sync for Node {}
 
+/// Selector matching on different Stylo workers can set bits on the same node.
+#[derive(Default)]
+pub struct AtomicSelectorFlags(AtomicUsize);
+
+impl AtomicSelectorFlags {
+    pub fn get(&self) -> ElementSelectorFlags {
+        ElementSelectorFlags::from_bits_retain(self.0.load(Ordering::Relaxed))
+    }
+
+    pub fn insert(&self, flags: ElementSelectorFlags) {
+        self.0.fetch_or(flags.bits(), Ordering::Relaxed);
+    }
+}
+
 /// Generates forwarding accessors for fields that live on both [`ElementData`]
 /// (element / anonymous block nodes) and [`DocumentData`] (the document node).
 macro_rules! universal_accessors {
@@ -186,7 +200,7 @@ universal_accessors! {
     // `apply_selector_flags` deposits `for_parent()` flags on the parent node,
     // and the parent of the root <html> element is the document -- so the
     // document has to be able to hold selector flags too.
-    selector_flags / selector_flags_mut: Cell<ElementSelectorFlags>,
+    selector_flags / selector_flags_mut: AtomicSelectorFlags,
 }
 
 impl Node {
