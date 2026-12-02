@@ -365,6 +365,8 @@ pub struct BaseDocument {
     /// Scrollers which have moved and are awaiting a `scrollend` event. Includes scrolls
     /// which have already ended but whose `scrollend` has not been queued yet.
     pub(crate) active_scroll_nodes: Vec<ScrollTarget>,
+    /// When a wheel gesture with no end event is taken to have ended, for `scrollend`
+    pub(crate) scrollend_deadline: Option<Instant>,
     /// Events which have been generated but not yet dispatched. Drained by the
     /// [`EventDriver`](crate::EventDriver).
     pub(crate) pending_events: EventQueue,
@@ -617,6 +619,7 @@ impl BaseDocument {
             scrollbar_activity: HashMap::new(),
             scroll_animation: ScrollAnimationState::None,
             active_scroll_nodes: Vec::new(),
+            scrollend_deadline: None,
             pending_events: EventQueue::default(),
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
