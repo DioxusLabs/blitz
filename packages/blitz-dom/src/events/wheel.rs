@@ -39,6 +39,16 @@ pub(crate) enum WheelGesture {
 }
 
 impl WheelGesture {
+    /// How long after an event with `phase` the gesture is taken to have ended, when no
+    /// event will report its end
+    fn end_delay(&self, phase: BlitzWheelPhase) -> Option<Duration> {
+        match self {
+            WheelGesture::Lifted { .. } => Some(MOMENTUM_START_DELAY),
+            WheelGesture::Idle if phase == BlitzWheelPhase::Moved => Some(UNPHASED_WHEEL_END_DELAY),
+            _ => None,
+        }
+    }
+
     /// An event locks to an axis when the recent movement along that axis is at least this
     /// many times the movement along the other.
     const LOCK_RATIO: f64 = 2.0;
@@ -100,14 +110,10 @@ impl BaseDocument {
     /// when the gesture is taken to have ended if no event will report it.
     pub(crate) fn track_wheel_event(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
         let axes = self.wheel_gesture.track(event);
-        let end_delay = match self.wheel_gesture {
-            WheelGesture::Lifted { .. } => Some(MOMENTUM_START_DELAY),
-            WheelGesture::Idle if event.phase == BlitzWheelPhase::Moved => {
-                Some(UNPHASED_WHEEL_END_DELAY)
-            }
-            _ => None,
-        };
-        self.scrollend_deadline = end_delay.map(|delay| Instant::now() + delay);
+        self.scrollend_deadline = self
+            .wheel_gesture
+            .end_delay(event.phase)
+            .map(|delay| Instant::now() + delay);
         axes
     }
 }
