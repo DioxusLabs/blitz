@@ -680,10 +680,11 @@ impl DocumentMutator<'_> {
     pub fn remove_and_drop_all_children(&mut self, node_id: NodeId) {
         let parent_is_in_doc = self.doc.nodes[node_id].flags.is_in_document();
         if parent_is_in_doc {
-            let doc = &*self.doc;
-            for child_id in doc.nodes[node_id].children.iter().copied() {
-                doc.invalidate_relative_selectors_for_removal(child_id);
-            }
+            // A clear breaks the same relationships that appending these children to
+            // an empty parent would create. Inspect the range while it is attached.
+            let len = self.doc.nodes[node_id].children.len();
+            self.doc
+                .invalidate_relative_selectors_for_range(node_id, 0..len);
         }
         let parent = &mut self.doc.nodes[node_id];
         let children = mem::take(&mut parent.children);
@@ -968,7 +969,7 @@ impl DocumentMutator<'_> {
         // invalidate the `:has()` anchors that may now match.
         if new_parent_is_in_document {
             self.doc
-                .invalidate_relative_selectors_for_insertion(child_ids);
+                .invalidate_relative_selectors_for_range(parent_id, index..index + child_ids.len());
         }
 
         // Transfer :focus-within from the old ancestor chain to the new one (the

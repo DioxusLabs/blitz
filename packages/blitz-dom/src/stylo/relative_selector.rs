@@ -151,56 +151,59 @@ impl crate::document::BaseDocument {
         );
     }
 
-    /// Invalidate `:has()` anchors affected by inserting `child_ids` (and
-    /// their subtrees), which must be adjacent siblings. Call after they are
-    /// all attached.
-    pub(crate) fn invalidate_relative_selectors_for_insertion(&self, child_ids: &[NodeId]) {
-        let mut elements = child_ids
-            .iter()
-            .map(|id| BlitzNode(&self.nodes[*id]))
-            .filter(|node| node.is_element());
-        let Some(first) = elements.next() else {
-            return;
-        };
-        let last = elements.next_back().unwrap_or(first);
-        if !self.has_relative_selector_dependencies() {
+    /// Inspect the children in an inserted range, or all children before a clear.
+    pub(crate) fn invalidate_relative_selectors_for_range(
+        &self,
+        parent_id: NodeId,
+        range: std::ops::Range<usize>,
+    ) {
+        if range.is_empty() || !self.has_relative_selector_dependencies() {
             return;
         }
-        let prev = first.prev_sibling_element();
+        let children = &self.nodes[parent_id].children;
+        let as_element = |id: &NodeId| {
+            let node = BlitzNode(&self.nodes[*id]);
+            node.is_element().then_some(node)
+        };
+        let mut elements = children[range.clone()]
+            .iter()
+            .filter_map(as_element)
+            .peekable();
+        let Some(first) = elements.peek().copied() else {
+            return;
+        };
+        let mut before = children[..range.start].iter().rev().filter_map(as_element);
+        let mut after = children[range.end..].iter().filter_map(as_element);
+        let prev = before.next();
+        let next = after.next();
         let inherited =
             inherit_relative_selector_search_direction(Element::parent_element(&first), prev);
         if inherited.is_empty() {
             return;
         }
         let quirks_mode = self.stylist.quirks_mode();
-        let inserted = || {
-            child_ids
-                .iter()
-                .map(|id| BlitzNode(&self.nodes[*id]))
-                .filter(|node| node.is_element())
-        };
         // The elements may have been inserted between two siblings that were
         // connected through a sibling combinator (`.a:has(+ .b)`, `:has(.a + .b)`).
-        if let (Some(prev), Some(next)) = (prev, last.next_sibling_element()) {
+        if let (Some(prev), Some(next)) = (prev, next) {
             let prev_direction = prev.relative_selector_search_direction();
             if !prev_direction.is_empty() {
                 if prev_direction
                     .intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING)
                 {
-                    for element in inserted() {
+                    for element in elements.clone() {
                         element.apply_selector_flags(
                             ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING,
                         );
                     }
                 }
                 // Pretend the inserted elements aren't there.
-                let map = SiblingTraversalMap::new(prev, prev.prev_sibling_element(), Some(next));
+                let map = SiblingTraversalMap::new(prev, before.next(), Some(next));
                 self.invalidate_relative_selector_side_effect(
                     prev,
                     map,
                     DomMutationOperation::SideEffectPrevSibling,
                 );
-                let map = SiblingTraversalMap::new(next, Some(prev), next.next_sibling_element());
+                let map = SiblingTraversalMap::new(next, Some(prev), after.next());
                 self.invalidate_relative_selector_side_effect(
                     next,
                     map,
@@ -208,19 +211,30 @@ impl crate::document::BaseDocument {
                 );
             }
         }
-        for element in inserted() {
+        // Append visits every later sibling. Unlike Insert, it won't dismiss the
+        // first new match because another new sibling also matches.
+        let operation = if next.is_none() {
+            DomMutationOperation::Append
+        } else {
+            DomMutationOperation::Insert
+        };
+        let mut previous = prev;
+        while let Some(element) = elements.next() {
+            let map =
+                SiblingTraversalMap::new(element, previous, elements.peek().copied().or(next));
+            previous = Some(element);
             RelativeSelectorInvalidator {
                 element,
                 quirks_mode,
                 snapshots: None,
                 invalidated: relative_selector_invalidated,
-                sibling_traversal_map: SiblingTraversalMap::default(),
+                sibling_traversal_map: map,
             }
             .invalidate_relative_selectors_for_dom_mutation(
                 true,
                 &self.stylist,
                 inherited,
-                DomMutationOperation::Insert,
+                operation,
             );
         }
     }

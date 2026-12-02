@@ -230,3 +230,58 @@ fn has_rematches_after_inserting_several_siblings_between() {
     harness.pump();
     assert_eq!(background_of(&harness, "#anchor"), RED);
 }
+
+#[test]
+fn has_rematches_when_matching_siblings_are_inserted_together() {
+    let mut harness = page("<div class=d id=anchor><section id=list></section></div>");
+    let list = harness.node("#list");
+    assert_eq!(background_of(&harness, "#anchor"), RED);
+    let nodes = [
+        create_x(&mut harness, "span"),
+        create_x(&mut harness, "span"),
+    ];
+    harness.base_mut().mutate().append_children(list, &nodes);
+    harness.pump();
+    assert_eq!(background_of(&harness, "#anchor"), GREEN);
+}
+
+#[test]
+fn has_rematches_when_matching_siblings_are_cleared_together() {
+    for (survivor, expected) in [("", RED), ("<b class=x></b>", GREEN)] {
+        let mut harness = page(&format!(
+            "<div class=d id=anchor>{survivor}<section id=list>\
+             <span class=x></span>text<span class=x></span></section></div>"
+        ));
+        let list = harness.node("#list");
+        assert_eq!(background_of(&harness, "#anchor"), GREEN);
+        harness
+            .base_mut()
+            .mutate()
+            .remove_and_drop_all_children(list);
+        harness.pump();
+        assert_eq!(background_of(&harness, "#anchor"), expected);
+    }
+}
+
+#[test]
+fn has_rematches_adjacent_siblings_within_a_changed_range() {
+    let mut harness = Harness::from_html(
+        "<style>#anchor {background:red} #anchor:has(.x + .x) {background:green}</style>\
+         <div id=anchor><section id=list><i></i></section></div>",
+    );
+    let list = harness.node("#list");
+    assert_eq!(background_of(&harness, "#anchor"), RED);
+    let nodes = [
+        create_x(&mut harness, "span"),
+        create_x(&mut harness, "span"),
+    ];
+    harness.base_mut().mutate().append_children(list, &nodes);
+    harness.pump();
+    assert_eq!(background_of(&harness, "#anchor"), GREEN);
+    harness
+        .base_mut()
+        .mutate()
+        .remove_and_drop_all_children(list);
+    harness.pump();
+    assert_eq!(background_of(&harness, "#anchor"), RED);
+}
