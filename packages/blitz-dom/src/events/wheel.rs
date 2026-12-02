@@ -4,7 +4,6 @@ use blitz_traits::{
 };
 
 use std::time::Duration;
-use web_time::Instant;
 
 use crate::BaseDocument;
 
@@ -109,10 +108,7 @@ impl BaseDocument {
     /// when the gesture is taken to have ended if no event will report it.
     pub(crate) fn track_wheel_event(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
         let axes = self.wheel_gesture.track(event);
-        self.scrollend_deadline = self
-            .wheel_gesture
-            .end_delay(event.phase)
-            .map(|delay| Instant::now() + delay);
+        self.wheel_end_delay = self.wheel_gesture.end_delay(event.phase);
         axes
     }
 }
