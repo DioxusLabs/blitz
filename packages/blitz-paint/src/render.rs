@@ -45,6 +45,7 @@ use style::{
 use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
 use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
 use style::computed_values::isolation::T as Isolation;
+use style::computed_values::position::T as Position;
 use style::values::generics::color::GenericColor;
 use taffy::Layout;
 
@@ -1242,7 +1243,7 @@ impl ElementCx<'_, '_> {
                 // scroll (applied in `paint_scene`). A fixed box contained by a
                 // transformed ancestor scrolls with it like any out-of-flow box.
                 let child = &self.context.dom.as_ref().tree()[*child_id];
-                let child_transform = if child.taffy_position() == taffy::Position::Fixed
+                let child_transform = if child.position() == Position::Fixed
                     && Some(self.node.id) == self.context.root_element_id
                 {
                     let scroll = self.context.dom.as_ref().viewport_scroll();
