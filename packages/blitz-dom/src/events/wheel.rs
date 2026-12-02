@@ -51,15 +51,6 @@ impl WheelGesture {
         }
     }
 
-    /// The state an event that is not part of a phased gesture leaves the gesture in
-    fn unphased(event: &BlitzWheelEvent) -> Self {
-        if event.phase == BlitzWheelPhase::Moved {
-            Self::Unphased
-        } else {
-            Self::Idle
-        }
-    }
-
     /// An event locks to an axis when the recent movement along that axis is at least this
     /// many times the movement along the other.
     const LOCK_RATIO: f64 = 2.0;
@@ -72,7 +63,10 @@ impl WheelGesture {
     /// scroll is prevented, or the gesture loses track of where it starts and ends.
     pub(crate) fn track(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
         if event.source == BlitzWheelSource::Wheel {
-            *self = Self::unphased(event);
+            *self = match event.phase {
+                BlitzWheelPhase::Moved => Self::Unphased,
+                _ => Self::Idle,
+            };
             return WheelAxes::Both;
         }
 
@@ -84,7 +78,10 @@ impl WheelGesture {
             _ if started => (0.0, 0.0),
             Self::Active { recent } => recent,
             Self::Idle | Self::Lifted { .. } | Self::Unphased => {
-                *self = Self::unphased(event);
+                *self = match event.phase {
+                    BlitzWheelPhase::Moved => Self::Unphased,
+                    _ => Self::Idle,
+                };
                 return WheelAxes::Both;
             }
         };
