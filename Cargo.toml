@@ -59,11 +59,11 @@ browser-persistence = { path = "./apps/browser/persistence" }
 blitz-test-harness = { path = "./packages/blitz-test-harness" }
 
 # Servo dependencies
-style = { version = "0.24.0", package = "stylo" }
-style_traits = { version = "0.24.0", package = "stylo_traits" }
-style_atoms = { version = "0.24.0", package = "stylo_atoms" }
-style_config = { version = "0.24.0", package = "stylo_static_prefs" }
-style_dom = { version = "0.24.0", package = "stylo_dom" }
+style = { version = "0.25.0", package = "stylo" }
+style_traits = { version = "0.25.0", package = "stylo_traits" }
+style_atoms = { version = "0.25.0", package = "stylo_atoms" }
+style_config = { version = "0.25.0", package = "stylo_static_prefs" }
+style_dom = { version = "0.25.0", package = "stylo_dom" }
 selectors = { version = "0.43.0", package = "selectors" }
 cssparser = { version = "0.38.0" }
 
@@ -99,7 +99,7 @@ dioxus-cli-config = { version = "0.8.0-alpha.4" }
 dioxus-vdom-macro = { version = "0.8.0-alpha.4" }
 
 # Taffy + Parley + Fontations
-taffy = { version = "0.16.0", default-features = false, features = [
+taffy = { version = "0.16.1", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
@@ -135,7 +135,6 @@ usvg = "0.50.0"
 svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
-raw-window-handle = "0.6.0"
 winit = { version = "=0.31.0-beta.4" }
 accesskit = "0.25"
 rfd = { version = "0.17.1", default-features = false }
@@ -181,13 +180,11 @@ boa_runtime = "0.22"
 boa_gc = "0.22"
 
 # Other dependencies
-rustc-hash = "2.1.2"
 bytes = "1.7.1"
 slotmap = "1.0.7"
 tracing = "0.1.40"
 tracing-subscriber = "0.3"
 futures-util = "0.3.30"
-futures-intrusive = "0.5.0"
 pollster = "0.4"
 smol_str = "0.3"
 bitflags = "2.8.0"
