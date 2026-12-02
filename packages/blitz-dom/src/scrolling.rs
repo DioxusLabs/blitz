@@ -477,7 +477,7 @@ impl BaseDocument {
 
     /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
     /// drag is under way, or a wheel gesture has not ended (including one waiting out its
-    /// [`needs_wakeup_in`](Self::needs_wakeup_in)).
+    /// end delay).
     fn scroll_gesture_in_progress(&self) -> bool {
         matches!(
             self.drag_mode,
@@ -485,26 +485,12 @@ impl BaseDocument {
         ) || !matches!(self.wheel_gesture, WheelGesture::Idle)
     }
 
-    /// How long until the document needs [`wakeup`](Self::wakeup) to be called, if no
-    /// further input arrives first. Currently this is when a wheel gesture with no end
-    /// event is taken to have ended. The embedder should check this after handling events.
-    pub fn needs_wakeup_in(&self) -> Option<Duration> {
-        self.wheel_gesture.end_delay()
-    }
-
-    /// Called by the embedder once [`needs_wakeup_in`](Self::needs_wakeup_in) has passed
-    /// with no further input. The embedder should then resolve the document.
-    pub fn wakeup(&mut self) {
-        // TODO: this assumes the only thing that asks for a wakeup is a wheel gesture's end
-        // delay, so any wakeup means that delay has passed. Once something else can ask for
-        // a sooner wakeup, that wakeup would end the wheel gesture early: the gesture would
-        // reset to idle and its scrollers would get `scrollend` while the wheel may still
-        // be scrolling. Fix by storing a `Timestamp` deadline in `WheelGesture::Lifted` and
-        // `WheelGesture::Unphased`, and only ending the gesture once the `begin_frame` time
-        // reaches it (needs #1831).
-        if self.wheel_gesture.end_delay().is_some() {
-            self.wheel_gesture = WheelGesture::Idle;
-        }
+    /// How long from animation time `animation_time` until the document needs resolving
+    /// again, if no further input arrives first. Currently this is when a wheel gesture with
+    /// no end event is taken to have ended. The embedder should schedule a redraw for then,
+    /// checking this after handling input and after each resolve.
+    pub fn needs_wakeup_in(&self, animation_time: f64) -> Option<Duration> {
+        self.wheel_gesture.time_until_end(animation_time)
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles

@@ -148,7 +148,7 @@ fn trackpad_scrollend_waits_for_momentum_to_start() {
     // Momentum may follow the fingers lifting
     let events = dispatch(&mut harness, [wheel(x, y, 0.0, Ended, Finger)]);
     assert!(!events.contains(&"scrollend"));
-    assert!(harness.base().needs_wakeup_in().is_some());
+    assert!(harness.base().needs_wakeup_in(0.0).is_some());
 
     let events = dispatch(
         &mut harness,
@@ -173,9 +173,11 @@ fn trackpad_scrollend_fires_after_lift_without_momentum() {
             wheel(x, y, 0.0, Ended, Finger),
         ],
     );
-    assert!(harness.base().needs_wakeup_in().is_some());
+    assert!(harness.base().needs_wakeup_in(0.0).is_some());
+    harness.base_mut().resolve(0.0);
+    harness.base_mut().resolve(0.05);
     assert!(dispatch(&mut harness, []).is_empty());
-    harness.base_mut().wakeup();
+    harness.base_mut().resolve(0.1);
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
 }
 
@@ -195,8 +197,14 @@ fn unphased_wheel_scrollend_fires_after_a_delay() {
     );
     assert!(events.contains(&"scroll") && !events.contains(&"scrollend"));
 
-    assert!(harness.base().needs_wakeup_in().is_some());
-    harness.base_mut().wakeup();
+    harness.base_mut().resolve(0.0);
+    assert_eq!(
+        harness.base().needs_wakeup_in(0.2),
+        Some(std::time::Duration::from_millis(300))
+    );
+    harness.base_mut().resolve(0.4);
+    assert!(dispatch(&mut harness, []).is_empty());
+    harness.base_mut().resolve(0.5);
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
 }
 

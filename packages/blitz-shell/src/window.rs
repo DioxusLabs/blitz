@@ -134,7 +134,7 @@ pub struct View<Rend: WindowRenderer> {
     #[cfg(target_os = "ios")]
     pub ios_request_redraw: std::cell::Cell<bool>,
 
-    /// When the document next needs waking (see `needs_wakeup_in`)
+    /// When the document next needs a redraw without further input (see `needs_wakeup_in`)
     pub(crate) wakeup_deadline: Option<Instant>,
 }
 
@@ -294,6 +294,16 @@ impl<Rend: WindowRenderer> View<Rend> {
             .unwrap()
     }
 
+    /// Schedule the next redraw the document needs without further input (see
+    /// [`needs_wakeup_in`](blitz_dom::BaseDocument::needs_wakeup_in))
+    fn update_wakeup_deadline(&mut self, animation_time: f64) {
+        self.wakeup_deadline = self
+            .doc
+            .inner()
+            .needs_wakeup_in(animation_time)
+            .map(|delay| Instant::now() + delay);
+    }
+
     pub fn current_animation_time(&mut self) -> f64 {
         match &self.animation_timer {
             Some(start) => Instant::now().duration_since(*start).as_secs_f64(),
@@ -359,6 +369,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         let animation_time = self.current_animation_time();
         self.doc
             .resolve_and_settle(animation_time, self.waker.as_ref());
+        self.update_wakeup_deadline(animation_time);
         let mut inner = self.doc.inner_mut();
         let (width, height) = inner.viewport().window_size;
         let scale = inner.viewport().scale_f64();
@@ -435,6 +446,7 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         self.doc
             .resolve_and_settle(animation_time, self.waker.as_ref());
+        self.update_wakeup_deadline(animation_time);
 
         let mut inner = self.doc.inner_mut();
 
@@ -939,11 +951,8 @@ impl<Rend: WindowRenderer> View<Rend> {
                 };
 
                 self.doc.handle_ui_event(UiEvent::Wheel(event));
-                self.wakeup_deadline = self
-                    .doc
-                    .inner()
-                    .needs_wakeup_in()
-                    .map(|delay| Instant::now() + delay);
+                let animation_time = self.current_animation_time();
+                self.update_wakeup_deadline(animation_time);
             }
             WindowEvent::Focused(_) => {}
             WindowEvent::TouchpadPressure { .. } => {}
