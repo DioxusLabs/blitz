@@ -151,44 +151,7 @@ pub(crate) fn build_inline_layout_into(
                 }
 
                 let display = node.display_style().unwrap_or(Display::inline());
-                let position = style
-                    .map(|s| s.clone_position())
-                    .unwrap_or(PositionProperty::Static);
-                let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
-                let mut push_box = || {
-                    let (kind, text_index) = if position.is_absolutely_positioned() {
-                        (InlineLayoutBoxKind::Absolute, builder.text().len())
-                    } else if cfg!(feature = "floats") && float.is_floating() {
-                        builder.push_floated_box(FloatedBox {
-                            id: node_id.as_u64(),
-                            index: 0,
-                        });
-                        (InlineLayoutBoxKind::Floated, builder.text().len())
-                    } else {
-                        text_transformer.word_break(builder);
-                        builder.push_inline_box(InlineBox {
-                            id: node_id.as_u64(),
-                            index: 0,
-                            width: 0.0,
-                            height: 0.0,
-                            baseline: None,
-                            vertical_align: style
-                                .map(|s| stylo_to_parley::vertical_align(s))
-                                .unwrap_or_default(),
-                        });
-                        // Parley appends U+FFFC after flushing any pending collapsible space.
-                        (
-                            InlineLayoutBoxKind::Inline,
-                            builder.text().len() - INLINE_BOX_CHAR.len_utf8(),
-                        )
-                    };
-                    boxes.push(InlineLayoutBox {
-                        node_id,
-                        text_index,
-                        kind,
-                    });
-                };
-
+                let tag_name = &element_data.name.local;
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {
                         // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
@@ -244,12 +207,10 @@ pub(crate) fn build_inline_layout_into(
                         }
                         builder.pop_style_span();
                     }
-                    (DisplayOutside::Inline, DisplayInside::Flow) => {
-                        let tag_name = &element_data.name.local;
-
-                        if is_inline_box_element(tag_name) {
-                            push_box();
-                        } else if *tag_name == local_name!("br") {
+                    (DisplayOutside::Inline, DisplayInside::Flow)
+                        if !is_inline_box_element(tag_name) =>
+                    {
+                        if *tag_name == local_name!("br") {
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                             // TODO: update span id for br spans
                             builder.push_style_modification_span(&[
@@ -307,8 +268,43 @@ pub(crate) fn build_inline_layout_into(
                             builder.pop_style_span();
                         }
                     }
-                    // Inline box
-                    (_, _) => push_box(),
+                    (_, _) => {
+                        let position = style
+                            .map(|s| s.clone_position())
+                            .unwrap_or(PositionProperty::Static);
+                        let float = style.map(|s| s.clone_float()).unwrap_or(Float::None);
+                        let (kind, text_index) = if position.is_absolutely_positioned() {
+                            (InlineLayoutBoxKind::Absolute, builder.text().len())
+                        } else if cfg!(feature = "floats") && float.is_floating() {
+                            builder.push_floated_box(FloatedBox {
+                                id: node_id.as_u64(),
+                                index: 0,
+                            });
+                            (InlineLayoutBoxKind::Floated, builder.text().len())
+                        } else {
+                            text_transformer.word_break(builder);
+                            builder.push_inline_box(InlineBox {
+                                id: node_id.as_u64(),
+                                index: 0,
+                                width: 0.0,
+                                height: 0.0,
+                                baseline: None,
+                                vertical_align: style
+                                    .map(|s| stylo_to_parley::vertical_align(s))
+                                    .unwrap_or_default(),
+                            });
+                            // Parley appends U+FFFC after flushing any pending collapsible space.
+                            (
+                                InlineLayoutBoxKind::Inline,
+                                builder.text().len() - INLINE_BOX_CHAR.len_utf8(),
+                            )
+                        };
+                        boxes.push(InlineLayoutBox {
+                            node_id,
+                            text_index,
+                            kind,
+                        });
+                    }
                 };
             }
             NodeData::Text(data) => {
