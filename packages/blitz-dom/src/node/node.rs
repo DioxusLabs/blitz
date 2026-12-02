@@ -1122,7 +1122,7 @@ impl Node {
         let Some(containing_block) = self.containing_block().map(|id| self.with(id)) else {
             return false;
         };
-        (self.taffy_position() == taffy::Position::Fixed && containing_block.is_root_element())
+        (self.position() == Position::Fixed && containing_block.is_root_element())
             || containing_block.is_viewport_anchored()
     }
 
@@ -1319,12 +1319,11 @@ impl Node {
             .unwrap_or(taffy::Display::Block)
     }
 
-    /// The node's `position` as a [`taffy::Position`]. Returns [`taffy::Position::Static`]
-    /// for nodes without computed styles (e.g. text nodes).
-    pub fn taffy_position(&self) -> taffy::Position {
+    /// The node's computed `position` (`static` for nodes without styles).
+    pub fn position(&self) -> Position {
         self.primary_styles()
-            .map(|s| stylo_taffy::convert::position(s.get_box().position))
-            .unwrap_or(taffy::Position::Static)
+            .map(|s| s.get_box().position)
+            .unwrap_or(Position::Static)
     }
 
     /// Whether the node is an out-of-flow box that Taffy positions from its containing
@@ -1636,15 +1635,15 @@ impl Node {
             let Some(child) = self.tree().get(*child_id) else {
                 continue;
             };
-            let child_position = child.taffy_position();
+            let child_position = child.position();
             let mut child_x = x;
             let mut child_y = y;
-            if child_position.is_out_of_flow() {
+            if child_position.is_absolutely_positioned() {
                 // Fixed-position children of the root element are positioned
                 // against the viewport and do not scroll with it. (A fixed box
                 // whose containing block is a transformed ancestor scrolls with
                 // that ancestor like any other out-of-flow box.)
-                if child_position == taffy::Position::Fixed && self.is_root_element() {
+                if child_position == Position::Fixed && self.is_root_element() {
                     child_x -= self.scroll_offset().x as f32;
                     child_y -= self.scroll_offset().y as f32;
                     let viewport_scroll = self.tree().viewport_scroll();
