@@ -35,16 +35,28 @@ pub(crate) enum WheelGesture {
     /// The fingers have lifted from a gesture. Momentum scrolling that follows directly
     /// carries on from its recent movement.
     Lifted { recent: (f64, f64) },
+    /// A wheel which reports no gesture start or end has scrolled, and may scroll again
+    /// until [`UNPHASED_WHEEL_END_DELAY`] passes with no further events.
+    Unphased,
 }
 
 impl WheelGesture {
-    /// How long after an event with `phase` the gesture is taken to have ended, when no
-    /// event will report its end
-    fn end_delay(&self, phase: BlitzWheelPhase) -> Option<Duration> {
+    /// How long after the last event the gesture is taken to have ended, when no event
+    /// will report its end
+    pub(crate) fn end_delay(&self) -> Option<Duration> {
         match self {
-            WheelGesture::Lifted { .. } => Some(MOMENTUM_START_DELAY),
-            WheelGesture::Idle if phase == BlitzWheelPhase::Moved => Some(UNPHASED_WHEEL_END_DELAY),
-            _ => None,
+            Self::Lifted { .. } => Some(MOMENTUM_START_DELAY),
+            Self::Unphased => Some(UNPHASED_WHEEL_END_DELAY),
+            Self::Idle | Self::Active { .. } => None,
+        }
+    }
+
+    /// The state an event that is not part of a phased gesture leaves the gesture in
+    fn unphased(event: &BlitzWheelEvent) -> Self {
+        if event.phase == BlitzWheelPhase::Moved {
+            Self::Unphased
+        } else {
+            Self::Idle
         }
     }
 
@@ -60,7 +72,7 @@ impl WheelGesture {
     /// scroll is prevented, or the gesture loses track of where it starts and ends.
     pub(crate) fn track(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
         if event.source == BlitzWheelSource::Wheel {
-            *self = Self::Idle;
+            *self = Self::unphased(event);
             return WheelAxes::Both;
         }
 
@@ -71,8 +83,8 @@ impl WheelGesture {
             }
             _ if started => (0.0, 0.0),
             Self::Active { recent } => recent,
-            Self::Idle | Self::Lifted { .. } => {
-                *self = Self::Idle;
+            Self::Idle | Self::Lifted { .. } | Self::Unphased => {
+                *self = Self::unphased(event);
                 return WheelAxes::Both;
             }
         };
@@ -104,16 +116,6 @@ const MOMENTUM_START_DELAY: Duration = Duration::from_millis(100);
 /// How long after the last event a wheel gesture without phases is taken to have ended
 const UNPHASED_WHEEL_END_DELAY: Duration = Duration::from_millis(500);
 
-impl BaseDocument {
-    /// Place a wheel event in the current gesture (see [`WheelGesture::track`]), and set
-    /// when the gesture is taken to have ended if no event will report it.
-    pub(crate) fn track_wheel_event(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
-        let axes = self.wheel_gesture.track(event);
-        self.wheel_end_delay = self.wheel_gesture.end_delay(event.phase);
-        axes
-    }
-}
-
 /// How far (in CSS pixels) a wheel event scrolls for each line of its delta.
 const WHEEL_LINE_PX: f64 = 20.0;
 
@@ -124,7 +126,7 @@ pub(crate) fn handle_wheel(
     timestamp: Timestamp,
 ) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
-    let (scroll_x, scroll_y) = match doc.track_wheel_event(&event) {
+    let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event) {
         WheelAxes::Both => (scroll_x, scroll_y),
         WheelAxes::Horizontal => (scroll_x, 0.0),
         WheelAxes::Vertical => (0.0, scroll_y),
