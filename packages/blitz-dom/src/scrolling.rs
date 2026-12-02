@@ -476,14 +476,13 @@ impl BaseDocument {
     }
 
     /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
-    /// drag is under way, a trackpad gesture has not ended, or a wheel gesture's
-    /// [`wheel_end_delay`](Self::wheel_end_delay) has not elapsed.
+    /// drag is under way, or a wheel gesture has not ended (including one waiting out its
+    /// [`wheel_end_delay`](Self::wheel_end_delay)).
     fn scroll_gesture_in_progress(&self) -> bool {
         matches!(
             self.drag_mode,
             DragMode::Panning(_) | DragMode::ScrollbarDrag(_)
-        ) || matches!(self.wheel_gesture, WheelGesture::Active { .. })
-            || self.wheel_end_delay.is_some()
+        ) || !matches!(self.wheel_gesture, WheelGesture::Idle)
     }
 
     /// How long after the last wheel event its gesture is taken to have ended, when no
@@ -491,13 +490,15 @@ impl BaseDocument {
     /// call [`wheel_end_delay_elapsed`](Self::wheel_end_delay_elapsed) once it has passed
     /// with no further wheel events.
     pub fn wheel_end_delay(&self) -> Option<Duration> {
-        self.wheel_end_delay
+        self.wheel_gesture.end_delay()
     }
 
     /// Tell the document that [`wheel_end_delay`](Self::wheel_end_delay) has passed since
     /// the last wheel event, so the scrollers its gesture moved get their `scrollend`
     pub fn wheel_end_delay_elapsed(&mut self) {
-        self.wheel_end_delay = None;
+        if self.wheel_gesture.end_delay().is_some() {
+            self.wheel_gesture = WheelGesture::Idle;
+        }
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles

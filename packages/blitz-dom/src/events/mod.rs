@@ -141,7 +141,7 @@ pub(crate) fn handle_dom_event(
         match &event.data {
             // A scroll gesture has to see each of its events to know where it starts and ends.
             DomEventData::Wheel(data) => {
-                doc.track_wheel_event(data);
+                doc.wheel_gesture.track(data);
             }
             // The pointer has pressed or lifted whether or not the page wanted the default
             // action.
