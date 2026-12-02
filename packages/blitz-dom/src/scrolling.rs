@@ -283,7 +283,7 @@ impl BaseDocument {
 
         let has_changed = self.write_scroll_offset(target, end);
         if has_changed && self.tracks_scroll_end(request.source) {
-            self.mark_scroll_end_pending(target);
+            self.track_scroll(target);
         }
 
         // Transfer the delta the target could not consume to the next scroller in the chain.
@@ -481,7 +481,7 @@ impl BaseDocument {
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles
-    fn mark_scroll_end_pending(&mut self, target: ScrollTarget) {
+    fn track_scroll(&mut self, target: ScrollTarget) {
         let target = self.canonical_scroll_target(target);
         if !self.active_scroll_nodes.contains(&target) {
             self.active_scroll_nodes.push(target);
@@ -887,7 +887,7 @@ impl BaseDocument {
                     y: scroll_to.start.y + (scroll_to.end.y - scroll_to.start.y) * eased,
                 };
                 if self.write_scroll_offset(scroll_to.target, target) {
-                    self.mark_scroll_end_pending(scroll_to.target);
+                    self.track_scroll(scroll_to.target);
                 }
 
                 if progress >= 1.0 {
