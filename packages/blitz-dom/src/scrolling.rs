@@ -477,7 +477,7 @@ impl BaseDocument {
 
     /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
     /// drag is under way, or a wheel gesture has not ended (including one waiting out its
-    /// [`wheel_end_delay`](Self::wheel_end_delay)).
+    /// [`needs_wakeup_in`](Self::needs_wakeup_in)).
     fn scroll_gesture_in_progress(&self) -> bool {
         matches!(
             self.drag_mode,
@@ -485,17 +485,16 @@ impl BaseDocument {
         ) || !matches!(self.wheel_gesture, WheelGesture::Idle)
     }
 
-    /// How long after the last wheel event its gesture is taken to have ended, when no
-    /// event will report the end. The embedder should read this after each wheel event and
-    /// call [`wheel_end_delay_elapsed`](Self::wheel_end_delay_elapsed) once it has passed
-    /// with no further wheel events.
-    pub fn wheel_end_delay(&self) -> Option<Duration> {
+    /// How long until the document needs [`wakeup`](Self::wakeup) to be called, if no
+    /// further input arrives first. Currently this is when a wheel gesture with no end
+    /// event is taken to have ended. The embedder should check this after handling events.
+    pub fn needs_wakeup_in(&self) -> Option<Duration> {
         self.wheel_gesture.end_delay()
     }
 
-    /// Tell the document that [`wheel_end_delay`](Self::wheel_end_delay) has passed since
-    /// the last wheel event, so the scrollers its gesture moved get their `scrollend`
-    pub fn wheel_end_delay_elapsed(&mut self) {
+    /// Called by the embedder once [`needs_wakeup_in`](Self::needs_wakeup_in) has passed
+    /// with no further input. The embedder should then resolve the document.
+    pub fn wakeup(&mut self) {
         if self.wheel_gesture.end_delay().is_some() {
             self.wheel_gesture = WheelGesture::Idle;
         }

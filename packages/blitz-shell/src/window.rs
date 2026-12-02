@@ -134,8 +134,8 @@ pub struct View<Rend: WindowRenderer> {
     #[cfg(target_os = "ios")]
     pub ios_request_redraw: std::cell::Cell<bool>,
 
-    /// When the document's wheel end delay passes, if the last wheel event set one
-    pub(crate) wheel_end_deadline: Option<Instant>,
+    /// When the document next needs waking (see `needs_wakeup_in`)
+    pub(crate) wakeup_deadline: Option<Instant>,
 }
 
 impl<Rend: WindowRenderer> Drop for View<Rend> {
@@ -248,7 +248,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             #[cfg(target_os = "ios")]
             ios_request_redraw: std::cell::Cell::new(false),
 
-            wheel_end_deadline: None,
+            wakeup_deadline: None,
         }
     }
 
@@ -939,10 +939,10 @@ impl<Rend: WindowRenderer> View<Rend> {
                 };
 
                 self.doc.handle_ui_event(UiEvent::Wheel(event));
-                self.wheel_end_deadline = self
+                self.wakeup_deadline = self
                     .doc
                     .inner()
-                    .wheel_end_delay()
+                    .needs_wakeup_in()
                     .map(|delay| Instant::now() + delay);
             }
             WindowEvent::Focused(_) => {}
