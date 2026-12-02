@@ -495,6 +495,13 @@ impl BaseDocument {
     /// Called by the embedder once [`needs_wakeup_in`](Self::needs_wakeup_in) has passed
     /// with no further input. The embedder should then resolve the document.
     pub fn wakeup(&mut self) {
+        // TODO: this assumes the only thing that asks for a wakeup is a wheel gesture's end
+        // delay, so any wakeup means that delay has passed. Once something else can ask for
+        // a sooner wakeup, that wakeup would end the wheel gesture early: the gesture would
+        // reset to idle and its scrollers would get `scrollend` while the wheel may still
+        // be scrolling. Fix by storing a `Timestamp` deadline in `WheelGesture::Lifted` and
+        // `WheelGesture::Unphased`, and only ending the gesture once the `begin_frame` time
+        // reaches it (needs #1831).
         if self.wheel_gesture.end_delay().is_some() {
             self.wheel_gesture = WheelGesture::Idle;
         }
