@@ -2,7 +2,7 @@ use crate::Document;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, DomEventData, HitResult, PointerCoords,
+    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
@@ -315,6 +315,20 @@ impl Node {
     }
 
     #[inline]
+    /// The data of a `scroll` or `scrollend` event for this node
+    pub fn scroll_event_data(&self) -> BlitzScrollEvent {
+        let offset = *self.scroll_offset();
+        let layout = *self.final_layout();
+        BlitzScrollEvent {
+            scroll_top: offset.y,
+            scroll_left: offset.x,
+            scroll_width: self.scroll_width() as i32,
+            scroll_height: self.scroll_height() as i32,
+            client_width: layout.size.width as i32,
+            client_height: layout.size.height as i32,
+        }
+    }
+
     pub fn scroll_offset_mut(&mut self) -> &mut crate::Point<f64> {
         &mut self.layout_data_mut().scroll_offset
     }

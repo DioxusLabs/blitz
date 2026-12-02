@@ -530,6 +530,10 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     pub fn flush_pending_events(&mut self) {
         const MAX_EVENTS_PER_FLUSH: usize = 1024;
 
+        // Scrollers which settled since they last moved (e.g. after an instant
+        // programmatic scroll) fire scrollend after their final scroll event
+        self.doc.inner_mut().queue_scrollend_events();
+
         for _ in 0..MAX_EVENTS_PER_FLUSH {
             let Some(event) = self.doc.inner_mut().pop_pending_event() else {
                 return;

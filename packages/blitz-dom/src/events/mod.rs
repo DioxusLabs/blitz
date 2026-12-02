@@ -100,6 +100,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Input(_) => None,
         DomEventData::Wheel(data) => Some(UiEvent::Wheel(data)),
         DomEventData::Scroll(_) => None,
+        DomEventData::ScrollEnd(_) => None,
         DomEventData::Resize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
@@ -337,7 +338,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::TouchCancel(_) => {
             // Do nothing (default action handled via PointerCancel)
         }
-        DomEventData::Scroll(_) => {
+        DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
             // Handled elsewhere
         }
         DomEventData::Resize(_) => {
