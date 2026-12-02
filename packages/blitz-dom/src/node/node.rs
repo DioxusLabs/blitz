@@ -491,7 +491,8 @@ impl Node {
         }
     }
 
-    pub(crate) fn display_style(&self) -> Option<StyloDisplay> {
+    /// The computed display, adjusted for button inputs, if the node has styles.
+    pub fn display_style(&self) -> Option<StyloDisplay> {
         let display = self.primary_styles().as_ref()?.clone_display();
         Some(
             if self.element_data().is_some_and(|el| el.is_button_input()) {
@@ -2061,7 +2062,12 @@ impl Node {
             inline = wm.direction().is_rtl();
             block = wm.block_left_is_end();
             vertical = wm.swaps_axes();
-            if self.taffy_display() == taffy::Display::Flex {
+            if self.display_style().is_some_and(|display| {
+                matches!(
+                    display.inside(),
+                    DisplayInside::Flex | DisplayInside::WebkitBox
+                )
+            }) {
                 let position = style.get_position();
                 let row = matches!(
                     position.flex_direction,
