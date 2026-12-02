@@ -501,15 +501,15 @@ impl BaseDocument {
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles
     fn mark_scroll_end_pending(&mut self, target: ScrollTarget) {
         let target = self.canonical_scroll_target(target);
-        if !self.pending_scrollend.contains(&target) {
-            self.pending_scrollend.push(target);
+        if !self.active_scroll_nodes.contains(&target) {
+            self.active_scroll_nodes.push(target);
         }
     }
 
     /// Queue a `scrollend` event for each scroller which moved and which no scroll
     /// animation is still moving.
     pub(crate) fn queue_scrollend_events(&mut self) {
-        if self.pending_scrollend.is_empty() {
+        if self.active_scroll_nodes.is_empty() {
             return;
         }
         let animating = match &self.scroll_animation {
@@ -519,9 +519,9 @@ impl BaseDocument {
             }
             ScrollAnimationState::None => None,
         };
-        for target in std::mem::take(&mut self.pending_scrollend) {
+        for target in std::mem::take(&mut self.active_scroll_nodes) {
             if Some(target) == animating {
-                self.pending_scrollend.push(target);
+                self.active_scroll_nodes.push(target);
             } else {
                 self.queue_scrollend_event(target);
             }
