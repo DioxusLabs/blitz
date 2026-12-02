@@ -501,13 +501,16 @@ impl BaseDocument {
             }
             ScrollAnimationState::None => None,
         };
-        for target in std::mem::take(&mut self.active_scroll_nodes) {
+        // Taken and put back to reuse the allocation
+        let mut active = std::mem::take(&mut self.active_scroll_nodes);
+        active.retain(|&target| {
             if Some(target) == animating {
-                self.active_scroll_nodes.push(target);
-            } else {
-                self.queue_scrollend_event(target);
+                return true;
             }
-        }
+            self.queue_scrollend_event(target);
+            false
+        });
+        self.active_scroll_nodes = active;
     }
 
     fn queue_scrollend_event(&mut self, target: ScrollTarget) {
