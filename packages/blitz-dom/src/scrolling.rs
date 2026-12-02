@@ -427,7 +427,7 @@ impl BaseDocument {
                 }
 
                 if let Some(root_id) = self.try_root_element().map(|root| root.id)
-                    && let Some(event) = self.scroll_event_data(ScrollTarget::Viewport)
+                    && let Some(event) = self.viewport_scroll_event_data()
                 {
                     self.queue_ua_event(root_id, DomEventData::Scroll(event));
                 }
@@ -447,9 +447,8 @@ impl BaseDocument {
                 }
 
                 self.nodes.bump_geometry_generation();
-                if let Some(event) = self.scroll_event_data(ScrollTarget::Node(node_id)) {
-                    self.queue_ua_event(node_id, DomEventData::Scroll(event));
-                }
+                let event = self.nodes[node_id].scroll_event_data();
+                self.queue_ua_event(node_id, DomEventData::Scroll(event));
 
                 self.show_scrollbars(node_id);
                 self.shell_provider.request_redraw();
@@ -458,37 +457,20 @@ impl BaseDocument {
         }
     }
 
-    /// The data of a `scroll` or `scrollend` event for a (canonical) scroll target
-    fn scroll_event_data(&self, target: ScrollTarget) -> Option<BlitzScrollEvent> {
-        match target {
-            ScrollTarget::Viewport => {
-                let root = self.try_root_element()?;
-                let offset = self.viewport_scroll();
-                let layout = *root.final_layout();
-                let scale = self.viewport.scale() as f64;
-                Some(BlitzScrollEvent {
-                    scroll_top: offset.y,
-                    scroll_left: offset.x,
-                    scroll_width: layout.size.width.max(root.scroll_width()) as i32,
-                    scroll_height: layout.size.height.max(root.scroll_height()) as i32,
-                    client_width: (self.viewport.window_size.0 as f64 / scale) as i32,
-                    client_height: (self.viewport.window_size.1 as f64 / scale) as i32,
-                })
-            }
-            ScrollTarget::Node(node_id) => {
-                let node = self.nodes.get(node_id)?;
-                let offset = *node.scroll_offset();
-                let layout = *node.final_layout();
-                Some(BlitzScrollEvent {
-                    scroll_top: offset.y,
-                    scroll_left: offset.x,
-                    scroll_width: node.scroll_width() as i32,
-                    scroll_height: node.scroll_height() as i32,
-                    client_width: layout.size.width as i32,
-                    client_height: layout.size.height as i32,
-                })
-            }
-        }
+    /// The data of a `scroll` or `scrollend` event for the viewport
+    pub(crate) fn viewport_scroll_event_data(&self) -> Option<BlitzScrollEvent> {
+        let root = self.try_root_element()?;
+        let offset = self.viewport_scroll();
+        let layout = *root.final_layout();
+        let scale = self.viewport.scale() as f64;
+        Some(BlitzScrollEvent {
+            scroll_top: offset.y,
+            scroll_left: offset.x,
+            scroll_width: layout.size.width.max(root.scroll_width()) as i32,
+            scroll_height: layout.size.height.max(root.scroll_height()) as i32,
+            client_width: (self.viewport.window_size.0 as f64 / scale) as i32,
+            client_height: (self.viewport.window_size.1 as f64 / scale) as i32,
+        })
     }
 
     /// Whether a scroll from `source` is followed by a `scrollend` event. Programmatic
@@ -537,8 +519,12 @@ impl BaseDocument {
                 _ => return,
             },
         };
-        let Some(data) = self.scroll_event_data(target) else {
-            return;
+        let data = match target {
+            ScrollTarget::Viewport => match self.viewport_scroll_event_data() {
+                Some(data) => data,
+                None => return,
+            },
+            ScrollTarget::Node(node_id) => self.nodes[node_id].scroll_event_data(),
         };
         let mut event = DomEvent::new(
             event_target,
