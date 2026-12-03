@@ -10,7 +10,7 @@ use blitz_traits::shell::ShellProvider;
 
 use crate::document::DocumentEvent;
 use crate::net::{DocumentSrcHandler, ResourceHandler, stamped_request};
-use crate::text::DocumentText as _;
+use crate::text::TTextContext as _;
 use crate::{BaseDocument, DocumentConfig, UserAgentStylesheet, local_name};
 
 /// Maximum nesting depth of documents-within-documents. Iframes nested deeper

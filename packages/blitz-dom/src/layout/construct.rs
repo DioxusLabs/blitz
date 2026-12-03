@@ -24,7 +24,7 @@ use crate::{
     },
     node::{NodeFlags, NodeKind, SpecialElementData, TextInputData},
     qual_name,
-    text::{Editor as _, backend},
+    text::{TTextEditor as _, backend},
     traversal::iter_children_and_pseudos,
 };
 

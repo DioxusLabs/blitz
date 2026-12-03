@@ -3,9 +3,9 @@
 use blitz_traits::node_id::NodeId;
 
 /// Laying out an outside list marker.
-pub trait MarkerText: Sized {
+pub trait TMarkerLayout: Sized {
     /// What the marker is laid out with: the document's text context.
-    type Context;
+    type Context: super::TTextContext;
 
     /// Lays out `marker` for `node`, set in its computed style `style`, in the bullet font where
     /// `bullet`.

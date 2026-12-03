@@ -25,7 +25,7 @@ use thread_local::ThreadLocal;
 
 use super::{TextBrush, stylo_to_parley};
 use crate::text::FontFaceOverrides;
-use crate::text::{DocumentText, Fonts};
+use crate::text::{TFontContext, TTextContext};
 
 /// Parley's font context: the fonts documents lay out text with. Clones share their fonts.
 #[derive(Clone, Default)]
@@ -58,7 +58,7 @@ impl From<FontContext> for ParleyFontContext {
     }
 }
 
-impl Fonts for ParleyFontContext {
+impl TFontContext for ParleyFontContext {
     fn with_single_font(font_data: &[u8]) -> Self {
         let mut ctx = FontContext {
             source_cache: SourceCache::new_shared(),
@@ -108,8 +108,8 @@ pub struct ParleyTextContext {
     pub(crate) text_transformer: parley_web::TextTransformer,
 }
 
-impl DocumentText for ParleyTextContext {
-    type Fonts = ParleyFontContext;
+impl TTextContext for ParleyTextContext {
+    type FontContext = ParleyFontContext;
 
     fn new(fonts: Option<ParleyFontContext>) -> Self {
         let font_ctx = fonts

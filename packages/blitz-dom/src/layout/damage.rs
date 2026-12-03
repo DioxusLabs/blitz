@@ -6,7 +6,7 @@ use stylo_taffy::CopyStyleGetters;
 use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
-use crate::text::Editor as _;
+use crate::text::TTextEditor as _;
 use crate::tree::NodeTree;
 use crate::{
     BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,

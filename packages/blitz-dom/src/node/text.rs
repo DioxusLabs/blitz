@@ -5,7 +5,7 @@ use blitz_traits::{
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 
-use crate::text::{Edit, Editor as _, EditorMetrics, Motion, TextInputDriver, backend};
+use crate::text::{Edit, EditorMetrics, Motion, TTextEditor as _, TextInputDriver, backend};
 use crate::util::ACTION_MOD;
 
 /// A position in an inline root's laid-out text.
@@ -56,7 +56,7 @@ pub struct TextInputData {
 
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(<backend::TextEditor as crate::text::Editor>::new(
+        let editor = Box::new(<backend::TextEditor as crate::text::TTextEditor>::new(
             is_multiline,
         ));
         Self {
@@ -834,7 +834,7 @@ impl TextInputData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{DocumentText as _, backend};
+    use crate::text::{TTextContext as _, backend};
 
     #[test]
     fn ime_commit_replaces_preedit() {

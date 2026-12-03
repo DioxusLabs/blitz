@@ -5,7 +5,7 @@ use blitz_traits::net::Bytes;
 use super::backend;
 
 /// The fonts documents lay out text with. Clones share their fonts.
-pub trait Fonts: Clone + Default {
+pub trait TFontContext: Clone + Default {
     /// Fonts with only the fonts in `font_data`, decoded from WOFF or WOFF2 where it is, which
     /// every generic family resolves to, and no platform fonts: the setup for WASM, where browsers
     /// do not expose them.
@@ -18,15 +18,15 @@ pub trait Fonts: Clone + Default {
 
 /// What a document keeps for its text: its fonts, and the contexts the backend builds and
 /// breaks text in.
-pub trait DocumentText: Sized {
+pub trait TTextContext: Sized {
     /// The fonts documents lay out text with.
-    type Fonts: Fonts;
+    type FontContext: TFontContext;
 
     /// The context for a document handed `fonts`, or the default fonts.
-    fn new(fonts: Option<Self::Fonts>) -> Self;
+    fn new(fonts: Option<Self::FontContext>) -> Self;
 
     /// The fonts the document was handed, as it hands them to its iframes.
-    fn fonts(&self) -> Self::Fonts;
+    fn fonts(&self) -> Self::FontContext;
 
     /// Adds a web font that has loaded, under its `@font-face` rule's descriptors.
     fn add_web_font(&mut self, bytes: Bytes, overrides: &super::FontFaceOverrides);

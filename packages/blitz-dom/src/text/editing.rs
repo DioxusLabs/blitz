@@ -14,7 +14,7 @@ pub struct EditorMetrics {
     /// How wide and tall the laid-out text is, in CSS pixels.
     pub size: Size,
     /// Device pixels per CSS pixel that the text is laid out at, which
-    /// [`caret_rect`](Editor::caret_rect) is in.
+    /// [`caret_rect`](TTextEditor::caret_rect) is in.
     pub scale: f32,
 }
 
@@ -22,9 +22,9 @@ pub struct EditorMetrics {
 ///
 /// The setters record what changes, and the text is laid out again once, by the next
 /// [`refresh`](Self::refresh) or [`edit`](Self::edit).
-pub trait Editor: Clone + Sized {
+pub trait TTextEditor: Clone + Sized {
     /// What the editor lays its text out with: the document's text context.
-    type Context;
+    type Context: super::TTextContext;
 
     /// The text, with any text an input method is composing, which the selection indexes.
     fn raw_text(&self) -> &str;

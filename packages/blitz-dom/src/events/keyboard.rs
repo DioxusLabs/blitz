@@ -1,4 +1,6 @@
-use crate::{BaseDocument, node::GeneratedTextInputEvent, text::Editor as _, util::ACTION_MOD};
+use crate::{
+    BaseDocument, node::GeneratedTextInputEvent, text::TTextEditor as _, util::ACTION_MOD,
+};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,

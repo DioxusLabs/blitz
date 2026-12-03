@@ -4,7 +4,7 @@
 
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::NodeId;
-use blitz_dom::text::InlineLayout as _;
+use blitz_dom::text::TTextLayout as _;
 use blitz_dom::text::backend;
 use kurbo::Affine;
 use peniko::Fill;

@@ -10,7 +10,7 @@ use crate::node::{InlineContent, InlineTextHit, Node};
 /// Positions in the layout's text are byte offsets into the backend's laid-out text, which
 /// [`text_len`](Self::text_len) bounds; [`source_offset`](Self::source_offset) maps a node's own
 /// offsets into it where the backend can.
-pub trait InlineLayout: Default + Clone + std::fmt::Debug {
+pub trait TTextLayout: Default + Clone + std::fmt::Debug {
     /// Device pixels per CSS pixel that the layout was built at.
     fn scale(&self) -> f32;
 

@@ -4,7 +4,7 @@
 
 use blitz_dom::CopyStyleGetters;
 use blitz_dom::node::{InlineContent, ListItemLayoutPosition, Marker};
-use blitz_dom::text::InlineLayout as _;
+use blitz_dom::text::TTextLayout as _;
 use blitz_dom::text::backend;
 use blitz_dom::{Node, NodeId};
 use markup5ever::local_name;

@@ -1,4 +1,4 @@
-use blitz_dom::text::Editor as _;
+use blitz_dom::text::TTextEditor as _;
 use blitz_test_harness::{Harness, HarnessOptions};
 
 #[test]

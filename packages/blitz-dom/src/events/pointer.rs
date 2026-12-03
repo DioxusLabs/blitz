@@ -20,7 +20,7 @@ use crate::{
     BaseDocument,
     node::{ScrollbarRef, SpecialElementData},
     scrolling::{FlingState, ScrollAnimationState},
-    text::Editor as _,
+    text::TTextEditor as _,
 };
 
 #[derive(Debug, Clone, PartialEq)]

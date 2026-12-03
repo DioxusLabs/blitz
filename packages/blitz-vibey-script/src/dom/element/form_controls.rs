@@ -4,7 +4,7 @@ use super::attributes::{attr_getter, attr_setter, clear_attr, read_attr, write_a
 use crate::dom::js_str;
 use crate::dom::{dom_ctx, this_node_id};
 use blitz_dom::NodeId;
-use blitz_dom::text::Editor as _;
+use blitz_dom::text::TTextEditor as _;
 use boa_engine::{Context, JsResult, JsValue};
 
 pub(super) fn get_placeholder(

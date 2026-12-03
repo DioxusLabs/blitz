@@ -3,7 +3,7 @@ use markup5ever::{LocalName, local_name};
 
 use crate::{
     BaseDocument, ElementData,
-    text::Editor as _,
+    text::TTextEditor as _,
     traversal::{AncestorTraverser, TreeTraverser},
 };
 use blitz_traits::{

@@ -2,7 +2,7 @@ use blitz_traits::node_id::NodeId;
 
 use crate::BaseDocument;
 use crate::layout::TaffyDebugTree;
-use crate::text::InlineLayout as _;
+use crate::text::TTextLayout as _;
 
 impl BaseDocument {
     pub fn print_taffy_tree(&self) {

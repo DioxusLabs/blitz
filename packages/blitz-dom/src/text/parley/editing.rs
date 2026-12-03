@@ -10,7 +10,7 @@ use style::properties::ComputedValues;
 use stylo_taffy::CopyStyleGetters;
 
 use super::{ParleyTextContext, TextBrush, stylo_to_parley};
-use crate::text::{Edit, Editor, EditorMetrics, Motion};
+use crate::text::{Edit, EditorMetrics, Motion, TTextEditor};
 
 /// The text of an `<input>` or `<textarea>`, edited and laid out by Parley.
 #[derive(Clone)]
@@ -29,7 +29,7 @@ impl ParleyTextEditor {
     }
 }
 
-impl Editor for ParleyTextEditor {
+impl TTextEditor for ParleyTextEditor {
     type Context = ParleyTextContext;
 
     #[inline]
@@ -250,7 +250,7 @@ mod tests {
     use super::ParleyTextEditor;
     use crate::node::TextInputData;
     use crate::text::parley::ParleyTextContext;
-    use crate::text::{DocumentText as _, Edit, Editor, Motion};
+    use crate::text::{Edit, Motion, TTextContext as _, TTextEditor};
 
     /// Build a [`TextInputData`] with the given text laid out at scale 1.0.
     fn make_input(cx: &mut ParleyTextContext, is_multiline: bool, text: &str) -> TextInputData {
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn setters_lay_out_on_the_next_edit_or_refresh() {
         let mut cx = context();
-        let mut editor = <ParleyTextEditor as Editor>::new(false);
+        let mut editor = <ParleyTextEditor as TTextEditor>::new(false);
         editor.set_style(NodeId::from_u64(1), None, 1.0);
         editor.set_text("hello");
         assert_eq!(editor.metrics(), None);

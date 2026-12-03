@@ -11,7 +11,7 @@ use style::properties::ComputedValues;
 use super::{ParleyTextContext, TextBrush, stylo_to_parley};
 use crate::layout::list::BULLET_FONT_FAMILY;
 use crate::node::{InlineContent, InlineTextHit, Marker, Node};
-use crate::text::{InlineLayout, MarkerText};
+use crate::text::{TMarkerLayout, TTextLayout};
 
 /// An outside list marker, laid out by Parley.
 pub type ParleyMarkerLayout = parley::Layout<TextBrush>;
@@ -100,7 +100,7 @@ impl std::fmt::Debug for ParleyTextLayout {
     }
 }
 
-impl InlineLayout for ParleyTextLayout {
+impl TTextLayout for ParleyTextLayout {
     #[inline]
     fn scale(&self) -> f32 {
         self.layout.scale()
@@ -146,12 +146,12 @@ impl InlineLayout for ParleyTextLayout {
         let mut lines = self.layout.lines();
         let mut boxes = self.boxes.iter().peekable();
         // The U+FFFC characters that stand in for in-flow inline boxes, which are not text
-        let inline_box_chars: Vec<usize> = self
+        let mut inline_box_chars = self
             .boxes
             .iter()
             .filter(|ibox| ibox.kind == InlineLayoutBoxKind::Inline)
             .map(|ibox| ibox.text_index)
-            .collect();
+            .peekable();
         // The current line's runs, sorted from visual into logical order for bidi text
         let mut runs: Vec<Run<'_, TextBrush>> = Vec::new();
         let mut next_run = 0;
@@ -213,7 +213,12 @@ impl InlineLayout for ParleyTextLayout {
                     }
                     continue;
                 }
-                if inline_box_chars.contains(&range.start) {
+                // Clusters come in logical order, so the box characters before this one are passed
+                while inline_box_chars
+                    .next_if(|&index| index < range.start)
+                    .is_some()
+                {}
+                if inline_box_chars.next_if_eq(&range.start).is_some() {
                     continue;
                 }
                 match &mut pending {
@@ -410,7 +415,7 @@ impl InlineLayout for ParleyTextLayout {
     }
 }
 
-impl MarkerText for ParleyMarkerLayout {
+impl TMarkerLayout for ParleyMarkerLayout {
     type Context = ParleyTextContext;
 
     fn build(

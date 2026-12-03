@@ -1,6 +1,6 @@
 //! The Parley text backend.
 
-mod document;
+mod context;
 mod editing;
 pub(crate) mod inline;
 pub(crate) mod stylo_to_parley;
@@ -9,7 +9,7 @@ use blitz_traits::node_id::NodeId;
 
 /// The Parley crate, for the renderer's Parley painter.
 pub use ::parley;
-pub use document::{ParleyFontContext, ParleyTextContext};
+pub use context::{ParleyFontContext, ParleyTextContext};
 pub use editing::ParleyTextEditor;
 pub use inline::ParleyMarkerLayout;
 pub use inline::{INLINE_BOX_CHAR, ParleyTextLayout, TextOffsetMap};

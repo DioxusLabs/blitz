@@ -4,7 +4,7 @@ use anyrender::filters::{Filter, FilterEffect};
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::node::Marker;
 
-use blitz_dom::text::InlineLayout as _;
+use blitz_dom::text::TTextLayout as _;
 use blitz_dom::text::parley::parley::{GlyphRun, Line, PositionedLayoutItem};
 use blitz_dom::text::parley::{ParleyMarkerLayout, ParleyTextEditor, ParleyTextLayout, TextBrush};
 use blitz_dom::{BaseDocument, CopyStyleGetters, NodeId};

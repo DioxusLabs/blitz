@@ -5,20 +5,20 @@
 //! a type implementing [`TextBackend`] that checks they do. The rest of Blitz names the types
 //! through [`backend`] and is written against the traits.
 //!
-//! - `backend::FontContext` ([`Fonts`]): the fonts documents lay out text with.
-//! - `backend::TextContext` ([`DocumentText`]): a document's fonts and the contexts it builds
+//! - `backend::FontContext` ([`TFontContext`]): the fonts documents lay out text with.
+//! - `backend::TextContext` ([`TTextContext`]): a document's fonts and the contexts it builds
 //!   text in.
-//! - `backend::TextEditor` ([`Editor`]): the text of an `<input>` or `<textarea>`, and its
+//! - `backend::TextEditor` ([`TTextEditor`]): the text of an `<input>` or `<textarea>`, and its
 //!   editing.
-//! - `backend::TextLayout` ([`InlineLayout`]): an inline formatting context, read back for hit
+//! - `backend::TextLayout` ([`TTextLayout`]): an inline formatting context, read back for hit
 //!   testing, selection and `innerText`.
-//! - `backend::MarkerLayout` ([`MarkerText`]): an outside list marker.
+//! - `backend::MarkerLayout` ([`TMarkerLayout`]): an outside list marker.
 //! - [`FontFaceOverrides`] and [`FaceDescriptors`]: an `@font-face` rule's family name and
 //!   descriptors, which a backend registers a web font by, in [`parlance`]'s font value types.
 //!
 //! Painting is the renderer's part: blitz-paint paints the backend's types in a module of its own.
 
-mod document;
+mod context;
 mod editing;
 mod fonts;
 mod layout;
@@ -26,24 +26,24 @@ mod marker;
 
 pub use parlance;
 
-pub use document::{DocumentText, Fonts, build_single_font_ctx};
-pub use editing::{Edit, Editor, EditorMetrics, Motion, TextInputDriver};
+pub use context::{TFontContext, TTextContext, build_single_font_ctx};
+pub use editing::{Edit, EditorMetrics, Motion, TTextEditor, TextInputDriver};
 pub use fonts::{FaceDescriptors, FontFaceOverrides};
-pub use layout::InlineLayout;
-pub use marker::MarkerText;
+pub use layout::TTextLayout;
+pub use marker::TMarkerLayout;
 
 /// A text backend: the types it lays out and edits text with.
 pub trait TextBackend {
     /// The fonts documents lay out text with. Clones share their fonts.
-    type FontContext: Fonts;
+    type FontContext: TFontContext;
     /// What a document keeps for its text.
-    type TextContext: DocumentText<Fonts = Self::FontContext>;
+    type TextContext: TTextContext<FontContext = Self::FontContext>;
     /// The text of an `<input>` or `<textarea>`.
-    type TextEditor: Editor<Context = Self::TextContext>;
+    type TextEditor: TTextEditor<Context = Self::TextContext>;
     /// An inline formatting context.
-    type TextLayout: InlineLayout;
+    type TextLayout: TTextLayout;
     /// An outside list marker.
-    type MarkerLayout: MarkerText<Context = Self::TextContext>;
+    type MarkerLayout: TMarkerLayout<Context = Self::TextContext>;
 }
 
 pub mod parley;
