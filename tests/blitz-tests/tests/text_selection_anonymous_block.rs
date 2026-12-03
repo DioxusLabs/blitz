@@ -9,6 +9,7 @@
 
 use blitz_dom::{Document, DocumentConfig, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_test_harness::Harness;
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
@@ -95,6 +96,30 @@ fn node_center(doc: &HtmlDocument, node_id: NodeId) -> (f32, f32) {
         (rect.x + rect.width / 2.0) as f32,
         (rect.y + rect.height / 2.0) as f32,
     )
+}
+
+#[test]
+fn selected_inline_box_without_text_adds_no_separator() {
+    let mut harness = Harness::from_html(
+        r#"<div id="first">First</div>
+           <div id="box"><span style="display:inline-block; width:10px; height:10px"></span></div>
+           <div id="last">Last</div>"#,
+    );
+    let first = harness.node("#first");
+    let inline_box_root = harness.node("#box");
+    let last = harness.node("#last");
+    let mut doc = harness.base_mut();
+
+    doc.set_text_selection(first, 0, last, "Last".len());
+    assert!(
+        doc.get_text_selection_ranges()
+            .iter()
+            .any(|(id, _, _)| *id == inline_box_root)
+    );
+    assert_eq!(doc.get_selected_text().as_deref(), Some("First Last"));
+
+    doc.set_text_selection(first, 0, inline_box_root, '\u{fffc}'.len_utf8());
+    assert_eq!(doc.get_selected_text().as_deref(), Some("First"));
 }
 
 /// Regression test: dragging across "Outer" (wrapped in an anonymous block)

@@ -3135,19 +3135,22 @@ impl BaseDocument {
             let element_data = node.element_data()?;
             let inline_layout = element_data.inline_layout_data.as_ref()?;
 
-            if *end > inline_layout.text.len() {
+            let Some(text) = inline_layout.text.get(*start..*end) else {
+                continue;
+            };
+            let mut chars = text
+                .char_indices()
+                .filter(|&(i, _)| !inline_layout.is_inline_box_char(start + i))
+                .map(|(_, c)| c)
+                .peekable();
+            if chars.peek().is_none() {
                 continue;
             }
 
             if !result.is_empty() {
                 result.push(' ');
             }
-            let text = &inline_layout.text[*start..*end];
-            result.extend(
-                text.char_indices()
-                    .filter(|&(i, _)| !inline_layout.is_inline_box_char(start + i))
-                    .map(|(_, c)| c),
-            );
+            result.extend(chars);
         }
 
         if result.is_empty() {
