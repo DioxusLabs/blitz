@@ -4,8 +4,8 @@
 
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::NodeId;
-use blitz_dom::node::TextLayout;
 use blitz_dom::text::InlineLayout as _;
+use blitz_dom::text::backend;
 use kurbo::Affine;
 use peniko::Fill;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ pub(crate) use self::parley::{
 /// onto the scene.
 fn paint_selection(
     scene: &mut impl PaintScene,
-    layout: &TextLayout,
+    layout: &backend::TextLayout,
     transform: Affine,
     start: usize,
     end: usize,

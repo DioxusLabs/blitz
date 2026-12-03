@@ -33,7 +33,8 @@ use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
 use crate::Document;
 use crate::layout::table::TableContext;
-use crate::node::{TextInputData, TextLayout};
+use crate::node::TextInputData;
+use crate::text::backend;
 
 #[cfg(feature = "custom-widget")]
 use super::custom_widget::CustomWidgetData;
@@ -86,7 +87,7 @@ pub struct ElementData {
     pub mask_images: ThinVec<Option<ImageResourceData>>,
 
     /// Text layout (elements with inline inner display mode only)
-    pub inline_layout_data: Option<Box<TextLayout>>,
+    pub inline_layout_data: Option<Box<backend::TextLayout>>,
 
     /// Data associated with display: list-item. Note that this display mode
     /// does not exclude inline_layout_data
@@ -865,7 +866,7 @@ impl ElementData {
         resource_ids
     }
 
-    pub fn take_inline_layout(&mut self) -> Option<Box<TextLayout>> {
+    pub fn take_inline_layout(&mut self) -> Option<Box<backend::TextLayout>> {
         std::mem::take(&mut self.inline_layout_data)
     }
 
@@ -999,7 +1000,7 @@ pub enum Marker {
 #[derive(Clone)]
 pub enum ListItemLayoutPosition {
     Inside,
-    Outside(Box<crate::text::MarkerLayout>),
+    Outside(Box<backend::MarkerLayout>),
 }
 
 impl std::fmt::Debug for ListItemLayout {

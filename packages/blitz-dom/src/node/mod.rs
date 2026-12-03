@@ -12,7 +12,6 @@ mod stylo_data;
 mod svg;
 mod text;
 
-pub use crate::text::TextLayout;
 pub use crate::text::parley::{INLINE_BOX_CHAR, TextBrush, TextOffsetMap};
 pub(crate) use crate::text::parley::{InlineLayoutBox, InlineLayoutBoxKind};
 pub use attributes::{Attribute, Attributes};

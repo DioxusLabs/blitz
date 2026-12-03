@@ -22,9 +22,9 @@ use crate::{
     layout::damage::{
         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
     },
-    node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
+    node::{NodeFlags, NodeKind, SpecialElementData, TextInputData},
     qual_name,
-    text::Editor as _,
+    text::{Editor as _, backend},
     traversal::iter_children_and_pseudos,
 };
 
@@ -48,11 +48,11 @@ pub(crate) struct ConstructionTaskResult {
 
 #[derive(Clone)]
 pub(crate) enum ConstructionTaskData {
-    InlineLayout(Box<TextLayout>),
+    InlineLayout(Box<backend::TextLayout>),
 }
 
 pub(crate) enum ConstructionTaskResultData {
-    InlineLayout(Box<TextLayout>),
+    InlineLayout(Box<backend::TextLayout>),
 }
 
 /// Accumulator threaded through layout-child collection.
@@ -628,7 +628,8 @@ fn collect_layout_children_with_wrap(
                 let existing_layout = doc.nodes[container_node_id]
                     .element_data_mut()
                     .and_then(|el| el.inline_layout_data.take());
-                let layout = existing_layout.unwrap_or_else(|| Box::new(TextLayout::new()));
+                let layout =
+                    existing_layout.unwrap_or_else(|| Box::new(backend::TextLayout::new()));
 
                 // Queue node for inline layout construction. Deferring construction of inline layouts to a
                 // dedicated phase allows us to multithread the expensive text shaping step.

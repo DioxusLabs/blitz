@@ -6,10 +6,7 @@ use std::ops::Range;
 use blitz_traits::node_id::NodeId;
 use kurbo::{Rect, Size};
 
-use super::{Backend, TextBackend, TextContext};
-
-/// The text of an `<input>` or `<textarea>`, as the text backend edits and lays it out.
-pub type TextEditor = <Backend as TextBackend>::TextEditor;
+use super::backend;
 
 /// The size and scale of the laid-out text of an `<input>` or `<textarea>`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,14 +157,14 @@ pub enum Motion {
 /// An `<input>` or `<textarea>`'s editor with the document's text context, handed to
 /// [`BaseDocument::with_text_input`](crate::BaseDocument::with_text_input).
 pub struct TextInputDriver<'a> {
-    pub(crate) editor: &'a mut TextEditor,
-    pub(crate) cx: &'a mut TextContext,
+    pub(crate) editor: &'a mut backend::TextEditor,
+    pub(crate) cx: &'a mut backend::TextContext,
 }
 
 impl TextInputDriver<'_> {
     /// The editor, to read back.
     #[inline]
-    pub fn editor(&self) -> &TextEditor {
+    pub fn editor(&self) -> &backend::TextEditor {
         self.editor
     }
 

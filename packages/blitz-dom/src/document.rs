@@ -13,7 +13,7 @@ use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
 use crate::stylo_to_cursor_icon::stylo_to_cursor_icon;
-use crate::text::{DocumentText as _, InlineLayout as _, TextContext, TextInputDriver};
+use crate::text::{DocumentText as _, InlineLayout as _, TextInputDriver, backend};
 use crate::traversal::TreeTraverser;
 use crate::url::DocumentUrl;
 use crate::util::ImageType;
@@ -297,7 +297,7 @@ pub struct BaseDocument {
     pub(crate) snapshots: SnapshotMap,
 
     /// The document's fonts, and the contexts the text backend lays out text in
-    pub(crate) text_ctx: TextContext,
+    pub(crate) text_ctx: backend::TextContext,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -462,7 +462,7 @@ impl BaseDocument {
 
         let id = ID_GENERATOR.fetch_add(1, Ordering::SeqCst);
 
-        let text_ctx = TextContext::new(config.font_ctx);
+        let text_ctx = backend::TextContext::new(config.font_ctx);
 
         let viewport = config.viewport.unwrap_or_default();
         let media_type = config.media_type.unwrap_or_else(MediaType::screen);

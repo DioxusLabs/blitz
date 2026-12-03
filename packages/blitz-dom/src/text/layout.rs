@@ -3,11 +3,7 @@
 use blitz_traits::node_id::NodeId;
 use kurbo::Rect;
 
-use super::{Backend, TextBackend};
 use crate::node::{InlineContent, InlineTextHit, Node};
-
-/// An inline formatting context, as the text backend lays it out.
-pub type TextLayout = <Backend as TextBackend>::TextLayout;
 
 /// An inline formatting context's lines, as a text backend lays them out and reads them back.
 ///

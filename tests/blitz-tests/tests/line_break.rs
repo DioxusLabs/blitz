@@ -1,10 +1,10 @@
 //! The CSS `line-break` property controls the soft wrap opportunities used for
 //! inline layout.
 
-use blitz_dom::{BaseDocument, node::TextLayout};
+use blitz_dom::{BaseDocument, text::backend};
 use blitz_test_harness::Harness;
 
-fn inline<'a>(doc: &'a BaseDocument, selector: &str) -> &'a TextLayout {
+fn inline<'a>(doc: &'a BaseDocument, selector: &str) -> &'a backend::TextLayout {
     let id = doc.query_selector(selector).unwrap().unwrap();
     doc.get_node(id)
         .unwrap()

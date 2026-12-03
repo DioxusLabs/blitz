@@ -5,9 +5,7 @@ use blitz_traits::{
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 
-use crate::text::{
-    Edit, Editor as _, EditorMetrics, Motion, TextContext, TextEditor, TextInputDriver,
-};
+use crate::text::{Edit, Editor as _, EditorMetrics, Motion, TextInputDriver, backend};
 use crate::util::ACTION_MOD;
 
 /// A position in an inline root's laid-out text.
@@ -41,7 +39,7 @@ pub enum GeneratedTextInputEvent {
 #[derive(Clone)]
 pub struct TextInputData {
     /// The text backend's editor
-    pub editor: Box<TextEditor>,
+    pub editor: Box<backend::TextEditor>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
     /// The scroll offset of the text content within the input, in CSS (unscaled) pixels.
@@ -58,7 +56,9 @@ pub struct TextInputData {
 
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(<TextEditor as crate::text::Editor>::new(is_multiline));
+        let editor = Box::new(<backend::TextEditor as crate::text::Editor>::new(
+            is_multiline,
+        ));
         Self {
             editor,
             is_multiline,
@@ -89,7 +89,7 @@ impl TextInputData {
     /// Handles a click at a CSS-pixel point relative to the scrolled text origin.
     pub(crate) fn click_at_point(
         &mut self,
-        cx: &mut TextContext,
+        cx: &mut backend::TextContext,
         point: taffy::Point<f32>,
         click_count: u16,
         shift: bool,
@@ -107,7 +107,7 @@ impl TextInputData {
     /// Extends a drag selection to a CSS-pixel point relative to the scrolled text origin.
     pub(crate) fn extend_selection_to_point(
         &mut self,
-        cx: &mut TextContext,
+        cx: &mut backend::TextContext,
         point: taffy::Point<f32>,
     ) {
         self.editor
@@ -115,7 +115,7 @@ impl TextInputData {
     }
 
     /// Sets the text, and lays it out again where it changed.
-    pub(crate) fn set_text(&mut self, cx: &mut TextContext, text: &str) {
+    pub(crate) fn set_text(&mut self, cx: &mut backend::TextContext, text: &str) {
         self.editor.set_text(text);
         self.editor.refresh(cx);
     }
@@ -225,7 +225,7 @@ impl TextInputData {
 
     pub(crate) fn apply_keypress_event(
         &mut self,
-        cx: &mut TextContext,
+        cx: &mut backend::TextContext,
         shell_provider: &dyn ShellProvider,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
@@ -398,7 +398,7 @@ impl TextInputData {
 
     pub(crate) fn apply_apple_standard_keybinding(
         &mut self,
-        cx: &mut TextContext,
+        cx: &mut backend::TextContext,
         shell_provider: &dyn ShellProvider,
         command: &str,
     ) -> Option<GeneratedTextInputEvent> {
@@ -788,7 +788,7 @@ impl TextInputData {
 
     pub(crate) fn apply_ime_event(
         &mut self,
-        cx: &mut TextContext,
+        cx: &mut backend::TextContext,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
         let mut driver = TextInputDriver {
@@ -834,14 +834,14 @@ impl TextInputData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{DocumentText as _, FontContext};
+    use crate::text::{DocumentText as _, backend};
 
     #[test]
     fn ime_commit_replaces_preedit() {
         for committed in ["完成", ""] {
             for cursor in [Some((3, 3)), None] {
                 let mut input = TextInputData::new(false);
-                let mut text_ctx = TextContext::new(Some(FontContext::default()));
+                let mut text_ctx = backend::TextContext::new(Some(backend::FontContext::default()));
                 input.apply_ime_event(&mut text_ctx, BlitzImeEvent::Preedit("仮".into(), cursor));
                 input.apply_ime_event(&mut text_ctx, BlitzImeEvent::Commit(committed.into()));
                 assert_eq!(input.editor.raw_text(), committed);
@@ -855,7 +855,7 @@ mod tests {
     fn ime_commit_without_preedit() {
         let mut input = TextInputData::new(false);
         input.apply_ime_event(
-            &mut TextContext::new(Some(FontContext::default())),
+            &mut backend::TextContext::new(Some(backend::FontContext::default())),
             BlitzImeEvent::Commit("text".into()),
         );
         assert_eq!(input.editor.raw_text(), "text");

@@ -26,6 +26,12 @@ pub struct TextBrush {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParleyTextBackend;
 
+pub use {
+    ParleyFontContext as FontContext, ParleyMarkerLayout as MarkerLayout,
+    ParleyTextContext as TextContext, ParleyTextEditor as TextEditor,
+    ParleyTextLayout as TextLayout,
+};
+
 impl crate::text::TextBackend for ParleyTextBackend {
     type FontContext = ParleyFontContext;
     type TextContext = ParleyTextContext;

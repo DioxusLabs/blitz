@@ -3,8 +3,9 @@
 //! Self-contained so that it can move into `blitz-dom` later.
 
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::node::{InlineContent, ListItemLayoutPosition, Marker, TextLayout};
+use blitz_dom::node::{InlineContent, ListItemLayoutPosition, Marker};
 use blitz_dom::text::InlineLayout as _;
+use blitz_dom::text::backend;
 use blitz_dom::{Node, NodeId};
 use markup5ever::local_name;
 use style::computed_values::visibility::T as Visibility;
@@ -185,7 +186,12 @@ impl InnerTextCollector {
         }
     }
 
-    fn visit_inline_layout(&mut self, root: &Node, layout: &TextLayout, filter: Option<NodeId>) {
+    fn visit_inline_layout(
+        &mut self,
+        root: &Node,
+        layout: &backend::TextLayout,
+        filter: Option<NodeId>,
+    ) {
         let text = layout.text();
         let marker_len = inside_marker_len(root, text);
 

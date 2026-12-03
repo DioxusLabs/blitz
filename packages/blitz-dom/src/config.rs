@@ -1,4 +1,4 @@
-use crate::text::FontContext;
+use crate::text::backend;
 use crate::{HtmlParserProvider, UserAgentStylesheet};
 #[cfg(feature = "devtools")]
 use blitz_traits::devtools::DevtoolsProvider;
@@ -51,7 +51,7 @@ pub struct DocumentConfig {
     /// is built to read them (`system-fonts`), and Blitz's bullet font. Clones share loaded
     /// fonts, so hand a clone of one to every document rather than listing the platform's fonts
     /// for each.
-    pub font_ctx: Option<FontContext>,
+    pub font_ctx: Option<backend::FontContext>,
     /// The CSS media type used to evaluate `@media` rules.
     /// Defaults to [`MediaType::screen`].
     pub media_type: Option<MediaType>,

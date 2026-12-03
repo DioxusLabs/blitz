@@ -2,17 +2,7 @@
 
 use blitz_traits::net::Bytes;
 
-use super::{Backend, TextBackend};
-
-/// The fonts documents lay out text with. Clones share their fonts.
-///
-/// This is the text backend's own type, [`ParleyFontContext`](super::parley::ParleyFontContext)
-/// under Parley, which derefs to Parley's `FontContext`, and its methods
-/// beyond [`Fonts`] are the backend's.
-pub type FontContext = <Backend as TextBackend>::FontContext;
-
-/// What a document keeps for its text: its fonts, and the backend's contexts.
-pub(crate) type TextContext = <Backend as TextBackend>::TextContext;
+use super::backend;
 
 /// The fonts documents lay out text with. Clones share their fonts.
 pub trait Fonts: Clone + Default {
@@ -48,6 +38,6 @@ pub trait DocumentText: Sized {
 /// Fonts with only the fonts in `font_data`, which every generic family resolves to, and no
 /// platform fonts: the standard setup for WASM, where browsers do not expose them. WOFF and WOFF2
 /// are decoded.
-pub fn build_single_font_ctx(font_data: &[u8]) -> FontContext {
-    FontContext::with_single_font(font_data)
+pub fn build_single_font_ctx(font_data: &[u8]) -> backend::FontContext {
+    backend::FontContext::with_single_font(font_data)
 }
