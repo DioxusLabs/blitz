@@ -21,7 +21,7 @@ use style::queries::values::{
 };
 use style::servo::media_features::PointerCapabilities;
 
-use crate::font_metrics::BlitzFontMetricsProvider;
+use crate::text::parley::document::BlitzFontMetricsProvider;
 
 bitflags! {
     /// The set of changes to the [`Device`] that have accumulated since the

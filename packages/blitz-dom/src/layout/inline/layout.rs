@@ -24,7 +24,7 @@ use stylo_taffy::StyleFlags;
 use crate::layout::LayoutPassState;
 use crate::layout::resolve_calc_value;
 use crate::node::InlineLayoutBoxKind;
-use crate::stylo_to_parley;
+use crate::text::parley::stylo_to_parley;
 
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Taffy's convention is that the parent subtracts a child's margins from the available space

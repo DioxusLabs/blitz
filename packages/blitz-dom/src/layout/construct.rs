@@ -24,7 +24,8 @@ use crate::{
         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
     },
     node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
-    qual_name, stylo_to_parley,
+    qual_name,
+    text::parley::stylo_to_parley,
     traversal::iter_children_and_pseudos,
 };
 
