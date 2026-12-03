@@ -94,10 +94,10 @@ impl TextLayout {
     }
 }
 
-pub use crate::text_map::INLINE_BOX_CHAR;
+pub use parley_web::INLINE_BOX_CHAR;
 
 /// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
-pub type TextOffsetMap = crate::text_map::TextOffsetMap<NodeId>;
+pub type TextOffsetMap = parley_web::TextOffsetMap<NodeId>;
 
 impl std::fmt::Debug for TextLayout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

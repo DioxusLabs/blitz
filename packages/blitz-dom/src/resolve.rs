@@ -15,7 +15,7 @@ use rayon::prelude::*;
 thread_local! {
     pub(crate) static LAYOUT_CTX: RefCell<Option<Box<LayoutContext<TextBrush>>>> = const { RefCell::new(None) };
     #[cfg(feature = "parallel-construct")]
-    static TEXT_TRANSFORMER: RefCell<Option<Box<crate::layout::text_transform::TextTransformer>>> = const { RefCell::new(None) };
+    static TEXT_TRANSFORMER: RefCell<Option<Box<parley_web::TextTransformer>>> = const { RefCell::new(None) };
 }
 
 use taffy::AvailableSpace;

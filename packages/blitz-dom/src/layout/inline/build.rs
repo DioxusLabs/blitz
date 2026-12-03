@@ -12,8 +12,6 @@ use style::{
 };
 use stylo_taffy::CopyStyleGetters;
 
-use crate::layout::text_transform::{CaseTransform, TextTransformer};
-use crate::text_map::{WhiteSpace, WhiteSpaceCollapser};
 use crate::{
     NodeData,
     layout::list::BULLET_FONT_FAMILY,
@@ -24,6 +22,7 @@ use crate::{
     },
     stylo_to_parley,
 };
+use parley_web::{CaseTransform, TextTransformer, WhiteSpace, WhiteSpaceCollapser};
 
 pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
