@@ -27,6 +27,7 @@ anyrender = { workspace = true }
 anyrender_svg = { workspace = true, optional = true }
 blitz-traits = { workspace = true }
 blitz-dom = { workspace = true }
+blitz-text-parley = { workspace = true }
 
 # Servo dependencies
 style = { workspace = true }

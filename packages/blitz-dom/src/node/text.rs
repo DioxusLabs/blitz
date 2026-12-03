@@ -9,7 +9,7 @@ use crate::util::ACTION_MOD;
 
 pub use crate::text::TextLayout;
 
-pub use crate::text::{InlineContent, InlineTextHit, TextOffsetMap};
+pub use crate::text::{InlineContent, InlineTextHit};
 
 // TODO: support keypress events
 pub enum GeneratedTextInputEvent {
@@ -222,23 +222,20 @@ impl TextInputData {
         let action_mod = mods.contains(ACTION_MOD);
 
         let is_multiline = self.is_multiline;
-        let mut driver = TextInputDriver {
-            editor: &mut self.editor,
-            cx,
-        };
+        let mut driver = TextInputDriver::new(&mut self.editor, cx);
         match event.key {
             Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
                 match c.to_lowercase().as_str() {
                     // Copying leaves the value as it was: no `input` event.
                     "c" => {
-                        if let Some(text) = driver.editor.selected_text() {
+                        if let Some(text) = driver.editor().selected_text() {
                             let _ = shell_provider.set_clipboard_text(text.to_owned());
                         }
                         return None;
                     }
                     // A cut is an edit only when it removed something.
                     "x" => {
-                        let text = driver.editor.selected_text()?;
+                        let text = driver.editor().selected_text()?;
                         let _ = shell_provider.set_clipboard_text(text.to_owned());
                         driver.edit(Edit::DeleteSelection)
                     }
@@ -386,10 +383,7 @@ impl TextInputData {
         command: &str,
     ) -> Option<GeneratedTextInputEvent> {
         let is_multiline = self.is_multiline;
-        let mut driver = TextInputDriver {
-            editor: &mut self.editor,
-            cx,
-        };
+        let mut driver = TextInputDriver::new(&mut self.editor, cx);
 
         match command {
             // Inserting Content
@@ -452,7 +446,7 @@ impl TextInputData {
             }
             // Deletes content from the insertion point to the beginning of the current line.
             "deleteToBeginningOfLine:" => {
-                if driver.editor.is_selection_collapsed() {
+                if driver.editor().is_selection_collapsed() {
                     driver.edit(Edit::Extend(Motion::LineStart));
                 }
                 driver.edit(Edit::DeleteSelection);
@@ -460,14 +454,14 @@ impl TextInputData {
             }
             // Deletes content from the insertion point to the beginning of the current paragraph.
             "deleteToEndOfLine:" => {
-                if driver.editor.is_selection_collapsed() {
+                if driver.editor().is_selection_collapsed() {
                     driver.edit(Edit::Extend(Motion::LineEnd));
                 }
                 driver.edit(Edit::DeleteSelection);
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteToBeginningOfParagraph:" => {
-                if driver.editor.is_selection_collapsed() {
+                if driver.editor().is_selection_collapsed() {
                     driver.edit(Edit::Extend(Motion::HardLineStart));
                 }
                 driver.edit(Edit::DeleteSelection);
@@ -476,7 +470,7 @@ impl TextInputData {
 
             // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfParagraph:" => {
-                if driver.editor.is_selection_collapsed() {
+                if driver.editor().is_selection_collapsed() {
                     driver.edit(Edit::Extend(Motion::HardLineEnd));
                 }
                 driver.edit(Edit::DeleteSelection);
@@ -494,7 +488,7 @@ impl TextInputData {
             }
             // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
             "yank:" => {
-                if let Some(text) = driver.editor.selected_text() {
+                if let Some(text) = driver.editor().selected_text() {
                     let _ = shell_provider.set_clipboard_text(text.to_owned());
                     driver.edit(Edit::DeleteSelection);
                     return Some(GeneratedTextInputEvent::Input);
@@ -774,10 +768,7 @@ impl TextInputData {
         cx: &mut backend::TextContext,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        let mut driver = TextInputDriver {
-            editor: &mut self.editor,
-            cx,
-        };
+        let mut driver = TextInputDriver::new(&mut self.editor, cx);
 
         match event {
             BlitzImeEvent::Enabled => {

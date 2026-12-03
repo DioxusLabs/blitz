@@ -795,7 +795,7 @@ mod font_face_override_tests {
 
         // Sanity: the alias name is not registered before we feed the font.
         {
-            let mut ctx = document.text_ctx.font_ctx.lock().unwrap();
+            let mut ctx = document.text_ctx.font_context();
             assert!(
                 ctx.collection.family_id(ALIAS).is_none(),
                 "alias must not exist before registration",
@@ -826,7 +826,7 @@ mod font_face_override_tests {
 
         // The override must have taken effect: parley's `Collection` now
         // resolves the CSS-declared alias to a registered family.
-        let mut ctx = document.text_ctx.font_ctx.lock().unwrap();
+        let mut ctx = document.text_ctx.font_context();
         let family_id = ctx
             .collection
             .family_id(ALIAS)

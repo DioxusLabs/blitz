@@ -23,9 +23,9 @@ use style::{
 #[cfg(feature = "parallel-construct")]
 use thread_local::ThreadLocal;
 
-use super::{TextBrush, stylo_to_parley};
-use crate::text::FontFaceOverrides;
-use crate::text::{TFontContext, TTextContext};
+use crate::{TextBrush, stylo_to_parley};
+use blitz_text::FontFaceOverrides;
+use blitz_text::{TFontContext, TTextContext};
 
 /// Parley's font context: the fonts documents lay out text with. Clones share their fonts.
 #[derive(Clone, Default)]
@@ -106,6 +106,13 @@ pub struct ParleyTextContext {
     #[cfg(not(feature = "parallel-construct"))]
     /// Reusable `text-transform` buffers for building inline layouts
     pub(crate) text_transformer: parley_web::TextTransformer,
+}
+
+impl ParleyTextContext {
+    /// The document's Parley font context, locked.
+    pub fn font_context(&self) -> std::sync::MutexGuard<'_, FontContext> {
+        self.font_ctx.lock().unwrap()
+    }
 }
 
 impl TTextContext for ParleyTextContext {

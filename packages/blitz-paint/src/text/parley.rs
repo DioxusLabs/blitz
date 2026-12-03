@@ -3,8 +3,8 @@
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::node::Marker;
 use blitz_dom::node::TextLayout;
-use blitz_dom::text::parley::{ParleyMarkerLayout, ParleyTextEditor, lines};
 use blitz_dom::{BaseDocument, NodeId};
+use blitz_text_parley::{ParleyMarkerLayout, ParleyTextEditor, lines};
 use kurbo::{Affine, Point};
 use peniko::Fill;
 
@@ -77,7 +77,7 @@ pub(crate) fn paint_text_input(
 pub(crate) fn paint_marker(
     scene: &mut impl PaintScene,
     marker: &Marker,
-    layout: &ParleyMarkerLayout,
+    marker_layout: &ParleyMarkerLayout,
     text_layout: Option<&TextLayout>,
     item_layout: &taffy::Layout,
     doc: &BaseDocument,
@@ -87,6 +87,7 @@ pub(crate) fn paint_marker(
     node_id: NodeId,
     context: &mut DrawTextContext,
 ) {
+    let layout = marker_layout.parley_layout();
     // Right align and pad the bullet when rendering outside
     let x_padding = match marker {
         Marker::Char(_) => 8.0,
@@ -126,6 +127,6 @@ pub(crate) fn paint_marker(
 }
 
 /// Converts parley BoundingBox into peniko Rect
-fn convert_rect(rect: &blitz_dom::text::parley::parley::BoundingBox) -> kurbo::Rect {
+fn convert_rect(rect: &blitz_text_parley::parley::BoundingBox) -> kurbo::Rect {
     peniko::kurbo::Rect::new(rect.x0, rect.y0, rect.x1, rect.y1)
 }

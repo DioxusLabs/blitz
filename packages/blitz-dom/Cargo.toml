@@ -20,26 +20,26 @@ default = [
     "text-transform-icu"
 ]
 custom-widget = ["dep:anyrender", "accessibility"]
-tracing = ["dep:tracing"]
+tracing = ["dep:tracing", "blitz-text-parley/tracing"]
 svg = ["dep:usvg", "dep:svgtypes", "dep:png"]
 # WOFF decoding (using the "wuff" crate which is pure Rust)
-woff = ["dep:wuff"]
+woff = ["dep:wuff", "blitz-text-parley/woff"]
 accessibility = ["accesskit"]
-system-fonts = ["parley/system"]
+system-fonts = ["blitz-text-parley/system-fonts"]
 # complex-scripts: enable dictionary-based line-breaking
-complex-scripts = ["parley/complex-scripts"]
+complex-scripts = ["blitz-text-parley/complex-scripts"]
 # text-transform-icu: language-aware, Unicode-complete case mapping for `text-transform`
 # (otherwise falls back to the standard library's case mapping)
-text-transform-icu = ["parley_web/text-transform-icu"]
+text-transform-icu = ["parley_web/text-transform-icu", "blitz-text-parley/text-transform-icu"]
 autofocus = []
-floats = ["taffy/float_layout", "stylo_taffy/floats"]
+floats = ["taffy/float_layout", "stylo_taffy/floats", "blitz-text-parley/floats"]
 # CSS vertical `writing-mode` support (layout runs in each box's writing-mode frame; see layout/writing_mode.rs)
 writing-mode = ["stylo_taffy/writing-mode"]
 file-input = []
 # Overlay-scrollbar thumb interaction (drag + hover tracking). Normally
 # enabled through `blitz-paint/scrollbars`, which paints the thumbs.
 scrollbars = []
-parallel-construct = ["dep:thread_local"]
+parallel-construct = ["blitz-text-parley/parallel-construct"]
 log-phase-times = ["debug_timer/enable"]
 # Report DOM mutations to a `DevtoolsProvider` (e.g. for a remote inspector)
 devtools = []
@@ -47,6 +47,8 @@ devtools = []
 [dependencies]
 # Blitz dependencies
 blitz-traits = { workspace = true }
+blitz-text = { workspace = true }
+blitz-text-parley = { workspace = true }
 stylo_taffy = { workspace = true, features = ["default"] }
 debug_timer = { workspace = true }
 
@@ -70,10 +72,7 @@ anyrender = { workspace = true, optional = true }
 
 # Linebender/Fontations dependencies
 accesskit = { workspace = true, optional = true }
-parlance = { workspace = true }
-parley = { workspace = true }
 parley_web = { workspace = true }
-skrifa = { workspace = true }
 linebender_resource_handle = { workspace = true }
 color = { workspace = true }
 kurbo = { workspace = true }
@@ -99,7 +98,6 @@ url = { workspace = true }
 # Input
 keyboard-types = { workspace = true }
 cursor-icon = { workspace = true }
-thread_local = { workspace = true, optional = true }
 
 # WASM
 web-time = { workspace = true }

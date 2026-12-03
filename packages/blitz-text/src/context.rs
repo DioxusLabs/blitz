@@ -2,8 +2,6 @@
 
 use blitz_traits::net::Bytes;
 
-use super::backend;
-
 /// The fonts documents lay out text with. Clones share their fonts.
 pub trait TFontContext: Clone + Default {
     /// Fonts with only the fonts in `font_data`, decoded from WOFF or WOFF2 where it is, which
@@ -29,15 +27,8 @@ pub trait TTextContext: Sized {
     fn fonts(&self) -> Self::FontContext;
 
     /// Adds a web font that has loaded, under its `@font-face` rule's descriptors.
-    fn add_web_font(&mut self, bytes: Bytes, overrides: &super::FontFaceOverrides);
+    fn add_web_font(&mut self, bytes: Bytes, overrides: &crate::FontFaceOverrides);
 
     /// What Stylo measures font-relative units (`ex`, `ch`, `cap`, `ic`) with.
     fn font_metrics_provider(&self) -> Box<dyn style::device::servo::FontMetricsProvider>;
-}
-
-/// Fonts with only the fonts in `font_data`, which every generic family resolves to, and no
-/// platform fonts: the standard setup for WASM, where browsers do not expose them. WOFF and WOFF2
-/// are decoded.
-pub fn build_single_font_ctx(font_data: &[u8]) -> backend::FontContext {
-    backend::FontContext::with_single_font(font_data)
 }
