@@ -8,7 +8,7 @@ use crate::net::{
     StylesheetLoader,
 };
 use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status, TextBrush};
-use crate::scrolling::ScrollAnimationState;
+use crate::scrolling::{ScrollAnimationState, ScrollTarget};
 use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
@@ -35,6 +35,8 @@ use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
 use parley::{FontContext, PlainEditorDriver};
+#[cfg(not(feature = "parallel-construct"))]
+use parley_web::TextTransformer;
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
@@ -308,6 +310,9 @@ pub struct BaseDocument {
     pub(crate) thread_font_contexts: ThreadLocal<RefCell<Box<FontContext>>>,
     /// A Parley layout context
     pub(crate) layout_ctx: parley::LayoutContext<TextBrush>,
+    #[cfg(not(feature = "parallel-construct"))]
+    /// Reusable `text-transform` buffers for building inline layouts
+    pub(crate) text_transformer: TextTransformer,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -347,6 +352,9 @@ pub struct BaseDocument {
     pub(crate) scrollbar_activity: HashMap<NodeId, Instant>,
     /// Whether and what kind of scroll animation is currently in progress
     pub(crate) scroll_animation: ScrollAnimationState,
+    /// Scrollers which have moved and are awaiting a `scrollend` event. Includes scrolls
+    /// which have already ended but whose `scrollend` has not been queued yet.
+    pub(crate) active_scroll_nodes: Vec<ScrollTarget>,
     /// Events which have been generated but not yet dispatched. Drained by the
     /// [`EventDriver`](crate::EventDriver).
     pub(crate) pending_events: EventQueue,
@@ -551,6 +559,8 @@ impl BaseDocument {
             #[cfg(feature = "parallel-construct")]
             thread_font_contexts: ThreadLocal::new(),
             layout_ctx: parley::LayoutContext::new(),
+            #[cfg(not(feature = "parallel-construct"))]
+            text_transformer: TextTransformer::default(),
 
             hover_node_id: None,
             drag_target_node_id: None,
@@ -595,6 +605,7 @@ impl BaseDocument {
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
             scroll_animation: ScrollAnimationState::None,
+            active_scroll_nodes: Vec::new(),
             pending_events: EventQueue::default(),
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
@@ -2052,6 +2063,34 @@ impl BaseDocument {
         true
     }
 
+    /// Focus the nearest inclusive ancestor of `target` that is focussable (including
+    /// `tabindex="-1"` elements), or clear focus if there is none. A disabled element
+    /// ends the search without changing focus.
+    pub fn focus_nearest_focussable_ancestor(&mut self, target: NodeId) {
+        let mut maybe_node_id = Some(target);
+        let focus_target = loop {
+            let Some(node_id) = maybe_node_id else {
+                break None;
+            };
+            let node = &self.nodes[node_id];
+            if let Some(el) = node.element_data() {
+                if el.has_attr(local_name!("disabled")) {
+                    return;
+                }
+                if el.is_focussable || el.attr_parsed::<i32>(local_name!("tabindex")).is_some() {
+                    break Some(node_id);
+                }
+            }
+            maybe_node_id = node.parent;
+        };
+
+        if let Some(node_id) = focus_target {
+            self.set_focus_to(node_id);
+        } else {
+            self.clear_focus();
+        }
+    }
+
     pub fn active_node(&mut self) -> bool {
         let Some(hover_node_id) = self.get_hover_node_id() else {
             return false;
@@ -2737,6 +2776,16 @@ impl BaseDocument {
         (pos, *self.nodes[node_id].unrounded_layout())
     }
 
+    /// The page scroll to take off a node's position to get client coordinates. Zero for a
+    /// box anchored to the viewport (see [`Node::is_viewport_anchored`]), which does not move
+    /// with the page.
+    fn client_scroll_offset(&self, node: &Node) -> crate::Point<f64> {
+        match node.is_viewport_anchored() {
+            true => crate::Point::ZERO,
+            false => self.viewport_scroll(),
+        }
+    }
+
     /// Computes the size and position of the `Node` relative to the viewport
     pub fn get_client_bounding_rect(&self, node_id: NodeId) -> Option<BoundingRect> {
         // Non-atomic inline elements have no layout box of their own: return
@@ -2745,13 +2794,14 @@ impl BaseDocument {
             return rects.reduce(BoundingRect::union);
         }
 
-        self.get_node(node_id)?;
+        let node = self.get_node(node_id)?;
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
+        let scroll = self.client_scroll_offset(node);
 
         Some(BoundingRect {
-            x: snap_to_layout_unit(pos.x as f64 - self.viewport_scroll().x),
-            y: snap_to_layout_unit(pos.y as f64 - self.viewport_scroll().y),
+            x: snap_to_layout_unit(pos.x as f64 - scroll.x),
+            y: snap_to_layout_unit(pos.y as f64 - scroll.y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
         })
@@ -2790,13 +2840,13 @@ impl BaseDocument {
         // Union the per-line-box fragments into a single bounding box
         let bounds = rects.reduce(BoundingRect::union)?;
 
-        // Fragment rects are viewport-relative; convert to document-relative
-        let scroll = self.viewport_scroll();
-        let mut x = bounds.x + scroll.x;
-        let mut y = bounds.y + scroll.y;
-
         // Resolve the offsetParent from the inline root (the root itself if it is positioned)
         let inline_root = node.inline_root_ancestor()?;
+
+        // Fragment rects are viewport-relative; convert to document-relative
+        let scroll = self.client_scroll_offset(inline_root);
+        let mut x = bounds.x + scroll.x;
+        let mut y = bounds.y + scroll.y;
         let offset_parent = if inline_root.is_offset_parent() {
             Some(inline_root)
         } else {
@@ -2845,8 +2895,9 @@ impl BaseDocument {
 
         // Fragment boxes are relative to the inline root's border box.
         let (root_pos, _) = self.physical_unrounded_geometry(inline_root.id);
-        let origin_x = root_pos.x as f64 - self.viewport_scroll().x;
-        let origin_y = root_pos.y as f64 - self.viewport_scroll().y;
+        let scroll = self.client_scroll_offset(inline_root);
+        let origin_x = root_pos.x as f64 - scroll.x;
+        let origin_y = root_pos.y as f64 - scroll.y;
 
         Some(fragments.map(move |rect| BoundingRect {
             x: snap_to_layout_unit(origin_x + rect.left as f64),
