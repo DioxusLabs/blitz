@@ -174,20 +174,37 @@ impl TextInputData {
         })
     }
 
-    /// Edits at a CSS-pixel point relative to the scrolled text origin.
-    pub(crate) fn edit_at_point(
+    /// Handles a click at a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn click_at_point(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
         point: taffy::Point<f32>,
-        edit: impl FnOnce(parley::PlainEditorDriver<'_, TextBrush>, f32, f32),
+        click_count: u16,
+        shift: bool,
     ) {
         let scale = self.editor.get_scale();
-        edit(
-            self.editor.driver(font_ctx, layout_ctx),
-            point.x * scale,
-            point.y * scale,
-        );
+        let (x, y) = (point.x * scale, point.y * scale);
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        match click_count {
+            1 if shift => driver.shift_click_extension(x, y),
+            1 => driver.move_to_point(x, y),
+            2 => driver.select_word_at_point(x, y),
+            _ => driver.select_hard_line_at_point(x, y),
+        }
+    }
+
+    /// Extends a drag selection to a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn extend_selection_to_point(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        point: taffy::Point<f32>,
+    ) {
+        let scale = self.editor.get_scale();
+        self.editor
+            .driver(font_ctx, layout_ctx)
+            .extend_selection_to_point(point.x * scale, point.y * scale);
     }
 
     pub fn set_text(

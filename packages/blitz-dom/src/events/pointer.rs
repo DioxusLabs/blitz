@@ -350,14 +350,13 @@ pub(crate) fn handle_pointermove(
             (scroll_offset, 0.0)
         };
 
-        text_input_data.edit_at_point(
+        text_input_data.extend_selection_to_point(
             &mut doc.font_ctx.lock().unwrap(),
             &mut doc.layout_ctx,
             taffy::Point {
                 x: hit.x - content_box_offset.x + scroll_x,
                 y: hit.y - content_box_offset.y + scroll_y,
             },
-            |mut driver, x, y| driver.extend_selection_to_point(x, y),
         );
 
         changed = true;
@@ -523,16 +522,12 @@ pub(crate) fn handle_pointerdown(
             let el = node.data.downcast_element_mut().unwrap();
             if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
                 let mut font_ctx = doc.font_ctx.lock().unwrap();
-                text_input_data.edit_at_point(
+                text_input_data.click_at_point(
                     &mut font_ctx,
                     &mut doc.layout_ctx,
                     point,
-                    |mut driver, x, y| match click_count {
-                        1 if mods.shift() => driver.shift_click_extension(x, y),
-                        1 => driver.move_to_point(x, y),
-                        2 => driver.select_word_at_point(x, y),
-                        _ => driver.select_hard_line_at_point(x, y),
-                    },
+                    click_count,
+                    mods.shift(),
                 );
             }
 

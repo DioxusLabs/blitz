@@ -42,19 +42,26 @@ fn editor_hit_testing_uses_css_pixels_at_fractional_scale() {
             },
         );
         let field = harness.node("#field");
+        let selection = |harness: &Harness<_>| {
+            let doc = harness.base();
+            let selection = doc
+                .get_node(field)
+                .unwrap()
+                .element_data()
+                .unwrap()
+                .text_input_data()
+                .unwrap()
+                .editor
+                .raw_selection();
+            (selection.anchor().index(), selection.focus().index())
+        };
         harness.click_at(60.0, 20.0);
-        harness
-            .base()
-            .get_node(field)
-            .unwrap()
-            .element_data()
-            .unwrap()
-            .text_input_data()
-            .unwrap()
-            .editor
-            .raw_selection()
-            .focus()
-            .index()
+        let (_, caret) = selection(&harness);
+        harness.drag((26.0, 20.0), (60.0, 20.0), 1);
+        let (anchor, focus) = selection(&harness);
+        assert!(anchor < focus, "scale {scale}: drag did not select text");
+        assert_eq!(focus, caret, "scale {scale}: drag and click must agree");
+        caret
     };
     let caret = caret_at_scale(1.0);
     assert!((1..10).contains(&caret), "caret at byte {caret}");
