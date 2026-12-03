@@ -19,6 +19,7 @@ mod button_cursor;
 mod checked_attribute;
 mod clipboard;
 mod comment_layout;
+mod copy_separators;
 mod custom_widget_layout;
 mod detached_attribute;
 mod details_element;

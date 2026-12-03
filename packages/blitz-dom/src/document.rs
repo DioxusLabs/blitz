@@ -61,6 +61,7 @@ use style::servo_arc::Arc as ServoArc;
 use style::values::GenericAtomIdent;
 use style::values::computed::UserSelect;
 use style::values::computed::ui::CursorKind;
+use style::values::specified::box_::DisplayInside;
 use style::{
     device::Device,
     media_queries::MediaList,
@@ -3123,6 +3124,7 @@ impl BaseDocument {
         }
 
         let mut result = String::new();
+        let mut prev_node = None;
         for (node_id, start, end) in &ranges {
             let node = self.get_node(*node_id)?;
             let element_data = node.element_data()?;
@@ -3132,9 +3134,10 @@ impl BaseDocument {
                 continue;
             }
 
-            if !result.is_empty() {
-                result.push(' ');
+            if let Some(prev) = prev_node {
+                result.push(self.selection_separator(prev, *node_id));
             }
+            prev_node = Some(*node_id);
             let text = &inline_layout.text[*start..*end];
             result.extend(
                 text.char_indices()
@@ -3148,6 +3151,34 @@ impl BaseDocument {
         } else {
             Some(result)
         }
+    }
+
+    /// What copying puts between the text of two consecutive inline roots, as `innerText`
+    /// does: a tab between cells of the same table row and a line break between blocks.
+    fn selection_separator(&self, prev: NodeId, next: NodeId) -> char {
+        match (
+            self.table_cell_ancestor(prev),
+            self.table_cell_ancestor(next),
+        ) {
+            (Some(a), Some(b)) if a != b && self.nodes[a].parent == self.nodes[b].parent => '\t',
+            _ => '\n',
+        }
+    }
+
+    /// The nearest `display: table-cell` box containing `node_id`, the node itself included.
+    fn table_cell_ancestor(&self, node_id: NodeId) -> Option<NodeId> {
+        let mut current = Some(node_id);
+        while let Some(id) = current {
+            let node = &self.nodes[id];
+            if node
+                .display_style()
+                .is_some_and(|display| display.inside() == DisplayInside::TableCell)
+            {
+                return Some(id);
+            }
+            current = node.parent;
+        }
+        None
     }
 
     /// Get all selection ranges as Vec<(node_id, start_offset, end_offset)>.

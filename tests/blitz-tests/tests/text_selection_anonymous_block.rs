@@ -141,7 +141,7 @@ fn drag_selection_extends_from_anonymous_block_into_sibling_block() {
     );
     let selected = doc.get_selected_text().expect("expected selected text");
     let (outer_part, inner_part) = selected
-        .split_once(' ')
+        .split_once('\n')
         .expect("expected selection to span both inline roots");
     assert!(
         !outer_part.is_empty() && "Outer".ends_with(outer_part),
