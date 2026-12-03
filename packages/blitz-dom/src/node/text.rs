@@ -1,3 +1,4 @@
+use crate::text_map::line_end_whitespace;
 use blitz_traits::{
     events::{BlitzImeEvent, BlitzKeyEvent},
     node_id::NodeId,
@@ -5,7 +6,6 @@ use blitz_traits::{
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{ContentWidths, FontContext, LayoutContext};
-use parley_css_text::line_end_whitespace;
 
 use crate::util::ACTION_MOD;
 
@@ -106,10 +106,10 @@ impl TextLayout {
     }
 }
 
-pub use parley_css_text::{INLINE_BOX_CHAR, LineEndWhitespace};
+pub use crate::text_map::{INLINE_BOX_CHAR, LineEndWhitespace};
 
 /// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
-pub type TextOffsetMap = parley_css_text::TextOffsetMap<NodeId>;
+pub type TextOffsetMap = crate::text_map::TextOffsetMap<NodeId>;
 
 impl std::fmt::Debug for TextLayout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

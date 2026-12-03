@@ -584,24 +584,32 @@ pub(crate) fn style(
 }
 
 /// The `text-transform`, `white-space-collapse` and language of `style`'s text.
-pub(crate) fn case_transform(style: &stylo::ComputedValues) -> parley_css_text::CaseTransform {
+pub(crate) fn case_transform(
+    style: &stylo::ComputedValues,
+) -> crate::layout::text_transform::CaseTransform {
     use stylo_taffy::CopyStyleGetters;
     let input = style.clone_text_transform();
     if input.is_empty() {
-        return parley_css_text::CaseTransform::NONE;
+        return crate::layout::text_transform::CaseTransform::NONE;
     }
-    let text_transform = parley_css_text::TextTransform {
+    let text_transform = crate::layout::text_transform::TextTransform {
         case: match input.case() {
-            stylo::TextTransformCase::None => parley_css_text::TextCase::None,
-            stylo::TextTransformCase::Uppercase => parley_css_text::TextCase::Uppercase,
-            stylo::TextTransformCase::Lowercase => parley_css_text::TextCase::Lowercase,
-            stylo::TextTransformCase::Capitalize => parley_css_text::TextCase::Capitalize,
-            stylo::TextTransformCase::MathAuto => parley_css_text::TextCase::MathAuto,
+            stylo::TextTransformCase::None => crate::layout::text_transform::TextCase::None,
+            stylo::TextTransformCase::Uppercase => {
+                crate::layout::text_transform::TextCase::Uppercase
+            }
+            stylo::TextTransformCase::Lowercase => {
+                crate::layout::text_transform::TextCase::Lowercase
+            }
+            stylo::TextTransformCase::Capitalize => {
+                crate::layout::text_transform::TextCase::Capitalize
+            }
+            stylo::TextTransformCase::MathAuto => crate::layout::text_transform::TextCase::MathAuto,
         },
         full_width: input.contains(stylo::TextTransform::FULL_WIDTH),
         full_size_kana: input.contains(stylo::TextTransform::FULL_SIZE_KANA),
     };
-    parley_css_text::CaseTransform::new(
+    crate::layout::text_transform::CaseTransform::new(
         text_transform,
         white_space_collapse(style.clone_white_space_collapse()),
         &style.get_font()._x_lang.0,
