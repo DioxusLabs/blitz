@@ -2,6 +2,8 @@ use crate::NodeTree;
 use crate::events::{DragMode, EventQueue, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
+#[cfg(not(feature = "parallel-construct"))]
+use crate::layout::text_transform::TextTransformer;
 use crate::mutator::ViewportMut;
 use crate::net::{
     ImageHandler, Resource, ResourceHandler, ResourceLoadResponse, StylesheetHandler,
@@ -308,6 +310,9 @@ pub struct BaseDocument {
     pub(crate) thread_font_contexts: ThreadLocal<RefCell<Box<FontContext>>>,
     /// A Parley layout context
     pub(crate) layout_ctx: parley::LayoutContext<TextBrush>,
+    #[cfg(not(feature = "parallel-construct"))]
+    /// Reusable `text-transform` buffers for building inline layouts
+    pub(crate) text_transformer: TextTransformer,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -554,6 +559,8 @@ impl BaseDocument {
             #[cfg(feature = "parallel-construct")]
             thread_font_contexts: ThreadLocal::new(),
             layout_ctx: parley::LayoutContext::new(),
+            #[cfg(not(feature = "parallel-construct"))]
+            text_transformer: TextTransformer::default(),
 
             hover_node_id: None,
             drag_target_node_id: None,

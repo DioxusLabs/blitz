@@ -37,6 +37,7 @@ pub(crate) mod stylo {
     pub(crate) use style::values::generics::box_::BaselineShiftKeyword;
     pub(crate) use style::values::specified::TextAlignKeyword;
     pub(crate) use style::values::specified::TextAlignLast;
+    pub(crate) use style::values::specified::text::TextTransformCase;
 }
 
 pub(crate) mod parley {
@@ -558,14 +559,7 @@ pub(crate) fn style(
         letter_spacing,
         text_wrap_mode,
         white_space_collapse: white_space_collapse(itext_styles.white_space_collapse),
-        collapsed_space: if itext_styles
-            .text_transform
-            .contains(stylo::TextTransform::FULL_WIDTH)
-        {
-            parley::CollapsedSpace::IdeographicSpace
-        } else {
-            parley::CollapsedSpace::Space
-        },
+        collapsed_space: collapsed_space(itext_styles.text_transform),
         overflow_wrap,
         word_break,
         line_break,
@@ -586,6 +580,48 @@ pub(crate) fn style(
         strikethrough_offset: Default::default(),
         strikethrough_size: Default::default(),
         strikethrough_brush: Default::default(),
+    }
+}
+
+/// The `text-transform`, `white-space-collapse` and language of `style`'s text.
+pub(crate) fn case_transform(
+    style: &stylo::ComputedValues,
+) -> crate::layout::text_transform::CaseTransform {
+    use stylo_taffy::CopyStyleGetters;
+    let input = style.clone_text_transform();
+    if input.is_empty() {
+        return crate::layout::text_transform::CaseTransform::NONE;
+    }
+    let text_transform = crate::layout::text_transform::TextTransform {
+        case: match input.case() {
+            stylo::TextTransformCase::None => crate::layout::text_transform::TextCase::None,
+            stylo::TextTransformCase::Uppercase => {
+                crate::layout::text_transform::TextCase::Uppercase
+            }
+            stylo::TextTransformCase::Lowercase => {
+                crate::layout::text_transform::TextCase::Lowercase
+            }
+            stylo::TextTransformCase::Capitalize => {
+                crate::layout::text_transform::TextCase::Capitalize
+            }
+            stylo::TextTransformCase::MathAuto => crate::layout::text_transform::TextCase::MathAuto,
+        },
+        full_width: input.contains(stylo::TextTransform::FULL_WIDTH),
+        full_size_kana: input.contains(stylo::TextTransform::FULL_SIZE_KANA),
+    };
+    crate::layout::text_transform::CaseTransform::new(
+        text_transform,
+        white_space_collapse(style.clone_white_space_collapse()),
+        &style.get_font()._x_lang.0,
+    )
+}
+
+/// The space a collapsible white space run collapses to.
+pub(crate) fn collapsed_space(text_transform: stylo::TextTransform) -> parley::CollapsedSpace {
+    if text_transform.contains(stylo::TextTransform::FULL_WIDTH) {
+        parley::CollapsedSpace::IdeographicSpace
+    } else {
+        parley::CollapsedSpace::Space
     }
 }
 

@@ -52,6 +52,8 @@ pub struct TextLayout {
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
     /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
     pub content_box_subpixel_offset: taffy::Point<f32>,
+    /// Maps DOM offsets in the formatting context to byte offsets in `text`.
+    pub offset_map: TextOffsetMap,
 }
 
 impl TextLayout {
@@ -92,8 +94,10 @@ impl TextLayout {
     }
 }
 
-/// The character Parley places in the text for each in-flow inline box.
-pub const INLINE_BOX_CHAR: char = '\u{FFFC}';
+pub use crate::text_map::INLINE_BOX_CHAR;
+
+/// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
+pub type TextOffsetMap = crate::text_map::TextOffsetMap<NodeId>;
 
 impl std::fmt::Debug for TextLayout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
