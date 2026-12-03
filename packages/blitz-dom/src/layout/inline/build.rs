@@ -126,6 +126,7 @@ pub(crate) fn build_inline_layout_into(
             before_id,
             root_span,
             &text_transform,
+            root_white_space,
         );
     }
     for child_id in root_node.children.iter().copied() {
@@ -138,6 +139,7 @@ pub(crate) fn build_inline_layout_into(
             child_id,
             root_span,
             &text_transform,
+            root_white_space,
         );
     }
     if let Some(after_id) = root_node.after() {
@@ -150,6 +152,7 @@ pub(crate) fn build_inline_layout_into(
             after_id,
             root_span,
             &text_transform,
+            root_white_space,
         );
     }
 
@@ -175,6 +178,7 @@ pub(crate) fn build_inline_layout_into(
         node_id: NodeId,
         parent_span: StyleSpan,
         parent_text_transform: &CaseTransform,
+        parent_white_space: WhiteSpace,
     ) {
         let node = &nodes[node_id];
 
@@ -184,6 +188,7 @@ pub(crate) fn build_inline_layout_into(
         let text_transform = style
             .map(|s| stylo_to_parley::case_transform(s))
             .unwrap_or(CaseTransform::NONE);
+        let white_space = style.map_or(parent_white_space, |s| white_space(Some(s)));
 
         match &node.data {
             NodeData::Element(element_data) | NodeData::AnonymousBlock(element_data) => {
@@ -231,6 +236,7 @@ pub(crate) fn build_inline_layout_into(
                                 before_id,
                                 child_span,
                                 &text_transform,
+                                white_space,
                             );
                         }
                         for child_id in node.children.iter().copied() {
@@ -244,6 +250,7 @@ pub(crate) fn build_inline_layout_into(
                                 child_id,
                                 child_span,
                                 &text_transform,
+                                white_space,
                             );
                         }
                         if let Some(after_id) = node.after() {
@@ -256,6 +263,7 @@ pub(crate) fn build_inline_layout_into(
                                 after_id,
                                 child_span,
                                 &text_transform,
+                                white_space,
                             );
                         }
                     }
@@ -296,6 +304,7 @@ pub(crate) fn build_inline_layout_into(
                                     before_id,
                                     child_span,
                                     &text_transform,
+                                    white_space,
                                 );
                             }
 
@@ -309,6 +318,7 @@ pub(crate) fn build_inline_layout_into(
                                     child_id,
                                     child_span,
                                     &text_transform,
+                                    white_space,
                                 );
                             }
                             if let Some(after_id) = node.after() {
@@ -321,6 +331,7 @@ pub(crate) fn build_inline_layout_into(
                                     after_id,
                                     child_span,
                                     &text_transform,
+                                    white_space,
                                 );
                             }
                         }
@@ -379,7 +390,6 @@ pub(crate) fn build_inline_layout_into(
                     collapser.text(),
                     collapser.has_pending_whitespace(),
                 );
-                let white_space = white_space(text_style(nodes, node_id).as_deref());
                 collapser.push_text(
                     builder,
                     parent_span.index,
@@ -388,7 +398,7 @@ pub(crate) fn build_inline_layout_into(
                     &data.content,
                     text,
                     changes,
-                    white_space,
+                    parent_white_space,
                 );
             }
             NodeData::Comment { .. } => {
@@ -397,21 +407,6 @@ pub(crate) fn build_inline_layout_into(
             NodeData::Document(_) => unreachable!(),
         }
     }
-}
-
-/// The styles that apply to the text node `node_id`: those of its nearest styled ancestor.
-fn text_style(
-    nodes: &crate::NodeTree,
-    node_id: NodeId,
-) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
-    let mut parent = nodes[node_id].parent;
-    while let Some(id) = parent {
-        if let Some(style) = nodes[id].primary_styles() {
-            return Some(style.clone());
-        }
-        parent = nodes[id].parent;
-    }
-    None
 }
 
 fn white_space(style: Option<&style::properties::ComputedValues>) -> WhiteSpace {
