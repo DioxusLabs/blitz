@@ -16,19 +16,14 @@
 //!    [`StyleRunBuilder::build_into`](parley::StyleRunBuilder::build_into)) and the
 //!    [`TextOffsetMap`], which maps source offsets to layout offsets and back.
 //!
-//! After line breaking, [`line_end_whitespace`] finds the white space at the end of each line
-//! that hangs or that CSS removes.
-//!
 //! Text nodes are identified by a generic `Id`, so this works with any document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
 
 pub(crate) mod collapse;
-mod line_end;
 mod offset_map;
 
-pub use collapse::{TextChange, WhiteSpace, WhiteSpaceCollapser, is_segment_break};
-pub use line_end::{LineEndWhitespace, line_end_whitespace};
+pub use collapse::{TextChange, WhiteSpace, WhiteSpaceCollapser};
 pub use offset_map::{Affinity, TextOffsetMap};
 
 /// The character Parley places in the text for each in-flow inline box.

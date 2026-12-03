@@ -1,4 +1,3 @@
-use crate::text_map::line_end_whitespace;
 use blitz_traits::{
     events::{BlitzImeEvent, BlitzKeyEvent},
     node_id::NodeId,
@@ -68,17 +67,6 @@ impl TextLayout {
             .get_or_insert_with(|| self.layout.calculate_content_widths())
     }
 
-    /// The white space at the end of line `line_index`, not counting a forced line break.
-    pub fn line_end_whitespace(&self, line_index: usize) -> Option<LineEndWhitespace> {
-        let line = self.layout.get(line_index)?;
-        Some(line_end_whitespace(
-            &self.text,
-            &self.layout,
-            &line,
-            &self.offset_map,
-        ))
-    }
-
     /// Whether `byte_index` of `text` is the U+FFFC character that stands in for an in-flow
     /// inline box.
     pub fn is_inline_box_char(&self, byte_index: usize) -> bool {
@@ -106,7 +94,7 @@ impl TextLayout {
     }
 }
 
-pub use crate::text_map::{INLINE_BOX_CHAR, LineEndWhitespace};
+pub use crate::text_map::INLINE_BOX_CHAR;
 
 /// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
 pub type TextOffsetMap = crate::text_map::TextOffsetMap<NodeId>;

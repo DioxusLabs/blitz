@@ -1,7 +1,7 @@
 //! The map between DOM offsets and layout text offsets that Blitz records while it collapses
-//! white space and applies `text-transform`, and the white space it reports at line ends.
+//! white space and applies `text-transform`.
 
-use blitz_dom::node::{Affinity, LineEndWhitespace, TextLayout};
+use blitz_dom::node::{Affinity, TextLayout};
 use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::node_id::NodeId;
@@ -137,46 +137,6 @@ fn list_marker_text_comes_first() {
 }
 
 #[test]
-fn line_end_white_space() {
-    // Collapsible spaces at a line end are removed; preserved spaces that wrap hang.
-    let doc = layout_doc("<div id=t style='width:0'>aaa bbb</div>");
-    let layout = inline_layout(&doc);
-    assert_eq!(
-        layout.line_end_whitespace(0),
-        Some(LineEndWhitespace {
-            hanging: 3..3,
-            removed: 3..4,
-        })
-    );
-    let doc = layout_doc("<div id=t style='width:0; white-space:pre-wrap'>aaa  \nbbb   ccc</div>");
-    let layout = inline_layout(&doc);
-    assert_eq!(
-        layout.line_end_whitespace(0),
-        Some(LineEndWhitespace {
-            hanging: 3..5,
-            removed: 5..5,
-        })
-    );
-    assert_eq!(
-        layout.line_end_whitespace(1),
-        Some(LineEndWhitespace {
-            hanging: 9..12,
-            removed: 12..12,
-        })
-    );
-    // Preserved spaces that don't wrap don't hang.
-    let doc = layout_doc("<div id=t style='width:0; white-space:pre'>aaa  \nbbb</div>");
-    let layout = inline_layout(&doc);
-    assert_eq!(
-        layout.line_end_whitespace(0),
-        Some(LineEndWhitespace {
-            hanging: 5..5,
-            removed: 5..5,
-        })
-    );
-}
-
-#[test]
 fn display_contents_collapses_to_its_own_space() {
     // The map and Parley must agree on the space a `display: contents` wrapper collapses to.
     let doc = layout_doc(
@@ -225,31 +185,4 @@ fn out_of_flow_boxes_follow_pending_space() {
         .unwrap()
         .index;
     assert_eq!(anchor, 1);
-}
-
-#[test]
-fn line_end_white_space_follows_layout() {
-    // Before a forced break, preserved spaces only hang if they overflow.
-    let doc = layout_doc("<div id=t style='white-space:pre-wrap'>aaa  \nbbb</div>");
-    let layout = inline_layout(&doc);
-    assert_eq!(
-        layout.line_end_whitespace(0),
-        Some(LineEndWhitespace {
-            hanging: 5..5,
-            removed: 5..5,
-        })
-    );
-    // A preserved U+3000 from `full-width` hangs too.
-    let doc = layout_doc(
-        "<div id=t style='width:0; white-space:pre-wrap; text-transform:full-width'>a b</div>",
-    );
-    let layout = inline_layout(&doc);
-    assert_eq!(layout.text, "ａ\u{3000}ｂ");
-    assert_eq!(
-        layout.line_end_whitespace(0),
-        Some(LineEndWhitespace {
-            hanging: 3..6,
-            removed: 6..6,
-        })
-    );
 }
