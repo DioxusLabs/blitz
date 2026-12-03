@@ -10,7 +10,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["accessibility", "file-dialog"]
+default = ["accessibility", "file-dialog", "parley"]
+parley = ["blitz-paint/parley"]
 accessibility = [
     "dep:accesskit",
     "dep:accesskit_xplat",

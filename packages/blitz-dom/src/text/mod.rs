@@ -42,10 +42,16 @@ pub fn build_single_font_ctx(font_data: &[u8]) -> backend::FontContext {
 }
 
 /// The Parley text backend.
+#[cfg(feature = "parley")]
 pub use blitz_text_parley as parley;
 
 /// The text backend in use.
+#[cfg(feature = "parley")]
 pub use self::parley as backend;
+
+#[cfg(not(feature = "parley"))]
+compile_error!("blitz-dom needs a text backend: enable its `parley` feature");
+
 #[cfg(test)]
 mod tests {
     use style::stylesheets::{CssRule, Origin, StylesheetInDocument as _};

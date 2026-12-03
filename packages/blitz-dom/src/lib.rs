@@ -29,6 +29,7 @@
 //  - `tracing`: Enables tracing support.
 
 pub const DEFAULT_CSS: &str = include_str!("../assets/default.css");
+#[cfg(feature = "parley")]
 pub use text::parley::BULLET_FONT;
 
 /// The DOM implementation.
@@ -124,5 +125,6 @@ pub use style::stylist::RegisterCustomPropertyResult;
 pub type SelectorList = selectors::SelectorList<style::selector_parser::SelectorImpl>;
 pub use events::{EventDriver, EventHandler, NoopEventHandler};
 pub use html::{DummyHtmlParserProvider, HtmlParserProvider};
+#[cfg(feature = "parley")]
 pub use text::parley::decode_font_bytes;
 pub use util::Point;

@@ -264,6 +264,9 @@ rust-version = "1.96.0"
 publish = false
 
 [features]
+# The text backend, which is Parley: on by default, and required.
+default = ["parley"]
+parley = ["dioxus-native/parley"]
 log-times = ["log-frame-times", "log-phase-times"]
 log-frame-times = ["dioxus-native/log-frame-times"]
 log-phase-times = ["dioxus-native/log-phase-times"]

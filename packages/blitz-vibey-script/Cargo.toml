@@ -11,7 +11,8 @@ rust-version.workspace = true
 publish = false
 
 [features]
-default = []
+default = ["parley"]
+parley = ["blitz-html/parley"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 
 [dependencies]

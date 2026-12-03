@@ -9,6 +9,10 @@ categories.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["parley"]
+parley = ["blitz-html/parley", "dioxus-native-dom/parley"]
+
 [dependencies]
 # Blitz dependencies
 blitz-dom = { workspace = true, features = ["accessibility", "system-fonts"] }

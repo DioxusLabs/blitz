@@ -9,7 +9,8 @@ license = "MIT"
 publish = false
 
 [features]
-default = ["vello-gpu"]
+default = ["vello-gpu", "parley"]
+parley = ["dioxus-native/parley", "blitz-html/parley", "blitz-paint/parley"]
 vello = ["dep:anyrender_vello", "dioxus-native/vello"]
 vello-gpu = ["dep:anyrender_vello_gpu", "dioxus-native/vello-gpu"]
 

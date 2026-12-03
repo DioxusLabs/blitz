@@ -70,9 +70,9 @@ jobs:
         run: cargo build --target wasm32-unknown-unknown
         working-directory: examples/wasm_hello
       - name: Build seven_guis (wasm)
-        run: cargo build -p seven_guis --lib --target wasm32-unknown-unknown --no-default-features --features vello-gpu
+        run: cargo build -p seven_guis --lib --target wasm32-unknown-unknown --no-default-features --features parley,vello-gpu
       - name: Build todomvc (wasm)
-        run: cargo build -p todomvc --lib --target wasm32-unknown-unknown --no-default-features --features vello-gpu
+        run: cargo build -p todomvc --lib --target wasm32-unknown-unknown --no-default-features --features parley,vello-gpu
 
   fmt:
     name: Rustfmt
@@ -96,7 +96,7 @@ jobs:
           components: clippy
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - run: cargo clippy --workspace -- -D warnings
-      - run: cargo clippy -p blitz-dom --no-default-features --features svg,woff,accessibility,system-fonts,file-input,custom-widget --all-targets -- -D warnings
+      - run: cargo clippy -p blitz-dom --no-default-features --features parley,svg,woff,accessibility,system-fonts,file-input,custom-widget --all-targets -- -D warnings
 
   ci-scripts:
     name: "Test CI scripts"

@@ -10,8 +10,9 @@ name = "blitz"
 path = "src/main.rs"
 
 [features]
-default = ["skia", "cookies", "cache", "screenshot", "apple-font-embolden", "scrollbars", "mimalloc", "devtools", "embedded-devtools-frontend"]
-android-defaults = ["skia", "cookies"]
+default = ["skia", "cookies", "cache", "screenshot", "apple-font-embolden", "scrollbars", "mimalloc", "devtools", "embedded-devtools-frontend", "parley"]
+parley = ["dioxus-native/parley", "blitz-html/parley", "blitz-paint?/parley", "blitz-vibey-script?/parley"]
+android-defaults = ["skia", "cookies", "parley"]
 
 screenshot = ["dep:anyrender_vello_cpu", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
 capture = ["dep:anyrender_serialize", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]

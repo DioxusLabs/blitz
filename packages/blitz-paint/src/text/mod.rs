@@ -16,8 +16,13 @@ use crate::text_decorations::{
 };
 
 mod layout;
+#[cfg(not(feature = "parley"))]
+compile_error!("blitz-paint needs a text backend: enable its `parley` feature");
+
+#[cfg(feature = "parley")]
 mod parley;
 pub(crate) use self::layout::{paint_inline_layout, paint_inline_text};
+#[cfg(feature = "parley")]
 pub(crate) use self::parley::{paint_marker, paint_text_input};
 
 /// Paints the highlight of the selected text between byte offsets `start` and `end` of an inline

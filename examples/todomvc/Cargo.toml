@@ -13,7 +13,8 @@ path = "src/main.rs"
 crate-type = ["cdylib"]
 
 [features]
-default = ["vello-gpu"]
+default = ["vello-gpu", "parley"]
+parley = ["dioxus-native/parley"]
 vello = ["dioxus-native/vello"]
 vello-gpu = ["dioxus-native/vello-gpu"]
 skia = ["dioxus-native/skia"]
