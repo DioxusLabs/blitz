@@ -44,7 +44,6 @@ mod config;
 mod cssom;
 mod debug;
 mod events;
-mod font_metrics;
 mod form;
 mod html;
 /// Loading of `<iframe>` elements into sub-documents.
@@ -63,7 +62,7 @@ mod selection;
 mod stylo;
 mod stylo_to_cursor_icon;
 mod stylo_to_kurbo;
-mod stylo_to_parley;
+mod text;
 /// White space collapsing and offset mapping for inline layout text.
 pub mod traversal;
 /// Versioned storage for the nodes of the DOM tree.
