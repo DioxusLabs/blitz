@@ -10,7 +10,7 @@ use stylo_taffy::CopyStyleGetters;
 use crate::{
     BaseDocument,
     node::{ListItemLayout, ListItemLayoutPosition, Marker},
-    stylo_to_parley,
+    text::parley::stylo_to_parley,
 };
 
 pub(super) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";
