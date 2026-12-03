@@ -70,6 +70,7 @@ anyrender = { workspace = true, optional = true }
 
 # Linebender/Fontations dependencies
 accesskit = { workspace = true, optional = true }
+parlance = { workspace = true }
 parley = { workspace = true }
 parley_web = { workspace = true }
 skrifa = { workspace = true }
