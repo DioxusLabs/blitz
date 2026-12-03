@@ -19,6 +19,7 @@ pub enum GeneratedTextInputEvent {
 pub struct TextInputData {
     /// A parley TextEditor instance
     pub editor: Box<parley::PlainEditor<TextBrush>>,
+    wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
     /// The scroll offset of the text content within the input, in CSS (unscaled) pixels.
@@ -45,10 +46,68 @@ impl TextInputData {
         let editor = Box::new(parley::PlainEditor::new(16.0));
         Self {
             editor,
+            wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f32) {
+        self.editor.set_scale(scale);
+        if let Some(width) = self.wrap_width {
+            self.editor.set_width(Some(width * scale));
+        }
+    }
+
+    /// Sets the editor's wrap width in CSS pixels.
+    pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
+        self.wrap_width = width;
+        self.editor
+            .set_width(width.map(|width| width * self.editor.get_scale()));
+    }
+
+    /// Returns the CSS-pixel offset that centers a single line in the content box.
+    pub(crate) fn vertical_centering_offset(&self, content_box_height: f32) -> f32 {
+        if self.is_multiline {
+            return 0.0;
+        }
+        self.editor.try_layout().map_or(0.0, |layout| {
+            ((content_box_height - layout.height() / layout.scale()) / 2.0).max(0.0)
+        })
+    }
+
+    /// Handles a click at a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn click_at_point(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        point: taffy::Point<f32>,
+        click_count: u16,
+        shift: bool,
+    ) {
+        let scale = self.editor.get_scale();
+        let (x, y) = (point.x * scale, point.y * scale);
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        match click_count {
+            1 if shift => driver.shift_click_extension(x, y),
+            1 => driver.move_to_point(x, y),
+            2 => driver.select_word_at_point(x, y),
+            _ => driver.select_hard_line_at_point(x, y),
+        }
+    }
+
+    /// Extends a drag selection to a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn extend_selection_to_point(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        point: taffy::Point<f32>,
+    ) {
+        let scale = self.editor.get_scale();
+        self.editor
+            .driver(font_ctx, layout_ctx)
+            .extend_selection_to_point(point.x * scale, point.y * scale);
     }
 
     pub fn set_text(
