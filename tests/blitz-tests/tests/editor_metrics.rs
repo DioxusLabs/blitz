@@ -14,7 +14,7 @@ fn editor(doc: &BaseDocument, node: NodeId) -> &TextInputData {
 #[test]
 fn textarea_metrics_exclude_hanging_spaces() {
     let harness = Harness::from_html_with(
-        r#"<textarea id="field" style="width:100px; border:0; padding:0; font:20px monospace; white-space:pre-wrap">aaaaaa     bbbbbb</textarea>"#,
+        r#"<textarea id="field" style="width:100px; border:0; padding:0; font:20px monospace; white-space:pre-wrap">aaaa                    bbbb</textarea>"#,
         HarnessOptions {
             scale: 2.0,
             ..Default::default()
