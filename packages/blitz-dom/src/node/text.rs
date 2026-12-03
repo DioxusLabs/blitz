@@ -165,12 +165,12 @@ impl TextInputData {
     }
 
     /// Returns the CSS-pixel offset that centers a single line in the content box.
-    pub(crate) fn vertical_centering_offset(&self, content_height: f32) -> f32 {
+    pub(crate) fn vertical_centering_offset(&self, content_box_height: f32) -> f32 {
         if self.is_multiline {
             return 0.0;
         }
         self.editor.try_layout().map_or(0.0, |layout| {
-            ((content_height - layout.height() / layout.scale()) / 2.0).max(0.0)
+            ((content_box_height - layout.height() / layout.scale()) / 2.0).max(0.0)
         })
     }
 
