@@ -13,7 +13,7 @@ use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
 use crate::stylo_to_cursor_icon::stylo_to_cursor_icon;
-use crate::text::{TTextContext as _, TTextLayout as _, TextInputDriver, backend};
+use crate::text::{TTextContext as _, TextInputDriver, backend};
 use crate::traversal::TreeTraverser;
 use crate::url::DocumentUrl;
 use crate::util::ImageType;

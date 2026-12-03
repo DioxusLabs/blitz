@@ -1,6 +1,5 @@
 use crate::Document;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
-use crate::text::TTextLayout as _;
 use bitflags::bitflags;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
@@ -1702,7 +1701,7 @@ impl Node {
             let element_data = &self.element_data().unwrap();
             if let Some(ild) = element_data.inline_layout_data.as_ref() {
                 let hit = ild.hit_test(x, y, true);
-                let y = y - ild.block_offset;
+                let y = y - ild.block_offset();
 
                 if !clips_point && let Some(hit) = hit {
                     let node_id = hit.node_id;

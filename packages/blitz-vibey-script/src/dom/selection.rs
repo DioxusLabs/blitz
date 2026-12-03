@@ -3,7 +3,6 @@
 use std::cell::Cell;
 
 use blitz_dom::node::NodeData;
-use blitz_dom::text::TTextLayout as _;
 use blitz_dom::{BaseDocument, Node, NodeId};
 use boa_engine::{
     Context, Finalize, JsData, JsNativeError, JsResult, JsValue, Trace, object::JsObject,

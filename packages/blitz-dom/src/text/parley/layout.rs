@@ -1,21 +1,38 @@
+//! An inline formatting context and outside list markers laid out by Parley.
+
+mod build;
+mod lines;
+mod marker;
+
 use std::ops::Range;
 
 use blitz_traits::node_id::NodeId;
 use kurbo::Rect;
 use parley::{
-    Affinity, BreakReason, Cluster, ClusterSide, ContentWidths, Cursor, FontFamily,
-    PositionedLayoutItem, Run, Selection,
+    Affinity, BreakReason, Cluster, ClusterSide, Cursor, PositionedLayoutItem, Run, Selection,
 };
-use style::properties::ComputedValues;
 
-use super::{ParleyTextContext, TextBrush, stylo_to_parley};
-use crate::layout::list::BULLET_FONT_FAMILY;
-use crate::node::{InlineContent, InlineTextHit, Marker, Node};
-use crate::text::{Glyph, GlyphRun, GlyphRunMetrics, TMarkerLayout, TTextLayout, TextLine};
+#[cfg(feature = "parallel-construct")]
+use std::cell::RefCell;
 
-/// An outside list marker, laid out by Parley.
-pub type ParleyMarkerLayout = parley::Layout<TextBrush>;
+#[cfg(feature = "parallel-construct")]
+use parley::LayoutContext;
 
+use super::ParleyTextContext;
+use super::TextBrush;
+use crate::node::{InlineContent, InlineTextHit, Node};
+use crate::text::{
+    BoxMeasure, ContentWidths, DeviceExclusions, FloatClear, FloatSide, LineExclusions,
+    LinesExtent, Placement, TTextLayout,
+};
+use crate::text::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
+#[cfg(feature = "parallel-construct")]
+use lines::{LAYOUT_CTX, TEXT_TRANSFORMER};
+pub use marker::ParleyMarkerLayout;
+
+pub(crate) use parley_web::INLINE_BOX_CHAR;
+
+/// What an inline box is to the lines of its formatting context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InlineLayoutBoxKind {
     Inline,
@@ -23,45 +40,36 @@ pub(crate) enum InlineLayoutBoxKind {
     Absolute,
 }
 
+/// An inline, floated or absolutely positioned box of an inline formatting context.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct InlineLayoutBox {
     pub node_id: NodeId,
+    /// The byte offset in the text the box sits at.
     pub text_index: usize,
     pub kind: InlineLayoutBoxKind,
 }
 
+/// An inline formatting context laid out by Parley.
 #[derive(Clone, Default)]
 pub struct ParleyTextLayout {
-    pub text: String,
-    pub content_widths: Option<ContentWidths>,
-    pub layout: parley::layout::Layout<TextBrush>,
+    pub(crate) text: String,
+    /// Maps DOM offsets in the formatting context to byte offsets in `text`, and back.
+    pub offset_map: crate::node::TextOffsetMap,
+    /// Parley's layout of the text and inline boxes, which the renderer paints.
+    pub layout: parley::Layout<TextBrush>,
+    /// The inline, floated and absolutely positioned boxes, in document order.
     pub(crate) boxes: Vec<InlineLayoutBox>,
-    /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
-    /// box, as applied by `align-content`.
-    pub block_offset: f32,
-    /// The out-of-flow positions for which some inline span with an inline box below it is a
-    /// containing block (as `SPAN_*_CB` flags). The inline root claims those boxes in its place.
-    /// Set by each `RunMode::PerformLayout` run of inline layout.
-    pub span_cb_flags: stylo_taffy::StyleFlags,
-    /// Offset (in physical CSS px) of the unrounded content box origin from the rounded one in
-    /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
-    /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
-    pub content_box_subpixel_offset: taffy::Point<f32>,
-    /// Maps DOM offsets in the formatting context to byte offsets in `text`.
-    pub offset_map: TextOffsetMap,
+    /// The floats, as the lines place them: each one's node, side, `clear` and margin box's size in device
+    /// pixels.
+    floats: Vec<(u64, FloatSide, FloatClear, f32, f32)>,
+    /// The bottoms of the last two line boxes (indexed by line index % 2), in device pixels,
+    /// including any space skipped to move them down past floats.
+    line_bottoms: [f64; 2],
+    /// How many lines were broken around floats.
+    lines_broken_around_floats: usize,
 }
 
 impl ParleyTextLayout {
-    pub fn new() -> Self {
-        Default::default()
-    }
-
-    pub fn content_widths(&mut self) -> ContentWidths {
-        *self
-            .content_widths
-            .get_or_insert_with(|| self.layout.calculate_content_widths())
-    }
-
     /// Whether `byte_index` of `text` is the U+FFFC character that stands in for an in-flow
     /// inline box.
     pub fn is_inline_box_char(&self, byte_index: usize) -> bool {
@@ -89,11 +97,6 @@ impl ParleyTextLayout {
     }
 }
 
-pub use parley_web::INLINE_BOX_CHAR;
-
-/// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
-pub type TextOffsetMap = parley_web::TextOffsetMap<NodeId>;
-
 impl std::fmt::Debug for ParleyTextLayout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "ParleyTextLayout")
@@ -101,6 +104,8 @@ impl std::fmt::Debug for ParleyTextLayout {
 }
 
 impl TTextLayout for ParleyTextLayout {
+    type Context = ParleyTextContext;
+
     #[inline]
     fn scale(&self) -> f32 {
         self.layout.scale()
@@ -242,12 +247,11 @@ impl TTextLayout for ParleyTextLayout {
 
     fn first_baseline(&self) -> Option<f32> {
         let line = self.layout.lines().next()?;
-        Some(line.metrics().baseline / self.layout.scale() + self.block_offset)
+        Some(line.metrics().baseline / self.layout.scale())
     }
 
     fn hit_test(&self, x: f32, y: f32, exact: bool) -> Option<InlineTextHit> {
         let layout = &self.layout;
-        let y = y - self.block_offset;
         let point = (x * layout.scale(), y * layout.scale());
         let (cluster, side) = if exact {
             Cluster::from_point_exact(layout, point.0, point.1)?
@@ -307,7 +311,7 @@ impl TTextLayout for ParleyTextLayout {
         let root_layout = root.unrounded_layout();
         let content_box_inset = root_layout.padding + root_layout.border;
         let origin_x = content_box_inset.left;
-        let origin_y = content_box_inset.top + self.block_offset;
+        let origin_y = content_box_inset.top;
 
         fn union(acc: &mut Option<taffy::Rect<f32>>, left: f32, top: f32, right: f32, bottom: f32) {
             *acc = Some(match *acc {
@@ -423,48 +427,113 @@ impl TTextLayout for ParleyTextLayout {
             }
         }
     }
-}
 
-impl TMarkerLayout for ParleyMarkerLayout {
-    type Context = ParleyTextContext;
-
-    fn build(
+    fn build_layouts(
         cx: &mut ParleyTextContext,
-        node: NodeId,
-        style: &ComputedValues,
-        marker: &Marker,
-        bullet: bool,
+        nodes: &crate::NodeTree,
         scale: f32,
-    ) -> Self {
-        let mut parley_style = stylo_to_parley::style(node, style);
-        // The UA stylesheet gives `::marker` `white-space: pre` (CSS Lists 3
-        // §3.1). Without it the tree builder collapses the trailing space of
-        // "1. " away and an outside marker ends flush against the item text.
-        parley_style.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
-
-        // Override the font to our specific bullet font when rendering bullets
-        if bullet {
-            parley_style.font_family = FontFamily::from(BULLET_FONT_FAMILY);
+        layouts: &mut [(NodeId, &mut Self)],
+    ) {
+        #[cfg(feature = "parallel-construct")]
+        {
+            use rayon::prelude::*;
+            let cx = &*cx;
+            layouts.par_iter_mut().for_each(|(node_id, layout)| {
+                let mut layout_ctx = LAYOUT_CTX
+                    .take()
+                    .unwrap_or_else(|| Box::new(LayoutContext::new()));
+                let mut text_transformer = TEXT_TRANSFORMER.take().unwrap_or_default();
+                let mut font_ctx = cx
+                    .thread_font_contexts
+                    .get_or(|| RefCell::new(Box::new(cx.font_ctx.lock().unwrap().clone())))
+                    .borrow_mut();
+                build::build_inline_layout_into(
+                    nodes,
+                    &mut layout_ctx,
+                    &mut font_ctx,
+                    &mut text_transformer,
+                    layout,
+                    scale,
+                    *node_id,
+                );
+                LAYOUT_CTX.set(Some(layout_ctx));
+                TEXT_TRANSFORMER.set(Some(text_transformer));
+            });
         }
+        #[cfg(not(feature = "parallel-construct"))]
+        for (node_id, layout) in layouts {
+            build::build_inline_layout_into(
+                nodes,
+                &mut cx.layout_ctx,
+                &mut cx.font_ctx.lock().unwrap(),
+                &mut cx.text_transformer,
+                layout,
+                scale,
+                *node_id,
+            );
+        }
+    }
 
-        // Create a parley tree builder
-        let mut font_ctx = cx.font_ctx.lock().unwrap();
-        let mut builder = cx
-            .layout_ctx
-            .tree_builder(&mut font_ctx, scale, true, &parley_style);
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.holds_nothing()
+    }
 
-        match marker {
-            Marker::Char(char) => {
-                let mut buf = [0u8; 4];
-                builder.push_text(char.encode_utf8(&mut buf));
-            }
-            Marker::String(str) => builder.push_text(str),
-        };
+    fn prepare(
+        &mut self,
+        sizes: &[BoxMeasure],
+        style: Option<&::style::properties::ComputedValues>,
+    ) {
+        self.prepare_lines(sizes, style);
+    }
 
-        let mut layout = builder.build().0;
-        let width = layout.calculate_content_widths().max;
-        layout.break_all_lines(Some(width));
-        layout
+    fn content_widths(&mut self) -> ContentWidths {
+        let scale = self.layout.scale();
+        let widths = self.widths();
+        ContentWidths {
+            min: widths.min / scale,
+            max: widths.max / scale,
+            float_min: widths.float_min / scale,
+        }
+    }
+
+    fn break_lines(
+        &mut self,
+        width: f32,
+        padding_border: f32,
+        style: Option<&::style::properties::ComputedValues>,
+        exclusions: &mut impl LineExclusions,
+    ) {
+        let scale = self.layout.scale();
+        self.break_into_lines(
+            width * scale,
+            padding_border * scale,
+            style,
+            &mut DeviceExclusions { exclusions, scale },
+        );
+    }
+
+    fn extent(&self) -> LinesExtent {
+        let scale = self.layout.scale();
+        let extent = self.lines_extent();
+        LinesExtent {
+            height: extent.height / scale,
+            width: extent.width / scale,
+            first_baseline: extent.first_baseline.map(|baseline| baseline / scale),
+            last_baseline: extent.last_baseline.map(|baseline| baseline / scale),
+        }
+    }
+
+    fn placements(&self) -> impl Iterator<Item = Placement> {
+        let scale = self.layout.scale();
+        self.box_placements().map(move |placement| Placement {
+            x: placement.x / scale,
+            top: placement.top / scale,
+            line_top: placement.line_top / scale,
+            line_bottom: placement.line_bottom / scale,
+            block_start: placement.block_start / scale,
+            ..placement
+        })
     }
 }
 

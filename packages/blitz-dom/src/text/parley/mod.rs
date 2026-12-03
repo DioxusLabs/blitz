@@ -2,7 +2,7 @@
 
 mod context;
 mod editing;
-pub(crate) mod inline;
+mod layout;
 pub(crate) mod stylo_to_parley;
 
 use blitz_traits::node_id::NodeId;
@@ -11,12 +11,10 @@ use blitz_traits::node_id::NodeId;
 pub use ::parley;
 pub use context::{ParleyFontContext, ParleyTextContext};
 pub use editing::ParleyTextEditor;
-pub use inline::{INLINE_BOX_CHAR, ParleyTextLayout, TextOffsetMap};
-pub(crate) use inline::{InlineLayoutBox, InlineLayoutBoxKind};
-pub use inline::{ParleyMarkerLayout, lines};
+pub use layout::{ParleyMarkerLayout, ParleyTextLayout, lines};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
 /// Parley Brush type for Blitz which contains the Blitz node id
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TextBrush {
     /// The node id for the span
     pub id: NodeId,

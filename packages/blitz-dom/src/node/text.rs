@@ -8,6 +8,11 @@ use keyboard_types::{Key, Modifiers, NamedKey};
 use crate::text::{Edit, EditorMetrics, Motion, TTextEditor as _, TextInputDriver, backend};
 use crate::util::ACTION_MOD;
 
+pub use crate::text::TextLayout;
+
+/// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
+pub type TextOffsetMap = parley_web::TextOffsetMap<NodeId>;
+
 /// A position in an inline root's laid-out text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InlineTextHit {
