@@ -16,8 +16,8 @@ use std::fmt;
 #[cfg(feature = "text-transform-icu")]
 use writeable::Writeable;
 
-use crate::text_map::TextChange;
-use crate::text_map::collapse::is_collapsible;
+use crate::TextChange;
+use crate::collapse::is_collapsible;
 
 #[cfg(feature = "text-transform-icu")]
 const CASE_MAPPER: CaseMapperBorrowed<'static> = CaseMapper::new();
