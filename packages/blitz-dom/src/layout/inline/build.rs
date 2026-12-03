@@ -29,6 +29,7 @@ pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
     layout_ctx: &mut LayoutContext<TextBrush>,
     font_ctx: &mut FontContext,
+    text_transformer: &mut TextTransformer,
     text_layout: &mut TextLayout,
     scale: f32,
     inline_context_root_node_id: NodeId,
@@ -111,7 +112,6 @@ pub(crate) fn build_inline_layout_into(
         }
     };
     // The marker is a separate box, so words in the content don't continue from it.
-    let mut text_transformer = TextTransformer::default();
     text_transformer.word_break(collapser.text().len());
     let boxes = &mut text_layout.boxes;
     boxes.clear();
@@ -121,7 +121,7 @@ pub(crate) fn build_inline_layout_into(
             &mut builder,
             boxes,
             &mut collapser,
-            &mut text_transformer,
+            text_transformer,
             nodes,
             before_id,
             root_span,
@@ -133,7 +133,7 @@ pub(crate) fn build_inline_layout_into(
             &mut builder,
             boxes,
             &mut collapser,
-            &mut text_transformer,
+            text_transformer,
             nodes,
             child_id,
             root_span,
@@ -145,7 +145,7 @@ pub(crate) fn build_inline_layout_into(
             &mut builder,
             boxes,
             &mut collapser,
-            &mut text_transformer,
+            text_transformer,
             nodes,
             after_id,
             root_span,
