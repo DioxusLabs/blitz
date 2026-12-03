@@ -354,7 +354,7 @@ impl BaseDocument {
             .collect();
         TextLayout::build_layouts(
             &mut self.text_ctx,
-            &self.nodes,
+            &*self.nodes,
             self.viewport.scale(),
             &mut layouts,
         );

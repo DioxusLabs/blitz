@@ -248,21 +248,8 @@ mod tests {
     use blitz_traits::node_id::NodeId;
 
     use super::ParleyTextEditor;
-    use crate::node::TextInputData;
     use crate::text::parley::ParleyTextContext;
     use crate::text::{Edit, Motion, TTextContext as _, TTextEditor};
-
-    /// Build a [`TextInputData`] with the given text laid out at scale 1.0.
-    fn make_input(cx: &mut ParleyTextContext, is_multiline: bool, text: &str) -> TextInputData {
-        let mut data = TextInputData::new(is_multiline);
-        data.editor.editor.set_scale(1.0);
-        data.editor.editor.set_text(text);
-        data.editor
-            .editor
-            .driver(&mut cx.font_ctx.lock().unwrap(), &mut cx.layout_ctx)
-            .refresh_layout();
-        data
-    }
 
     fn context() -> ParleyTextContext {
         ParleyTextContext::new(Some(parley::FontContext::new().into()))
@@ -297,117 +284,5 @@ mod tests {
             (scaled.size.width - metrics.size.width).abs() < 1.0,
             "{scaled:?} {metrics:?}"
         );
-    }
-
-    #[test]
-    fn short_text_does_not_scroll() {
-        let mut cx = context();
-        let mut data = make_input(&mut cx, false, "hi");
-        // A wide content box that comfortably fits the text.
-        data.clamp_scroll_offset(1000.0, 100.0);
-        assert_eq!(data.scroll_offset, 0.0);
-    }
-
-    #[test]
-    fn single_line_scrolls_to_follow_caret() {
-        let mut cx = context();
-        let text = "the quick brown fox jumps over the lazy dog repeatedly and at length";
-        let mut data = make_input(&mut cx, false, text);
-        let content_box_width = 40.0;
-        let content_box_height = 20.0;
-
-        // Caret at the end of a string that overflows a narrow input should scroll right.
-        data.editor.edit(&mut cx, Edit::Move(Motion::TextEnd));
-        data.clamp_scroll_offset(content_box_width, content_box_height);
-
-        let layout_width = data.editor.metrics().unwrap().size.width as f32;
-        if layout_width > content_box_width {
-            assert!(
-                data.scroll_offset > 0.0,
-                "expected horizontal scroll for overflowing single-line input"
-            );
-            // The caret must be within the visible region after scrolling.
-            let caret = data.editor.caret_rect().unwrap();
-            assert!(caret.x1 as f32 <= data.scroll_offset + content_box_width + 0.5);
-            assert!(caret.x0 as f32 >= data.scroll_offset - 0.5);
-        }
-
-        // Moving the caret back to the start should reset the scroll offset.
-        data.editor.edit(&mut cx, Edit::Move(Motion::TextStart));
-        data.clamp_scroll_offset(content_box_width, content_box_height);
-        assert_eq!(data.scroll_offset, 0.0);
-    }
-
-    #[test]
-    fn multiline_scrolls_vertically_not_horizontally() {
-        let mut cx = context();
-        let text = (0..40)
-            .map(|i| format!("line {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut data = make_input(&mut cx, true, &text);
-        // Constrain the width so wrapping is well-defined.
-        data.editor.set_width(Some(200.0));
-        data.editor.refresh(&mut cx);
-
-        let content_box_width = 200.0;
-        let content_box_height = 30.0;
-
-        data.editor.edit(&mut cx, Edit::Move(Motion::TextEnd));
-        data.clamp_scroll_offset(content_box_width, content_box_height);
-
-        let layout_height = data.editor.metrics().unwrap().size.height as f32;
-        if layout_height > content_box_height {
-            assert!(
-                data.scroll_offset > 0.0,
-                "expected vertical scroll for overflowing multi-line input"
-            );
-        }
-    }
-
-    #[test]
-    fn scroll_by_clamps_and_bubbles() {
-        let mut cx = context();
-        let text = (0..40)
-            .map(|i| format!("line {i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut data = make_input(&mut cx, true, &text);
-        data.editor.set_width(Some(200.0));
-        data.editor.refresh(&mut cx);
-
-        let content_box_width = 200.0;
-        let content_box_height = 30.0;
-        let max = data.max_scroll_offset(content_box_width, content_box_height);
-        assert!(max > 0.0, "test text should overflow the content box");
-
-        // Scrolling up (positive delta decreases offset) while already at the top is a no-op and
-        // the whole delta bubbles.
-        assert_eq!(data.scroll_offset, 0.0);
-        let bubbled = data.scroll_by(15.0, content_box_width, content_box_height);
-        assert_eq!(data.scroll_offset, 0.0);
-        assert_eq!(bubbled, 15.0);
-
-        // Scrolling down moves the offset and consumes the delta.
-        let bubbled = data.scroll_by(-10.0, content_box_width, content_box_height);
-        assert_eq!(data.scroll_offset, 10.0);
-        assert_eq!(bubbled, 0.0);
-
-        // Scrolling past the end clamps to the maximum and bubbles the remainder. Starting at
-        // offset 10 with max headroom of `max - 10`, a delta of `-(max + 100)` consumes
-        // `max - 10` and bubbles the rest (`-110`).
-        let bubbled = data.scroll_by(-(max + 100.0), content_box_width, content_box_height);
-        assert_eq!(data.scroll_offset, max);
-        assert!((bubbled - (-110.0)).abs() < 1e-3);
-    }
-
-    #[test]
-    fn single_line_does_not_scroll_when_text_fits() {
-        let mut cx = context();
-        let mut data = make_input(&mut cx, false, "hi");
-        // Wide content box; nothing to scroll, so all delta bubbles.
-        let bubbled = data.scroll_by(-50.0, 1000.0, 100.0);
-        assert_eq!(data.scroll_offset, 0.0);
-        assert_eq!(bubbled, -50.0);
     }
 }

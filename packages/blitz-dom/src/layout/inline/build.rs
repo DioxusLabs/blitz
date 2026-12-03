@@ -8,17 +8,31 @@ use stylo_taffy::CopyStyleGetters;
 
 use crate::layout::replaced::is_inline_box_element;
 use crate::node::{ListItemLayout, ListItemLayoutPosition};
-use crate::text::{InlineBoxKind, InlineBuilder, SpanKind};
+use blitz_traits::node_id::NodeId;
+
+use crate::text::{InlineBoxKind, InlineBuilder, InlineContentSource, SpanKind};
 use crate::{Node, NodeData, NodeTree};
 
 /// Pushes the content of the inline formatting context rooted at `root` into `builder`: the
 /// marker of a list item whose marker is inside it, then its `::before`, its children and its
 /// `::after`, in tree order.
-pub(crate) fn push_inline_content<B: InlineBuilder>(
-    nodes: &NodeTree,
-    root: &Node,
-    builder: &mut B,
-) {
+impl InlineContentSource for NodeTree {
+    fn with_root_style<R>(&self, root: NodeId, f: impl FnOnce(Option<&ComputedValues>) -> R) -> R {
+        // An anonymous block has no style of its own: its text is set in the box around it.
+        let root = &self[root];
+        let style = root
+            .primary_styles()
+            .or_else(|| root.parent.and_then(|parent| self[parent].primary_styles()));
+        f(style.as_deref().map(|style| &**style))
+    }
+
+    #[inline]
+    fn push_content(&self, root: NodeId, builder: &mut impl InlineBuilder) {
+        push_inline_content(self, &self[root], builder);
+    }
+}
+
+fn push_inline_content<B: InlineBuilder>(nodes: &NodeTree, root: &Node, builder: &mut B) {
     // An anonymous block has no style of its own: its text is set in the box around it.
     let root_style = root.primary_styles().or_else(|| {
         root.parent
@@ -73,7 +87,7 @@ impl Walk<'_> {
         let element = match &node.data {
             NodeData::Element(element) | NodeData::AnonymousBlock(element) => element,
             NodeData::Text(data) => {
-                builder.push_text(node, &data.content, parent_style);
+                builder.push_text(node.id, &data.content, parent_style);
                 return;
             }
             NodeData::Comment { .. } | NodeData::Document(_) => return,
@@ -89,21 +103,21 @@ impl Walk<'_> {
             (DisplayOutside::None, DisplayInside::None) => {}
             // No box, but its children inherit from it.
             (DisplayOutside::None, DisplayInside::Contents) => {
-                builder.push_span(node, &style, SpanKind::Contents);
+                builder.push_span(node.id, &style, SpanKind::Contents);
                 self.children_and_pseudos(builder, node, Some(&**style));
                 builder.pop_span(SpanKind::Contents);
             }
             _ if style.clone_position().is_absolutely_positioned() => {
-                builder.push_inline_box(node, &style, InlineBoxKind::Absolute);
+                builder.push_inline_box(node.id, &style, InlineBoxKind::Absolute);
             }
             (DisplayOutside::Inline, DisplayInside::Flow) => {
                 let tag = &element.name.local;
                 if is_inline_box_element(tag) {
-                    builder.push_inline_box(node, &style, InlineBoxKind::Atomic);
+                    builder.push_inline_box(node.id, &style, InlineBoxKind::Atomic);
                 } else if *tag == local_name!("br") {
-                    builder.push_line_break(node, &style);
+                    builder.push_line_break(node.id, &style);
                 } else if *tag == local_name!("wbr") {
-                    builder.push_break_opportunity(node);
+                    builder.push_break_opportunity(node.id);
                 } else {
                     let kind = if *tag == local_name!("ruby") {
                         SpanKind::Ruby
@@ -133,16 +147,16 @@ impl Walk<'_> {
                     } else {
                         SpanKind::Span
                     };
-                    builder.push_span(node, &style, kind);
+                    builder.push_span(node.id, &style, kind);
                     self.children_and_pseudos(builder, node, Some(&**style));
                     builder.pop_span(kind);
                 }
             }
             _ if style.clone_float().is_floating() => {
-                builder.push_inline_box(node, &style, InlineBoxKind::Float);
+                builder.push_inline_box(node.id, &style, InlineBoxKind::Float);
             }
             _ => {
-                builder.push_inline_box(node, &style, InlineBoxKind::Atomic);
+                builder.push_inline_box(node.id, &style, InlineBoxKind::Atomic);
             }
         }
     }

@@ -3,8 +3,6 @@ mod layout;
 
 use taffy::{AvailableSpace, LayoutInput, Point, Rect, Size};
 
-pub(crate) use build::push_inline_content;
-
 /// What `compute_inline_layout_inner` has resolved from the container's styles and inputs
 /// before the inline boxes are measured and the lines broken.
 pub(crate) struct Frame {

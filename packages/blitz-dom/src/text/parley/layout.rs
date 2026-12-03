@@ -20,10 +20,10 @@ use parley::LayoutContext;
 
 use super::ParleyTextContext;
 use super::TextBrush;
-use crate::node::{InlineContent, InlineTextHit, Node};
 use crate::text::{
-    BoxMeasure, ContentWidths, DeviceExclusions, FloatClear, FloatSide, LineExclusions,
-    LinesExtent, Placement, TTextLayout,
+    BoxMeasure, ContentWidths, DeviceExclusions, FloatClear, FloatSide, InlineContent,
+    InlineContentSource, InlineTextHit, LineExclusions, LinesExtent, Placement, TTextLayout,
+    TextOffsetMap,
 };
 use crate::text::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
 #[cfg(feature = "parallel-construct")]
@@ -54,7 +54,7 @@ pub(crate) struct InlineLayoutBox {
 pub struct ParleyTextLayout {
     pub(crate) text: String,
     /// Maps DOM offsets in the formatting context to byte offsets in `text`, and back.
-    pub offset_map: crate::node::TextOffsetMap,
+    pub offset_map: TextOffsetMap,
     /// Parley's layout of the text and inline boxes, which the renderer paints.
     pub layout: parley::Layout<TextBrush>,
     /// The inline, floated and absolutely positioned boxes, in document order.
@@ -286,32 +286,15 @@ impl TTextLayout for ParleyTextLayout {
         });
     }
 
-    fn fragment_rects(&self, root: &Node, node: &Node) -> impl Iterator<Item = taffy::Rect<f32>> {
+    fn fragment_rects(
+        &self,
+        origin: taffy::Point<f32>,
+        is_in_target: impl Fn(NodeId) -> bool,
+    ) -> impl Iterator<Item = taffy::Rect<f32>> {
         let layout = &self.layout;
         let scale = layout.scale();
-
-        // Walk up the DOM parent chain from `id` to check whether it is (or is
-        // inside) the target node, stopping at the inline root.
-        let root_id = root.id;
-        let is_in_target = move |mut id: NodeId| -> bool {
-            loop {
-                if id == node.id {
-                    return true;
-                }
-                if id == root_id {
-                    return false;
-                }
-                match node.with(id).parent {
-                    Some(parent) => id = parent,
-                    None => return false,
-                }
-            }
-        };
-
-        let root_layout = root.unrounded_layout();
-        let content_box_inset = root_layout.padding + root_layout.border;
-        let origin_x = content_box_inset.left;
-        let origin_y = content_box_inset.top;
+        let origin_x = origin.x;
+        let origin_y = origin.y;
 
         fn union(acc: &mut Option<taffy::Rect<f32>>, left: f32, top: f32, right: f32, bottom: f32) {
             *acc = Some(match *acc {
@@ -430,7 +413,7 @@ impl TTextLayout for ParleyTextLayout {
 
     fn build_layouts(
         cx: &mut ParleyTextContext,
-        nodes: &crate::NodeTree,
+        content: &impl InlineContentSource,
         scale: f32,
         layouts: &mut [(NodeId, &mut Self)],
     ) {
@@ -448,7 +431,7 @@ impl TTextLayout for ParleyTextLayout {
                     .get_or(|| RefCell::new(Box::new(cx.font_ctx.lock().unwrap().clone())))
                     .borrow_mut();
                 build::build_inline_layout_into(
-                    nodes,
+                    content,
                     &mut layout_ctx,
                     &mut font_ctx,
                     &mut text_transformer,
@@ -463,7 +446,7 @@ impl TTextLayout for ParleyTextLayout {
         #[cfg(not(feature = "parallel-construct"))]
         for (node_id, layout) in layouts {
             build::build_inline_layout_into(
-                nodes,
+                content,
                 &mut cx.layout_ctx,
                 &mut cx.font_ctx.lock().unwrap(),
                 &mut cx.text_transformer,
