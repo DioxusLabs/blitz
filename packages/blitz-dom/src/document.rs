@@ -2,8 +2,6 @@ use crate::NodeTree;
 use crate::events::{DragMode, EventQueue, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
-#[cfg(not(feature = "parallel-construct"))]
-use crate::layout::text_transform::TextTransformer;
 use crate::mutator::ViewportMut;
 use crate::net::{
     ImageHandler, Resource, ResourceHandler, ResourceLoadResponse, StylesheetHandler,
@@ -37,6 +35,8 @@ use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
 use parley::{FontContext, PlainEditorDriver};
+#[cfg(not(feature = "parallel-construct"))]
+use parley_web::TextTransformer;
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;

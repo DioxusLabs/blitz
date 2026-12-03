@@ -584,32 +584,24 @@ pub(crate) fn style(
 }
 
 /// The `text-transform`, `white-space-collapse` and language of `style`'s text.
-pub(crate) fn case_transform(
-    style: &stylo::ComputedValues,
-) -> crate::layout::text_transform::CaseTransform {
+pub(crate) fn case_transform(style: &stylo::ComputedValues) -> parley_web::CaseTransform {
     use stylo_taffy::CopyStyleGetters;
     let input = style.clone_text_transform();
     if input.is_empty() {
-        return crate::layout::text_transform::CaseTransform::NONE;
+        return parley_web::CaseTransform::NONE;
     }
-    let text_transform = crate::layout::text_transform::TextTransform {
+    let text_transform = parley_web::TextTransform {
         case: match input.case() {
-            stylo::TextTransformCase::None => crate::layout::text_transform::TextCase::None,
-            stylo::TextTransformCase::Uppercase => {
-                crate::layout::text_transform::TextCase::Uppercase
-            }
-            stylo::TextTransformCase::Lowercase => {
-                crate::layout::text_transform::TextCase::Lowercase
-            }
-            stylo::TextTransformCase::Capitalize => {
-                crate::layout::text_transform::TextCase::Capitalize
-            }
-            stylo::TextTransformCase::MathAuto => crate::layout::text_transform::TextCase::MathAuto,
+            stylo::TextTransformCase::None => parley_web::TextCase::None,
+            stylo::TextTransformCase::Uppercase => parley_web::TextCase::Uppercase,
+            stylo::TextTransformCase::Lowercase => parley_web::TextCase::Lowercase,
+            stylo::TextTransformCase::Capitalize => parley_web::TextCase::Capitalize,
+            stylo::TextTransformCase::MathAuto => parley_web::TextCase::MathAuto,
         },
         full_width: input.contains(stylo::TextTransform::FULL_WIDTH),
         full_size_kana: input.contains(stylo::TextTransform::FULL_SIZE_KANA),
     };
-    crate::layout::text_transform::CaseTransform::new(
+    parley_web::CaseTransform::new(
         text_transform,
         white_space_collapse(style.clone_white_space_collapse()),
         &style.get_font()._x_lang.0,

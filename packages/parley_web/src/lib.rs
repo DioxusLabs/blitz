@@ -20,11 +20,15 @@
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
 
-pub(crate) mod collapse;
+mod collapse;
 mod offset_map;
+mod text_transform;
 
 pub use collapse::{TextChange, WhiteSpace, WhiteSpaceCollapser};
 pub use offset_map::{Affinity, TextOffsetMap};
+pub use text_transform::{
+    CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,
+};
 
 /// The character Parley places in the text for each in-flow inline box.
 pub const INLINE_BOX_CHAR: char = '\u{FFFC}';
