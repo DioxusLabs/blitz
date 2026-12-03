@@ -901,24 +901,12 @@ impl Node {
         self.element_data_mut().and_then(|el| el.sub_doc_data_mut())
     }
 
-    pub fn text_input_v_centering_offset(&self, scale: f64) -> f64 {
-        // For single-line inputs, add an offset to vertically center the text input layout
-        // within the content box of it's node.
-        if let Some(input_data) = self
-            .data
-            .downcast_element()
+    pub fn text_input_v_centering_offset(&self) -> f64 {
+        self.element_data()
             .and_then(|el| el.text_input_data())
-        {
-            if !input_data.is_multiline {
-                let content_box_height = self.final_layout().content_box_height();
-                let input_height = input_data.editor.try_layout().unwrap().height() / scale as f32;
-                let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
-
-                return y_offset as f64;
-            }
-        }
-
-        0.0
+            .map_or(0.0, |input| {
+                f64::from(input.vertical_centering_offset(self.final_layout().content_box_height()))
+            })
     }
 }
 

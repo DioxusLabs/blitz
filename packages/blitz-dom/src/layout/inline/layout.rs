@@ -354,7 +354,6 @@ impl LayoutPassState<'_> {
         inputs: taffy::tree::LayoutInput,
         block_ctx: &mut BlockContext<'_>,
     ) -> taffy::LayoutOutput {
-        let scale = self.viewport.scale();
         let LayoutInput {
             known_dimensions,
             parent_size,
@@ -370,6 +369,7 @@ impl LayoutPassState<'_> {
             .unwrap()
             .take_inline_layout()
             .unwrap();
+        let scale = inline_layout.layout.scale();
 
         let style = self.nodes[node_id].layout_style();
 
@@ -605,10 +605,10 @@ impl LayoutPassState<'_> {
             indent_options,
         );
 
-        let pbw = container_pb.horizontal_components().sum() * scale;
+        let pbw = container_pb.horizontal_components().sum();
         let width = known_dimensions
             .width
-            .map(|w| (w * scale) - pbw)
+            .map(|border_box_width| border_box_width - pbw)
             .unwrap_or_else(|| {
                 // TODO: Cache content widths.
                 //
@@ -616,8 +616,8 @@ impl LayoutPassState<'_> {
                 // and a min-content or max-content constraint. So if we want to compute both widths in one pass then
                 // we need to store both a min-content and max-content size on each box.
                 let content_sizes = inline_layout.layout.calculate_content_widths();
-                let min_content_width = content_sizes.min;
-                let max_content_width = content_sizes.max;
+                let min_content_width = content_sizes.min / scale;
+                let max_content_width = content_sizes.max / scale;
 
                 #[cfg(feature = "floats")]
                 let float_width = match available_space.width {
@@ -642,7 +642,7 @@ impl LayoutPassState<'_> {
                             width = width.max(output.size.width + margin.left + margin.right);
                         }
 
-                        width * scale
+                        width
                     }
                     // A definite available width only occurs here when shrink-to-fit sizing,
                     // which needs the max-content contribution of the floats.
@@ -693,7 +693,7 @@ impl LayoutPassState<'_> {
                             width = width.max(left_band + right_band);
                         }
 
-                        width * scale
+                        width
                     }
                 };
 
@@ -703,19 +703,16 @@ impl LayoutPassState<'_> {
                 let computed_width = match available_space.width {
                     AvailableSpace::MinContent => min_content_width.max(float_width),
                     AvailableSpace::MaxContent => max_content_width + float_width,
-                    AvailableSpace::Definite(limit) => (limit * scale)
+                    AvailableSpace::Definite(limit) => limit
                         .min(max_content_width + float_width)
                         .max(min_content_width),
                 };
 
-                let style_width = node_size.width.map(|w| w * scale);
-                let min_width = node_min_size.width.map(|w| w * scale);
-                let max_width = node_max_size.width.map(|w| w * scale);
-
-                (style_width)
+                node_size
+                    .width
                     .unwrap_or(computed_width + pbw)
                     .max(computed_width)
-                    .maybe_clamp(min_width, max_width)
+                    .maybe_clamp(node_min_size.width, node_max_size.width)
                     - pbw
             });
 
@@ -727,7 +724,7 @@ impl LayoutPassState<'_> {
         let is_bfc_root = block_ctx.is_bfc_root();
         #[cfg(feature = "floats")]
         if is_bfc_root {
-            block_ctx.set_width((width + pbw) / scale);
+            block_ctx.set_width(width + pbw);
         }
 
         // Create sub-context to account for the inline layout's padding/border
@@ -751,7 +748,7 @@ impl LayoutPassState<'_> {
                 .inline_layout_data = Some(inline_layout);
 
             let measured_size = inputs.known_dimensions.unwrap_or(taffy::Size {
-                width: width / scale,
+                width,
                 // Height is ignored if RequestedAxis if Horizontal
                 height: 0.0,
             });
@@ -768,7 +765,7 @@ impl LayoutPassState<'_> {
 
         let resolved_text_indent = text_indent
             .length
-            .resolve(CSSPixelLength::new((width / scale).max(0.0)))
+            .resolve(CSSPixelLength::new(width.max(0.0)))
             .px();
         inline_layout
             .layout
@@ -778,18 +775,19 @@ impl LayoutPassState<'_> {
         // `width`: the width goes through round trips in CSS px, and the line breaker sums
         // advances in a different order to `calculate_content_widths`. Give the line breaker a
         // few ulps of slack in that case so that the content doesn't wrap.
+        let device_width = width * scale;
         let max_advance = {
             let max_content_width = inline_layout.layout.calculate_content_widths().max;
-            let fit_width = width.max(max_content_width);
-            let rounding_error = (fit_width + pbw).abs() * 8.0 * f32::EPSILON;
-            if (max_content_width - width).abs() <= rounding_error {
+            let fit_width = device_width.max(max_content_width);
+            let rounding_error = (fit_width + pbw * scale).abs() * 8.0 * f32::EPSILON;
+            if (max_content_width - device_width).abs() <= rounding_error {
                 fit_width + rounding_error
             } else {
-                width
+                device_width
             }
         };
         #[cfg(feature = "floats")]
-        let slack = max_advance - width;
+        let slack = max_advance - device_width;
 
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
@@ -929,7 +927,7 @@ impl LayoutPassState<'_> {
                             crate::taffy_node_id(node_id),
                             float_box_inputs(width_style, margin, child_inputs),
                         );
-                        let float_width = (output.size.width + margin.left + margin.right) * scale;
+                        let float_width = output.size.width + margin.left + margin.right;
                         let float = PendingFloat {
                             node_id,
                             output,
@@ -943,8 +941,8 @@ impl LayoutPassState<'_> {
                         // (a float may not be higher than an earlier float).
                         let fits_on_line = pending_floats.is_empty()
                             && (box_break_data.advance <= 0.0
-                                || box_break_data.advance + float_width
-                                    <= state.line_max_advance() + 0.001 * scale);
+                                || box_break_data.advance + float_width * scale
+                                    <= state.line_max_advance() + FIT_TOLERANCE * scale);
                         if !fits_on_line {
                             pending_floats.push(float);
                         } else {
@@ -1031,26 +1029,24 @@ impl LayoutPassState<'_> {
             }
         }
 
+        let height = height / scale;
         #[cfg(feature = "floats")]
-        {
-            if is_bfc_root {
-                height = height.max(float_height_contribution * scale)
-            };
-        }
+        let height = if is_bfc_root {
+            height.max(float_height_contribution)
+        } else {
+            height
+        };
 
         // Note: `width` and `height` are content-box measurements of the inline content.
         // `known_dimensions` must not be substituted in here: those are border-box sizes, and
         // using them for the scrollable overflow rect (which adds padding below) would
         // double-count padding, incorrectly making the container's content overflow it.
-        let measured_size = taffy::Size {
-            width: width / scale,
-            height: height / scale,
-        };
+        let measured_size = taffy::Size { width, height };
 
         // Unbreakable content (e.g. `white-space: pre` text) may overflow the max advance the
         // lines were broken at. `width` is the advance the lines were broken at, so the actual
         // extent of the line boxes must be taken from the laid-out lines for `content_size`.
-        let content_width = f32_max(width, inline_layout.layout.width()) / scale;
+        let content_width = f32_max(width, inline_layout.layout.width() / scale);
 
         let clamped_size = inputs
             .known_dimensions

@@ -336,35 +336,29 @@ pub(crate) fn handle_pointermove(
             return changed;
         }
 
-        let mut content_box_offset = taffy::Point {
+        let content_box_offset = taffy::Point {
             x: final_layout.padding.left + final_layout.border.left,
-            y: final_layout.padding.top + final_layout.border.top,
+            y: final_layout.padding.top
+                + final_layout.border.top
+                + text_input_data.vertical_centering_offset(final_layout.content_box_height()),
         };
-        if !text_input_data.is_multiline {
-            let layout = text_input_data.editor.try_layout().unwrap();
-            let content_box_height = final_layout.content_box_height();
-            let input_height = layout.height() / layout.scale();
-            let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
 
-            content_box_offset.y += y_offset;
-        }
-
-        // Account for the input's scroll offset (stored in CSS pixels, scaled here to device
-        // pixels) when mapping the pointer location into the text content's coordinate space.
-        let scroll_offset = text_input_data.scroll_offset as f64 * doc.viewport.scale_f64();
+        let scroll_offset = text_input_data.scroll_offset;
         let (scroll_x, scroll_y) = if text_input_data.is_multiline {
             (0.0, scroll_offset)
         } else {
             (scroll_offset, 0.0)
         };
 
-        let x = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64() + scroll_x;
-        let y = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64() + scroll_y;
-
-        text_input_data
-            .editor
-            .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
-            .extend_selection_to_point(x as f32, y as f32);
+        text_input_data.edit_at_point(
+            &mut doc.font_ctx.lock().unwrap(),
+            &mut doc.layout_ctx,
+            taffy::Point {
+                x: hit.x - content_box_offset.x + scroll_x,
+                y: hit.y - content_box_offset.y + scroll_y,
+            },
+            |mut driver, x, y| driver.extend_selection_to_point(x, y),
+        );
 
         changed = true;
     } else if event.is_mouse()
@@ -453,8 +447,8 @@ pub(crate) fn handle_pointerdown(
     enum ClickTarget {
         TextInput {
             content_box_offset: taffy::Point<f32>,
-            /// Scroll offset of the input along each axis, in scaled (device) pixels.
-            scroll: taffy::Point<f64>,
+            /// Scroll offset of the input along each axis, in CSS pixels.
+            scroll: taffy::Point<f32>,
         },
         Disabled,
         SelectableText,
@@ -466,21 +460,13 @@ pub(crate) fn handle_pointerdown(
             Some(el) if el.has_attr(local_name!("disabled")) => ClickTarget::Disabled,
             Some(el) => {
                 if let SpecialElementData::TextInput(ref text_input_data) = el.special_data {
-                    let mut content_box_offset = taffy::Point {
+                    let content_box_offset = taffy::Point {
                         x: node.final_layout().padding.left + node.final_layout().border.left,
-                        y: node.final_layout().padding.top + node.final_layout().border.top,
+                        y: node.final_layout().padding.top
+                            + node.final_layout().border.top
+                            + node.text_input_v_centering_offset() as f32,
                     };
-                    if !text_input_data.is_multiline {
-                        let layout = text_input_data.editor.try_layout().unwrap();
-                        let content_box_height = node.final_layout().content_box_height();
-                        let input_height = layout.height() / layout.scale();
-                        let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
-                        content_box_offset.y += y_offset;
-                    }
-                    // `scroll_offset` is stored in CSS pixels; scale it to device pixels to
-                    // match the editor's coordinate space.
-                    let scroll_offset =
-                        text_input_data.scroll_offset as f64 * doc.viewport.scale_f64();
+                    let scroll_offset = text_input_data.scroll_offset;
                     let scroll = if text_input_data.is_multiline {
                         taffy::Point {
                             x: 0.0,
@@ -526,8 +512,10 @@ pub(crate) fn handle_pointerdown(
             // Clear general text selection when focusing a text input
             doc.clear_text_selection();
 
-            let tx = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64() + scroll.x;
-            let ty = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64() + scroll.y;
+            let point = taffy::Point {
+                x: hit.x - content_box_offset.x + scroll.x,
+                y: hit.y - content_box_offset.y + scroll.y,
+            };
 
             // Now get mutable access to the text input
             let click_count = doc.click_count;
@@ -535,23 +523,17 @@ pub(crate) fn handle_pointerdown(
             let el = node.data.downcast_element_mut().unwrap();
             if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
                 let mut font_ctx = doc.font_ctx.lock().unwrap();
-                let mut driver = text_input_data
-                    .editor
-                    .driver(&mut font_ctx, &mut doc.layout_ctx);
-
-                match click_count {
-                    1 => {
-                        if mods.shift() {
-                            driver.shift_click_extension(tx as f32, ty as f32);
-                        } else {
-                            driver.move_to_point(tx as f32, ty as f32);
-                        }
-                    }
-                    2 => driver.select_word_at_point(tx as f32, ty as f32),
-                    _ => driver.select_hard_line_at_point(tx as f32, ty as f32),
-                }
-
-                drop(font_ctx);
+                text_input_data.edit_at_point(
+                    &mut font_ctx,
+                    &mut doc.layout_ctx,
+                    point,
+                    |mut driver, x, y| match click_count {
+                        1 if mods.shift() => driver.shift_click_extension(x, y),
+                        1 => driver.move_to_point(x, y),
+                        2 => driver.select_word_at_point(x, y),
+                        _ => driver.select_hard_line_at_point(x, y),
+                    },
+                );
             }
 
             doc.set_focus_to(hit.node_id);
