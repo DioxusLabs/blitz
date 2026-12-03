@@ -20,7 +20,7 @@ use crate::{
         InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout, ListItemLayoutPosition, Marker,
         TextBrush, TextLayout,
     },
-    stylo_to_parley,
+    text::parley::stylo_to_parley,
 };
 use parley_web::{CaseTransform, TextTransformer, WhiteSpace, WhiteSpaceCollapser};
 

@@ -12,6 +12,8 @@ mod stylo_data;
 mod svg;
 mod text;
 
+pub use crate::text::parley::{INLINE_BOX_CHAR, TextBrush, TextLayout, TextOffsetMap};
+pub(crate) use crate::text::parley::{InlineLayoutBox, InlineLayoutBoxKind};
 pub use attributes::{Attribute, Attributes};
 #[cfg(feature = "custom-widget")]
 pub use custom_widget::{
@@ -29,7 +31,4 @@ pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
 pub use stylo_data::ComputedStyleRef;
 #[cfg(feature = "svg")]
 pub use svg::{SvgImageData, SvgIntrinsicDimensions};
-pub use text::{
-    GeneratedTextInputEvent, INLINE_BOX_CHAR, TextBrush, TextInputData, TextLayout, TextOffsetMap,
-};
-pub(crate) use text::{InlineLayoutBox, InlineLayoutBoxKind};
+pub use text::{GeneratedTextInputEvent, TextInputData};
