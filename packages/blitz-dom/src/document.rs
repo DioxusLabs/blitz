@@ -1628,13 +1628,13 @@ impl BaseDocument {
                 // captured during stylesheet parsing. Without this, parley
                 // reads the family name from the TTF's own metadata, which
                 // means CSS `font-family: 'Avenir Book'` won't match a font
-                // file that internally identifies as `Avenir 45 Book`.
-                let weight_override = overrides.weight.map(parley::fontique::FontWeight::new);
+                // file that internally identifies as `Avenir 45 Book`. fontique takes one
+                // weight and one style, so a range registers as its lowest.
                 let info_override = parley::fontique::FontInfoOverride {
                     family_name: overrides.family_name.as_deref(),
-                    weight: weight_override,
-                    style: overrides.style,
-                    width: overrides.width,
+                    weight: overrides.descriptors.weight.map(|(min, _)| min),
+                    style: overrides.descriptors.style.map(|(min, _)| min),
+                    width: overrides.descriptors.width.map(|(min, _)| min),
                     ..Default::default()
                 };
 
@@ -4065,6 +4065,8 @@ mod inline_with_only_block_children_tests {
 mod font_face_override_tests {
     use super::*;
     use crate::net::{FontFaceOverrides, Resource, ResourceLoadResponse};
+    use crate::text::FaceDescriptors;
+    use crate::text::parlance::{FontStyle, FontWeight};
 
     /// Regression-pin for the `@font-face` descriptor-honouring fix.
     ///
@@ -4079,7 +4081,7 @@ mod font_face_override_tests {
     /// than go through HTML parsing → `fetch_font_face`, because the
     /// downstream HTML parser lives in `blitz-html` (would be a circular
     /// crate dependency). The mapping from `@font-face` descriptors into
-    /// `FontFaceOverrides` is covered by the unit tests in `net.rs`; this
+    /// `FontFaceOverrides` is covered by the unit tests in `text/fonts.rs`; this
     /// test pins the load-side of the pipeline.
     #[test]
     fn font_face_overrides_alias_family_name() {
@@ -4108,9 +4110,11 @@ mod font_face_override_tests {
                 blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),
                 FontFaceOverrides {
                     family_name: Some(String::from(ALIAS)),
-                    weight: Some(800.0),
-                    style: Some(parley::fontique::FontStyle::Italic),
-                    width: None,
+                    descriptors: FaceDescriptors {
+                        weight: Some((FontWeight::new(800.0), FontWeight::new(800.0))),
+                        style: Some((FontStyle::Italic, FontStyle::Italic)),
+                        width: None,
+                    },
                 },
             )),
         };
