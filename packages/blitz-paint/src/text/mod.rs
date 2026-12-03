@@ -1,11 +1,10 @@
-//! Painting text: the scratch state and helpers every text backend shares, and a module for each
-//! backend that paints its own layouts. The decorations and shadows they share are in
-//! [`crate::text_decorations`].
+//! Painting text: the scratch state and helpers it shares, the painting of laid-out lines read
+//! through [`TTextLayout`](blitz_dom::text::TTextLayout), and the text inputs and markers Parley
+//! lays out. The decorations and shadows are in [`crate::text_decorations`].
 
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::NodeId;
-use blitz_dom::text::TTextLayout as _;
-use blitz_dom::text::backend;
+use blitz_dom::text::TTextLayout;
 use kurbo::Affine;
 use peniko::Fill;
 use std::sync::Arc;
@@ -16,10 +15,10 @@ use crate::text_decorations::{
     DecorationStackEntry, LineDecoration, ResolvedTextShadow, WinAscentCache,
 };
 
+mod layout;
 mod parley;
-pub(crate) use self::parley::{
-    paint_inline_layout, paint_inline_text, paint_marker, paint_text_input,
-};
+pub(crate) use self::layout::{paint_inline_layout, paint_inline_text};
+pub(crate) use self::parley::{paint_marker, paint_text_input};
 
 /// Paints the highlight of the selected text between byte offsets `start` and `end` of an inline
 /// formatting context.
@@ -28,7 +27,7 @@ pub(crate) use self::parley::{
 /// onto the scene.
 fn paint_selection(
     scene: &mut impl PaintScene,
-    layout: &backend::TextLayout,
+    layout: &impl TTextLayout,
     transform: Affine,
     start: usize,
     end: usize,

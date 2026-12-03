@@ -29,7 +29,7 @@ pub use parlance;
 pub use context::{TFontContext, TTextContext, build_single_font_ctx};
 pub use editing::{Edit, EditorMetrics, Motion, TTextEditor, TextInputDriver};
 pub use fonts::{FaceDescriptors, FontFaceOverrides};
-pub use layout::TTextLayout;
+pub use layout::{Glyph, GlyphRun, GlyphRunMetrics, TTextLayout, TextLine};
 pub use marker::TMarkerLayout;
 
 /// A text backend: the types it lays out and edits text with.

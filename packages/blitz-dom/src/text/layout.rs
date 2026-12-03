@@ -2,6 +2,8 @@
 
 use blitz_traits::node_id::NodeId;
 use kurbo::Rect;
+use linebender_resource_handle::FontData;
+use parlance::NormalizedCoord;
 
 use crate::node::{InlineContent, InlineTextHit, Node};
 
@@ -52,6 +54,83 @@ pub trait TTextLayout: Default + Clone + std::fmt::Debug {
     /// line, first line first, in CSS pixels relative to `root`'s border box, computed as they are walked.
     fn fragment_rects(&self, root: &Node, node: &Node) -> impl Iterator<Item = taffy::Rect<f32>>;
 
+    /// The lines as they are painted, first line first, with their glyph runs in visual order.
+    fn lines(
+        &self,
+    ) -> impl Iterator<
+        Item = TextLine<
+            impl Iterator<Item = GlyphRun<'_, impl Iterator<Item = Glyph> + Clone>> + Clone,
+        >,
+    >;
+
     /// Prints the layout's lines and what they hold, for debugging.
     fn debug_print(&self);
+}
+
+/// A line of laid-out text, as it is painted. Its lengths are in device pixels from the top of
+/// the lines.
+#[derive(Clone, Debug)]
+pub struct TextLine<R> {
+    /// The line's baseline.
+    pub baseline: f32,
+    /// The top of the line box.
+    pub block_min: f32,
+    /// The bottom of the line box.
+    pub block_max: f32,
+    /// The line's glyph runs, in visual order.
+    pub runs: R,
+}
+
+/// A run of glyphs in one font, set in one node's style. Its lengths are in device pixels from
+/// the top-left of the lines.
+#[derive(Clone, Debug)]
+pub struct GlyphRun<'a, G> {
+    /// The node whose style the run is set in: the innermost inline element or text node.
+    pub node_id: NodeId,
+    /// The font face the glyphs are in.
+    pub font: &'a FontData,
+    /// The font size, in device pixels.
+    pub font_size: f32,
+    /// The font's normalized variation coordinates.
+    pub normalized_coords: &'a [NormalizedCoord],
+    /// The angle in degrees of a synthesized oblique, where the font has no italic.
+    pub skew: Option<f32>,
+    /// Where the run starts on the line.
+    pub offset: f32,
+    /// The run's advance.
+    pub advance: f32,
+    /// The run's own baseline, shifted by `vertical-align`.
+    pub baseline: f32,
+    /// The font's metrics at the run's size.
+    pub metrics: GlyphRunMetrics,
+    /// Whether the run is text an input method is composing, which is underlined.
+    pub composing: bool,
+    /// The glyphs, positioned on the line.
+    pub glyphs: G,
+}
+
+/// A font's metrics at a glyph run's size, in device pixels.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GlyphRunMetrics {
+    /// The ascent above the baseline.
+    pub ascent: f32,
+    /// The descent below the baseline.
+    pub descent: f32,
+    /// The underline's offset above the baseline (negative is below).
+    pub underline_offset: f32,
+    /// The underline's thickness.
+    pub underline_size: f32,
+    /// The strikethrough's thickness.
+    pub strikethrough_size: f32,
+}
+
+/// A glyph positioned on a line.
+#[derive(Clone, Copy, Debug)]
+pub struct Glyph {
+    /// The glyph's id in its font.
+    pub id: u32,
+    /// The glyph's origin.
+    pub x: f32,
+    /// The glyph's baseline.
+    pub y: f32,
 }

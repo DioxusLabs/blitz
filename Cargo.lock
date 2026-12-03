@@ -1074,7 +1074,7 @@ dependencies = [
  "bytemuck",
  "color",
  "kurbo",
- "parley",
+ "parlance",
  "peniko",
  "skrifa",
  "smallvec",

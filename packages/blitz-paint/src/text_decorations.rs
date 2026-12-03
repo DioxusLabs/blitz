@@ -22,7 +22,7 @@ pub(crate) type WinAscentCache = HashMap<(u64, u32), Option<f32>>;
 /// The font's OS/2 `usWinAscent`, in the same (device) pixels as `font_size`.
 ///
 /// This is the ascent browsers use as the top of the "em box" when positioning overlines. It
-/// is typically taller than the hhea ascent Parley exposes via [`parley::layout::run::RunMetrics`].
+/// is typically taller than the hhea ascent in [`blitz_dom::text::GlyphRunMetrics`].
 /// Returns `None` when the font has no OS/2 table.
 fn win_ascent(cache: &mut WinAscentCache, font: &FontData, font_size: f32) -> Option<f32> {
     let ratio = *cache

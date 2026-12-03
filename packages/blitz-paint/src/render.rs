@@ -416,7 +416,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     transform * Affine::translate((x * self.scale, y * self.scale));
                 crate::text::paint_inline_text(
                     scene,
-                    layout,
+                    &**layout,
                     self.dom,
                     text_transform,
                     TextPaintOptions {
@@ -1037,7 +1037,7 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::paint_inline_layout(
                 scene,
-                text_layout,
+                &**text_layout,
                 self.context.dom,
                 transform,
                 TextPaintOptions {

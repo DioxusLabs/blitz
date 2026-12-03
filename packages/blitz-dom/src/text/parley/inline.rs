@@ -11,7 +11,7 @@ use style::properties::ComputedValues;
 use super::{ParleyTextContext, TextBrush, stylo_to_parley};
 use crate::layout::list::BULLET_FONT_FAMILY;
 use crate::node::{InlineContent, InlineTextHit, Marker, Node};
-use crate::text::{TMarkerLayout, TTextLayout};
+use crate::text::{Glyph, GlyphRun, GlyphRunMetrics, TMarkerLayout, TTextLayout, TextLine};
 
 /// An outside list marker, laid out by Parley.
 pub type ParleyMarkerLayout = parley::Layout<TextBrush>;
@@ -374,6 +374,16 @@ impl TTextLayout for ParleyTextLayout {
         })
     }
 
+    fn lines(
+        &self,
+    ) -> impl Iterator<
+        Item = TextLine<
+            impl Iterator<Item = GlyphRun<'_, impl Iterator<Item = Glyph> + Clone>> + Clone,
+        >,
+    > {
+        lines(&self.layout)
+    }
+
     fn debug_print(&self) {
         println!("Size: {}x{}", self.layout.width(), self.layout.height());
         println!("Text content: {:?}", self.text);
@@ -456,4 +466,53 @@ impl TMarkerLayout for ParleyMarkerLayout {
         layout.break_all_lines(Some(width));
         layout
     }
+}
+
+/// The lines of a Parley layout as they are painted, for [`TTextLayout::lines`].
+pub fn lines(
+    layout: &parley::Layout<TextBrush>,
+) -> impl Iterator<
+    Item = TextLine<
+        impl Iterator<Item = GlyphRun<'_, impl Iterator<Item = Glyph> + Clone>> + Clone,
+    >,
+> {
+    layout.lines().map(|line| {
+        let metrics = line.metrics();
+        TextLine {
+            baseline: metrics.baseline,
+            block_min: metrics.block_min_coord,
+            block_max: metrics.block_max_coord,
+            runs: line.items().filter_map(|item| {
+                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+                    return None;
+                };
+                let run = glyph_run.run();
+                let font_metrics = run.font_metrics();
+                let style = glyph_run.style();
+                Some(GlyphRun {
+                    node_id: style.brush.id,
+                    font: run.font(),
+                    font_size: run.font_size(),
+                    normalized_coords: run.normalized_coords(),
+                    skew: run.synthesis().skew(),
+                    offset: glyph_run.offset(),
+                    advance: glyph_run.advance(),
+                    baseline: glyph_run.baseline(),
+                    metrics: GlyphRunMetrics {
+                        ascent: font_metrics.ascent,
+                        descent: font_metrics.descent,
+                        underline_offset: font_metrics.underline_offset,
+                        underline_size: font_metrics.underline_size,
+                        strikethrough_size: font_metrics.strikethrough_size,
+                    },
+                    composing: style.underline.is_some(),
+                    glyphs: glyph_run.positioned_glyphs().map(|glyph| Glyph {
+                        id: glyph.id,
+                        x: glyph.x,
+                        y: glyph.y,
+                    }),
+                })
+            }),
+        }
+    })
 }
