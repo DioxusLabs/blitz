@@ -160,18 +160,33 @@ impl TextInputData {
         }
     }
 
+    /// The laid-out text size in CSS pixels, if the editor's layout is up to date.
+    pub fn metrics(&self) -> Option<taffy::Size<f32>> {
+        let layout = self.editor.try_layout()?;
+        // Trailing spaces hang beyond wrapped lines, but on a single line the
+        // caret can sit after them and the input needs to scroll that far.
+        let width = if self.is_multiline {
+            layout.width()
+        } else {
+            layout.full_width()
+        };
+        Some(taffy::Size {
+            width: width / layout.scale(),
+            height: layout.height() / layout.scale(),
+        })
+    }
+
     /// Recompute [`Self::scroll_offset`] so that the caret stays visible within the input's
     /// content box.
     ///
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn clamp_scroll_offset(&mut self, content_box_width: f32, content_box_height: f32) {
-        let Some(layout) = self.editor.try_layout() else {
+        let Some(size) = self.metrics() else {
             return;
         };
-        // Parley lays out at the editor's scale, so its geometry is in scaled (device) pixels.
-        // We convert into CSS (unscaled) pixels to match `scroll_offset` and the content box.
-        let scale = layout.scale();
+        // Convert the caret from device pixels to CSS pixels to match the text size.
+        let scale = self.editor.get_scale();
 
         // The caret geometry relative to the start of the text content.
         let Some(caret) = self.editor.cursor_geometry(1.5) else {
@@ -183,14 +198,14 @@ impl TextInputData {
             (
                 caret.y0 as f32 / scale,
                 caret.y1 as f32 / scale,
-                layout.height() / scale,
+                size.height,
                 content_box_height,
             )
         } else {
             (
                 caret.x0 as f32 / scale,
                 caret.x1 as f32 / scale,
-                layout.full_width() / scale,
+                size.width,
                 content_box_width,
             )
         };
@@ -219,14 +234,13 @@ impl TextInputData {
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn max_scroll_offset(&self, content_box_width: f32, content_box_height: f32) -> f32 {
-        let Some(layout) = self.editor.try_layout() else {
+        let Some(size) = self.metrics() else {
             return 0.0;
         };
-        let scale = layout.scale();
         let (content, viewport) = if self.is_multiline {
-            (layout.height() / scale, content_box_height)
+            (size.height, content_box_height)
         } else {
-            (layout.full_width() / scale, content_box_width)
+            (size.width, content_box_width)
         };
         (content - viewport).max(0.0)
     }
