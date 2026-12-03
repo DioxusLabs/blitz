@@ -10,7 +10,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["svg"]
+default = ["svg", "parley"]
+# The text backend, as blitz-dom's features select it: Parley.
+parley = ["blitz-dom/parley"]
 tracing = ["dep:tracing"]
 svg = ["dep:anyrender_svg", "blitz-dom/svg"]
 custom-widget = ["blitz-dom/custom-widget"]
@@ -35,7 +37,6 @@ style = { workspace = true }
 taffy = { workspace = true }
 
 # Linebender + WGPU dependencies
-parley = { workspace = true, features = ["bytemuck"] }
 skrifa = { workspace = true }
 color = { workspace = true }
 peniko = { workspace = true }
