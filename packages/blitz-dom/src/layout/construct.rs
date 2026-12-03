@@ -24,7 +24,8 @@ use crate::{
         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
     },
     node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
-    qual_name, stylo_to_parley,
+    qual_name,
+    text::parley::stylo_to_parley,
     traversal::iter_children_and_pseudos,
 };
 
@@ -385,7 +386,7 @@ fn classify_flow_children(
                 DisplayOutside::Block
                 | DisplayOutside::TableCaption
                 | DisplayOutside::InternalTable => classification.all_inline = false,
-                DisplayOutside::Inline => {
+                DisplayOutside::Inline | DisplayOutside::InternalRuby => {
                     classification.all_block = false;
 
                     // We need the "complex" tree fixing when an inline contains a block
@@ -939,9 +940,9 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         unreachable!();
     };
 
+    text_input_data.set_scale(doc.viewport.scale());
+    text_input_data.set_wrap_width(None);
     let editor = &mut text_input_data.editor;
-    editor.set_scale(doc.viewport.scale_f64() as f32);
-    editor.set_width(None);
 
     let styles = editor.edit_styles();
     styles.retain(|_| false);

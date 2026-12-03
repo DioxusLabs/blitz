@@ -44,7 +44,6 @@ mod config;
 mod cssom;
 mod debug;
 mod events;
-mod font_metrics;
 mod form;
 mod html;
 /// Loading of `<iframe>` elements into sub-documents.
@@ -63,7 +62,8 @@ mod selection;
 mod stylo;
 mod stylo_to_cursor_icon;
 mod stylo_to_kurbo;
-mod stylo_to_parley;
+pub mod text;
+/// White space collapsing and offset mapping for inline layout text.
 pub mod traversal;
 /// Versioned storage for the nodes of the DOM tree.
 mod tree;
@@ -86,9 +86,9 @@ mod accessibility;
 pub use crate::layout::LayoutPassState;
 pub use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
 pub use crate::layout::replaced::IntrinsicSizes;
-pub use crate::layout::text_transform::{full_size_kana, full_width};
 #[cfg(feature = "custom-widget")]
 pub use crate::node::Widget;
+pub use parley_web::{full_size_kana, full_width};
 
 pub use blitz_traits::node_id::NodeId;
 // Re-export taffy: it is part of blitz-dom's public API (e.g. `Node::style`,

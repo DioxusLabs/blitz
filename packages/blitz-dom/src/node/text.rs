@@ -1,85 +1,12 @@
 use blitz_traits::{
     events::{BlitzImeEvent, BlitzKeyEvent},
-    node_id::NodeId,
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
-use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
+use parley::{FontContext, LayoutContext};
 
+use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-/// Parley Brush type for Blitz which contains the Blitz node id
-pub struct TextBrush {
-    /// The node id for the span
-    pub id: NodeId,
-}
-
-impl TextBrush {
-    pub(crate) fn from_id(id: NodeId) -> Self {
-        Self { id }
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct TextLayout {
-    pub text: String,
-    pub content_widths: Option<ContentWidths>,
-    pub layout: parley::layout::Layout<TextBrush>,
-    /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
-    /// box, as applied by `align-content`.
-    pub block_offset: f32,
-    /// The out-of-flow positions for which some inline span with an inline box below it is a
-    /// containing block (as `SPAN_*_CB` flags). The inline root claims those boxes in its place.
-    /// Set by each `RunMode::PerformLayout` run of inline layout.
-    pub span_cb_flags: stylo_taffy::StyleFlags,
-    /// Offset (in physical CSS px) of the unrounded content box origin from the rounded one in
-    /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
-    /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
-    pub content_box_subpixel_offset: taffy::Point<f32>,
-}
-
-impl TextLayout {
-    pub fn new() -> Self {
-        Default::default()
-    }
-
-    pub fn content_widths(&mut self) -> ContentWidths {
-        *self
-            .content_widths
-            .get_or_insert_with(|| self.layout.calculate_content_widths())
-    }
-
-    /// Whether `byte_index` of `text` is the U+FFFC character that stands in for an in-flow
-    /// inline box.
-    pub fn is_inline_box_char(&self, byte_index: usize) -> bool {
-        self.text
-            .get(byte_index..)
-            .is_some_and(|rest| rest.starts_with(INLINE_BOX_CHAR))
-            && self
-                .layout
-                .inline_boxes()
-                .any(|ibox| ibox.kind == InlineBoxKind::InFlow && ibox.index == byte_index)
-    }
-
-    /// The byte index in `text` of the U+FFFC character that stands in for `node_id`, if it is
-    /// an in-flow inline box of this layout.
-    pub fn inline_box_char_index(&self, node_id: NodeId) -> Option<usize> {
-        self.layout
-            .inline_boxes()
-            .find(|ibox| ibox.id == node_id.as_u64() && ibox.kind == InlineBoxKind::InFlow)
-            .map(|ibox| ibox.index)
-    }
-}
-
-/// The character Parley places in the text for each in-flow inline box.
-pub const INLINE_BOX_CHAR: char = '\u{FFFC}';
-
-impl std::fmt::Debug for TextLayout {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "TextLayout")
-    }
-}
 
 // TODO: support keypress events
 pub enum GeneratedTextInputEvent {
@@ -92,6 +19,7 @@ pub enum GeneratedTextInputEvent {
 pub struct TextInputData {
     /// A parley TextEditor instance
     pub editor: Box<parley::PlainEditor<TextBrush>>,
+    wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
     /// The scroll offset of the text content within the input, in CSS (unscaled) pixels.
@@ -118,10 +46,68 @@ impl TextInputData {
         let editor = Box::new(parley::PlainEditor::new(16.0));
         Self {
             editor,
+            wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f32) {
+        self.editor.set_scale(scale);
+        if let Some(width) = self.wrap_width {
+            self.editor.set_width(Some(width * scale));
+        }
+    }
+
+    /// Sets the editor's wrap width in CSS pixels.
+    pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
+        self.wrap_width = width;
+        self.editor
+            .set_width(width.map(|width| width * self.editor.get_scale()));
+    }
+
+    /// Returns the CSS-pixel offset that centers a single line in the content box.
+    pub(crate) fn vertical_centering_offset(&self, content_box_height: f32) -> f32 {
+        if self.is_multiline {
+            return 0.0;
+        }
+        self.editor.try_layout().map_or(0.0, |layout| {
+            ((content_box_height - layout.height() / layout.scale()) / 2.0).max(0.0)
+        })
+    }
+
+    /// Handles a click at a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn click_at_point(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        point: taffy::Point<f32>,
+        click_count: u16,
+        shift: bool,
+    ) {
+        let scale = self.editor.get_scale();
+        let (x, y) = (point.x * scale, point.y * scale);
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        match click_count {
+            1 if shift => driver.shift_click_extension(x, y),
+            1 => driver.move_to_point(x, y),
+            2 => driver.select_word_at_point(x, y),
+            _ => driver.select_hard_line_at_point(x, y),
+        }
+    }
+
+    /// Extends a drag selection to a CSS-pixel point relative to the scrolled text origin.
+    pub(crate) fn extend_selection_to_point(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        point: taffy::Point<f32>,
+    ) {
+        let scale = self.editor.get_scale();
+        self.editor
+            .driver(font_ctx, layout_ctx)
+            .extend_selection_to_point(point.x * scale, point.y * scale);
     }
 
     pub fn set_text(
@@ -136,18 +122,33 @@ impl TextInputData {
         }
     }
 
+    /// The laid-out text size in CSS pixels, if the editor's layout is up to date.
+    pub fn metrics(&self) -> Option<taffy::Size<f32>> {
+        let layout = self.editor.try_layout()?;
+        // Trailing spaces hang beyond wrapped lines, but on a single line the
+        // caret can sit after them and the input needs to scroll that far.
+        let width = if self.is_multiline {
+            layout.width()
+        } else {
+            layout.full_width()
+        };
+        Some(taffy::Size {
+            width: width / layout.scale(),
+            height: layout.height() / layout.scale(),
+        })
+    }
+
     /// Recompute [`Self::scroll_offset`] so that the caret stays visible within the input's
     /// content box.
     ///
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn clamp_scroll_offset(&mut self, content_box_width: f32, content_box_height: f32) {
-        let Some(layout) = self.editor.try_layout() else {
+        let Some(size) = self.metrics() else {
             return;
         };
-        // Parley lays out at the editor's scale, so its geometry is in scaled (device) pixels.
-        // We convert into CSS (unscaled) pixels to match `scroll_offset` and the content box.
-        let scale = layout.scale();
+        // Convert the caret from device pixels to CSS pixels to match the text size.
+        let scale = self.editor.get_scale();
 
         // The caret geometry relative to the start of the text content.
         let Some(caret) = self.editor.cursor_geometry(1.5) else {
@@ -159,14 +160,14 @@ impl TextInputData {
             (
                 caret.y0 as f32 / scale,
                 caret.y1 as f32 / scale,
-                layout.height() / scale,
+                size.height,
                 content_box_height,
             )
         } else {
             (
                 caret.x0 as f32 / scale,
                 caret.x1 as f32 / scale,
-                layout.full_width() / scale,
+                size.width,
                 content_box_width,
             )
         };
@@ -195,14 +196,13 @@ impl TextInputData {
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn max_scroll_offset(&self, content_box_width: f32, content_box_height: f32) -> f32 {
-        let Some(layout) = self.editor.try_layout() else {
+        let Some(size) = self.metrics() else {
             return 0.0;
         };
-        let scale = layout.scale();
         let (content, viewport) = if self.is_multiline {
-            (layout.height() / scale, content_box_height)
+            (size.height, content_box_height)
         } else {
-            (layout.full_width() / scale, content_box_width)
+            (size.width, content_box_width)
         };
         (content - viewport).max(0.0)
     }
