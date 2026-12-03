@@ -1,3 +1,4 @@
+use blitz_dom::text::Editor as _;
 use blitz_test_harness::{Harness, HarnessOptions};
 
 #[test]
@@ -52,8 +53,8 @@ fn editor_hit_testing_uses_css_pixels_at_fractional_scale() {
                 .text_input_data()
                 .unwrap()
                 .editor
-                .raw_selection();
-            (selection.anchor().index(), selection.focus().index())
+                .selection();
+            (selection.start, selection.end)
         };
         harness.click_at(60.0, 20.0);
         let (_, caret) = selection(&harness);

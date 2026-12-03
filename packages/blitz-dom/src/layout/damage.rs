@@ -6,6 +6,7 @@ use stylo_taffy::CopyStyleGetters;
 use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
+use crate::text::Editor as _;
 use crate::tree::NodeTree;
 use crate::{
     BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,
@@ -495,8 +496,7 @@ impl BaseDocument {
     pub(crate) fn invalidate_inline_contexts(&mut self) {
         let scale = self.viewport.scale();
 
-        let font_ctx = &self.font_ctx;
-        let layout_ctx = &mut self.layout_ctx;
+        let text = &mut self.text_ctx;
 
         let mut anon_nodes = Vec::new();
 
@@ -519,8 +519,7 @@ impl BaseDocument {
                 input.set_scale(scale);
                 // A textarea's text is laid out again once layout knows its width.
                 if !input.is_multiline {
-                    let mut font_ctx = font_ctx.lock().unwrap();
-                    input.editor.refresh_layout(&mut font_ctx, layout_ctx);
+                    input.editor.refresh(text);
                 }
                 node.insert_damage(ONLY_RELAYOUT);
             }

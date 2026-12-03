@@ -30,7 +30,6 @@ taffy = { workspace = true }
 style = { workspace = true }
 style_traits = { workspace = true }
 markup5ever = { workspace = true }
-parley = { workspace = true }
 peniko = { workspace = true }
 image = { workspace = true, features = ["png"] }
 url = { workspace = true }

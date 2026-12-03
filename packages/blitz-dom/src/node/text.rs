@@ -1,12 +1,34 @@
 use blitz_traits::{
     events::{BlitzImeEvent, BlitzKeyEvent},
+    node_id::NodeId,
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
-use parley::{FontContext, LayoutContext};
 
-use crate::text::parley::TextBrush;
+use crate::text::{
+    Edit, Editor as _, EditorMetrics, Motion, TextContext, TextEditor, TextInputDriver,
+};
 use crate::util::ACTION_MOD;
+
+/// A position in an inline root's laid-out text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineTextHit {
+    pub node_id: NodeId,
+    pub byte_offset: usize,
+}
+
+/// A piece of an inline root's laid-out content, in logical order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineContent {
+    /// Text of node `node_id`: the bytes `range` of the layout text. The node is the text node,
+    /// or the element it is in, as the text backend maps the text.
+    Text {
+        node_id: NodeId,
+        range: std::ops::Range<usize>,
+    },
+    /// An inline box.
+    Box(NodeId),
+}
 
 // TODO: support keypress events
 pub enum GeneratedTextInputEvent {
@@ -16,10 +38,10 @@ pub enum GeneratedTextInputEvent {
     Submit,
 }
 
+#[derive(Clone)]
 pub struct TextInputData {
-    /// A parley TextEditor instance
-    pub editor: Box<parley::PlainEditor<TextBrush>>,
-    wrap_width: Option<f32>,
+    /// The text backend's editor
+    pub editor: Box<TextEditor>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
     /// The scroll offset of the text content within the input, in CSS (unscaled) pixels.
@@ -34,19 +56,11 @@ pub struct TextInputData {
     pub content_box_subpixel_offset: taffy::Point<f32>,
 }
 
-// FIXME: Implement Clone for PlainEditor
-impl Clone for TextInputData {
-    fn clone(&self) -> Self {
-        TextInputData::new(self.is_multiline)
-    }
-}
-
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(parley::PlainEditor::new(16.0));
+        let editor = Box::new(<TextEditor as crate::text::Editor>::new(is_multiline));
         Self {
             editor,
-            wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
@@ -55,16 +69,11 @@ impl TextInputData {
 
     pub(crate) fn set_scale(&mut self, scale: f32) {
         self.editor.set_scale(scale);
-        if let Some(width) = self.wrap_width {
-            self.editor.set_width(Some(width * scale));
-        }
     }
 
     /// Sets the editor's wrap width in CSS pixels.
     pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
-        self.wrap_width = width;
-        self.editor
-            .set_width(width.map(|width| width * self.editor.get_scale()));
+        self.editor.set_width(width);
     }
 
     /// Returns the CSS-pixel offset that centers a single line in the content box.
@@ -72,69 +81,51 @@ impl TextInputData {
         if self.is_multiline {
             return 0.0;
         }
-        self.editor.try_layout().map_or(0.0, |layout| {
-            ((content_box_height - layout.height() / layout.scale()) / 2.0).max(0.0)
+        self.editor.metrics().map_or(0.0, |metrics| {
+            ((content_box_height - metrics.size.height as f32) / 2.0).max(0.0)
         })
     }
 
     /// Handles a click at a CSS-pixel point relative to the scrolled text origin.
     pub(crate) fn click_at_point(
         &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
+        cx: &mut TextContext,
         point: taffy::Point<f32>,
         click_count: u16,
         shift: bool,
     ) {
-        let scale = self.editor.get_scale();
-        let (x, y) = (point.x * scale, point.y * scale);
-        let mut driver = self.editor.driver(font_ctx, layout_ctx);
-        match click_count {
-            1 if shift => driver.shift_click_extension(x, y),
-            1 => driver.move_to_point(x, y),
-            2 => driver.select_word_at_point(x, y),
-            _ => driver.select_hard_line_at_point(x, y),
-        }
+        let (x, y) = (point.x, point.y);
+        let edit = match click_count {
+            1 if shift => Edit::ShiftClickExtension(x, y),
+            1 => Edit::MoveToPoint(x, y),
+            2 => Edit::SelectWordAtPoint(x, y),
+            _ => Edit::SelectHardLineAtPoint(x, y),
+        };
+        self.editor.edit(cx, edit);
     }
 
     /// Extends a drag selection to a CSS-pixel point relative to the scrolled text origin.
     pub(crate) fn extend_selection_to_point(
         &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
+        cx: &mut TextContext,
         point: taffy::Point<f32>,
     ) {
-        let scale = self.editor.get_scale();
         self.editor
-            .driver(font_ctx, layout_ctx)
-            .extend_selection_to_point(point.x * scale, point.y * scale);
+            .edit(cx, Edit::ExtendSelectionToPoint(point.x, point.y));
     }
 
-    pub fn set_text(
-        &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        text: &str,
-    ) {
-        if self.editor.text() != text {
-            self.editor.set_text(text);
-            self.editor.driver(font_ctx, layout_ctx).refresh_layout();
-        }
+    /// Sets the text, and lays it out again where it changed.
+    pub(crate) fn set_text(&mut self, cx: &mut TextContext, text: &str) {
+        self.editor.set_text(text);
+        self.editor.refresh(cx);
     }
 
     /// The laid-out text size in CSS pixels, if the editor's layout is up to date.
     pub fn metrics(&self) -> Option<taffy::Size<f32>> {
-        let layout = self.editor.try_layout()?;
-        // Trailing spaces hang beyond wrapped lines, but on a single line the
-        // caret can sit after them and the input needs to scroll that far.
-        let width = if self.is_multiline {
-            layout.width()
-        } else {
-            layout.full_width()
-        };
+        let EditorMetrics { size, .. } = self.editor.metrics()?;
         Some(taffy::Size {
-            width: width / layout.scale(),
-            height: layout.height() / layout.scale(),
+            width: size.width as f32,
+            height: size.height as f32,
         })
     }
 
@@ -144,14 +135,14 @@ impl TextInputData {
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn clamp_scroll_offset(&mut self, content_box_width: f32, content_box_height: f32) {
-        let Some(size) = self.metrics() else {
+        // The caret is in device pixels, which we convert into CSS pixels to match the text's
+        // size, `scroll_offset` and the content box.
+        let Some(EditorMetrics { size, scale }) = self.editor.metrics() else {
             return;
         };
-        // Convert the caret from device pixels to CSS pixels to match the text size.
-        let scale = self.editor.get_scale();
 
         // The caret geometry relative to the start of the text content.
-        let Some(caret) = self.editor.cursor_geometry(1.5) else {
+        let Some(caret) = self.editor.caret_rect() else {
             return;
         };
 
@@ -160,14 +151,14 @@ impl TextInputData {
             (
                 caret.y0 as f32 / scale,
                 caret.y1 as f32 / scale,
-                size.height,
+                size.height as f32,
                 content_box_height,
             )
         } else {
             (
                 caret.x0 as f32 / scale,
                 caret.x1 as f32 / scale,
-                size.width,
+                size.width as f32,
                 content_box_width,
             )
         };
@@ -196,13 +187,13 @@ impl TextInputData {
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn max_scroll_offset(&self, content_box_width: f32, content_box_height: f32) -> f32 {
-        let Some(size) = self.metrics() else {
+        let Some(EditorMetrics { size, .. }) = self.editor.metrics() else {
             return 0.0;
         };
         let (content, viewport) = if self.is_multiline {
-            (size.height, content_box_height)
+            (size.height as f32, content_box_height)
         } else {
-            (size.width, content_box_width)
+            (size.width as f32, content_box_width)
         };
         (content - viewport).max(0.0)
     }
@@ -234,8 +225,7 @@ impl TextInputData {
 
     pub(crate) fn apply_keypress_event(
         &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
+        cx: &mut TextContext,
         shell_provider: &dyn ShellProvider,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
@@ -249,8 +239,10 @@ impl TextInputData {
         let action_mod = mods.contains(ACTION_MOD);
 
         let is_multiline = self.is_multiline;
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
+        let mut driver = TextInputDriver {
+            editor: &mut self.editor,
+            cx,
+        };
         match event.key {
             Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
                 match c.to_lowercase().as_str() {
@@ -265,7 +257,7 @@ impl TextInputData {
                     "x" => {
                         let text = driver.editor.selected_text()?;
                         let _ = shell_provider.set_clipboard_text(text.to_owned());
-                        driver.delete_selection()
+                        driver.edit(Edit::DeleteSelection)
                     }
                     "v" => {
                         let _ = shell_provider.request_clipboard_text();
@@ -278,89 +270,89 @@ impl TextInputData {
             }
             Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
                 if shift {
-                    driver.collapse_selection()
+                    driver.edit(Edit::CollapseSelection)
                 } else {
-                    driver.select_all()
+                    driver.edit(Edit::SelectAll)
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowLeft) => {
                 if action_mod {
                     if shift {
-                        driver.select_word_left()
+                        driver.edit(Edit::Extend(Motion::WordLeft))
                     } else {
-                        driver.move_word_left()
+                        driver.edit(Edit::Move(Motion::WordLeft))
                     }
                 } else if shift {
-                    driver.select_left()
+                    driver.edit(Edit::Extend(Motion::Left))
                 } else {
-                    driver.move_left()
+                    driver.edit(Edit::Move(Motion::Left))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowRight) => {
                 if action_mod {
                     if shift {
-                        driver.select_word_right()
+                        driver.edit(Edit::Extend(Motion::WordRight))
                     } else {
-                        driver.move_word_right()
+                        driver.edit(Edit::Move(Motion::WordRight))
                     }
                 } else if shift {
-                    driver.select_right()
+                    driver.edit(Edit::Extend(Motion::Right))
                 } else {
-                    driver.move_right()
+                    driver.edit(Edit::Move(Motion::Right))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowUp) => {
                 if shift {
-                    driver.select_up()
+                    driver.edit(Edit::Extend(Motion::Up))
                 } else {
-                    driver.move_up()
+                    driver.edit(Edit::Move(Motion::Up))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowDown) => {
                 if shift {
-                    driver.select_down()
+                    driver.edit(Edit::Extend(Motion::Down))
                 } else {
-                    driver.move_down()
+                    driver.edit(Edit::Move(Motion::Down))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Home) => {
                 if action_mod {
                     if shift {
-                        driver.select_to_text_start()
+                        driver.edit(Edit::Extend(Motion::TextStart))
                     } else {
-                        driver.move_to_text_start()
+                        driver.edit(Edit::Move(Motion::TextStart))
                     }
                 } else if shift {
-                    driver.select_to_line_start()
+                    driver.edit(Edit::Extend(Motion::LineStart))
                 } else {
-                    driver.move_to_line_start()
+                    driver.edit(Edit::Move(Motion::LineStart))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::End) => {
                 if action_mod {
                     if shift {
-                        driver.select_to_text_end()
+                        driver.edit(Edit::Extend(Motion::TextEnd))
                     } else {
-                        driver.move_to_text_end()
+                        driver.edit(Edit::Move(Motion::TextEnd))
                     }
                 } else if shift {
-                    driver.select_to_line_end()
+                    driver.edit(Edit::Extend(Motion::LineEnd))
                 } else {
-                    driver.move_to_line_end()
+                    driver.edit(Edit::Move(Motion::LineEnd))
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Delete) => {
                 if action_mod {
-                    driver.delete_word()
+                    driver.edit(Edit::DeleteWord)
                 } else {
-                    driver.delete()
+                    driver.edit(Edit::Delete)
                 }
                 return Some(GeneratedTextInputEvent::Input);
             }
@@ -369,16 +361,16 @@ impl TextInputData {
             #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::Backspace) => {
                 if action_mod {
-                    driver.backdelete_word()
+                    driver.edit(Edit::BackdeleteWord)
                 } else {
-                    driver.backdelete()
+                    driver.edit(Edit::Backdelete)
                 }
                 return Some(GeneratedTextInputEvent::Input);
             }
 
             Key::Character(c) if c == "\n" => {
                 if is_multiline {
-                    driver.insert_or_replace_selection("\n");
+                    driver.edit(Edit::Insert("\n"));
                     return Some(GeneratedTextInputEvent::Input);
                 } else {
                     return Some(GeneratedTextInputEvent::Submit);
@@ -386,7 +378,7 @@ impl TextInputData {
             }
             Key::Named(NamedKey::Enter) => {
                 if is_multiline {
-                    driver.insert_or_replace_selection("\n");
+                    driver.edit(Edit::Insert("\n"));
                     return Some(GeneratedTextInputEvent::Input);
                 } else {
                     return Some(GeneratedTextInputEvent::Submit);
@@ -395,7 +387,7 @@ impl TextInputData {
             Key::Character(s)
                 if !mods.contains(Modifiers::CONTROL) && !mods.contains(Modifiers::META) =>
             {
-                driver.insert_or_replace_selection(&s);
+                driver.edit(Edit::Insert(&s));
                 return Some(GeneratedTextInputEvent::Input);
             }
             _ => {}
@@ -406,14 +398,15 @@ impl TextInputData {
 
     pub(crate) fn apply_apple_standard_keybinding(
         &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
+        cx: &mut TextContext,
         shell_provider: &dyn ShellProvider,
         command: &str,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
         let is_multiline = self.is_multiline;
+        let mut driver = TextInputDriver {
+            editor: &mut self.editor,
+            cx,
+        };
 
         match command {
             // Inserting Content
@@ -424,18 +417,18 @@ impl TextInputData {
             "insertContainerBreak:" => {}
             // Inserts a double quotation mark without substituting a curly quotation mark.
             "insertDoubleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("\"");
+                driver.edit(Edit::Insert("\""));
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a line break character.
             "insertLineBreak:" => {
-                driver.insert_or_replace_selection("\n");
+                driver.edit(Edit::Insert("\n"));
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a newline character.
             "insertNewline:" => {
                 if is_multiline {
-                    driver.insert_or_replace_selection("\n");
+                    driver.edit(Edit::Insert("\n"));
                     return Some(GeneratedTextInputEvent::Input);
                 } else {
                     return Some(GeneratedTextInputEvent::Submit);
@@ -443,16 +436,16 @@ impl TextInputData {
             }
             // Inserts a newline character without invoking the field editor’s normal handling to end editing.
             "insertNewlineIgnoringFieldEditor:" => {
-                driver.insert_or_replace_selection("\n");
+                driver.edit(Edit::Insert("\n"));
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a paragraph separator.
             "insertParagraphSeparator:" => {
-                driver.insert_or_replace_selection("\n");
+                driver.edit(Edit::Insert("\n"));
                 return Some(GeneratedTextInputEvent::Input);
             }
             "insertSingleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("'");
+                driver.edit(Edit::Insert("'"));
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a tab character.
@@ -467,60 +460,60 @@ impl TextInputData {
             // Deletes content moving backward from the current insertion point.
             // TODO: handle deleteBackwardByDecomposingPreviousCharacter separately
             "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => {
-                driver.backdelete();
+                driver.edit(Edit::Backdelete);
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteForward:" => {
-                driver.delete();
+                driver.edit(Edit::Delete);
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the beginning of the current line.
             "deleteToBeginningOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_start();
+                if driver.editor.is_selection_collapsed() {
+                    driver.edit(Edit::Extend(Motion::LineStart));
                 }
-                driver.delete_selection();
+                driver.edit(Edit::DeleteSelection);
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the beginning of the current paragraph.
             "deleteToEndOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_end();
+                if driver.editor.is_selection_collapsed() {
+                    driver.edit(Edit::Extend(Motion::LineEnd));
                 }
-                driver.delete_selection();
+                driver.edit(Edit::DeleteSelection);
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteToBeginningOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_start();
+                if driver.editor.is_selection_collapsed() {
+                    driver.edit(Edit::Extend(Motion::HardLineStart));
                 }
-                driver.delete_selection();
+                driver.edit(Edit::DeleteSelection);
                 return Some(GeneratedTextInputEvent::Input);
             }
 
             // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_end();
+                if driver.editor.is_selection_collapsed() {
+                    driver.edit(Edit::Extend(Motion::HardLineEnd));
                 }
-                driver.delete_selection();
+                driver.edit(Edit::DeleteSelection);
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the end of the current paragraph.
             "deleteWordBackward:" => {
-                driver.backdelete_word();
+                driver.edit(Edit::BackdeleteWord);
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes the word preceding the current insertion point.
             "deleteWordForward:" => {
-                driver.delete_word();
+                driver.edit(Edit::DeleteWord);
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
             "yank:" => {
                 if let Some(text) = driver.editor.selected_text() {
                     let _ = shell_provider.set_clipboard_text(text.to_owned());
-                    driver.delete_selection();
+                    driver.edit(Edit::DeleteSelection);
                     return Some(GeneratedTextInputEvent::Input);
                 }
             }
@@ -529,34 +522,34 @@ impl TextInputData {
 
             // Moves the insertion pointer backward in the current content.
             "moveBackward:" => {
-                driver.move_left(); // TODO: Bidi-aware
+                driver.edit(Edit::Move(Motion::Left)); // TODO: Bidi-aware
                 return Some(GeneratedTextInputEvent::Select);
             }
 
             // Moves the insertion pointer down in the current content.
             "moveDown:" => {
-                driver.move_down();
+                driver.edit(Edit::Move(Motion::Down));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Moves the insertion pointer forward in the current content.
             "moveForward:" => {
-                driver.move_right();
+                driver.edit(Edit::Move(Motion::Right));
                 return Some(GeneratedTextInputEvent::Select);
             } // TODO: Bidi-aware
 
             // Moves the insertion pointer left in the current content.
             "moveLeft:" => {
-                driver.move_left();
+                driver.edit(Edit::Move(Motion::Left));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Moves the insertion pointer right in the current content.
             "moveRight:" => {
-                driver.move_right();
+                driver.edit(Edit::Move(Motion::Right));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Moves the insertion pointer up in the current content.
             "moveUp:" => {
-                driver.move_up();
+                driver.edit(Edit::Move(Motion::Up));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
@@ -564,48 +557,46 @@ impl TextInputData {
 
             // Extends the selection to include the content before the current selection.
             "moveBackwardAndModifySelection:" => {
-                driver.select_left(); // TODO: Bidi-aware
+                driver.edit(Edit::Extend(Motion::Left)); // TODO: Bidi-aware
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Extends the selection to include the content below the current selection.
             "moveDownAndModifySelection:" => {
-                driver.select_down();
+                driver.edit(Edit::Extend(Motion::Down));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Extends the selection to include the content after the current selection.
             "moveForwardAndModifySelection:" => {
-                driver.select_right(); // TODO: Bidi-aware
+                driver.edit(Edit::Extend(Motion::Right)); // TODO: Bidi-aware
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Extends the selection to include the content to the left of the current selection.
             "moveLeftAndModifySelection:" => {
-                driver.select_left();
+                driver.edit(Edit::Extend(Motion::Left));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Extends the selection to include the content to the right of the current selection.
             "moveRightAndModifySelection:" => {
-                driver.select_right();
+                driver.edit(Edit::Extend(Motion::Right));
                 return Some(GeneratedTextInputEvent::Select);
             }
             // Extends the selection to include the content above the current selection.
             "moveUpAndModifySelection:" => {
-                driver.select_up();
+                driver.edit(Edit::Extend(Motion::Up));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
             // Changing the Selection
             "selectAll:" => {
-                driver.select_all();
+                driver.edit(Edit::SelectAll);
                 return Some(GeneratedTextInputEvent::Select);
             }
             "selectLine:" => {
-                driver.move_to_line_start();
-                driver.select_to_line_end();
+                driver.edit(Edit::Select(Motion::LineStart, Motion::LineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "selectParagraph:" => {
-                driver.move_to_hard_line_start();
-                driver.select_to_hard_line_end();
+                driver.edit(Edit::Select(Motion::HardLineStart, Motion::HardLineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "selectWord:" => {
@@ -614,19 +605,19 @@ impl TextInputData {
 
             // Moving the Selection in Documents
             "moveToBeginningOfDocument:" => {
-                driver.move_to_text_start();
+                driver.edit(Edit::Move(Motion::TextStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToBeginningOfDocumentAndModifySelection:" => {
-                driver.select_to_text_start();
+                driver.edit(Edit::Extend(Motion::TextStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfDocument:" => {
-                driver.move_to_text_end();
+                driver.edit(Edit::Move(Motion::TextEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfDocumentAndModifySelection:" => {
-                driver.move_to_text_end();
+                driver.edit(Edit::Move(Motion::TextEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
@@ -634,87 +625,87 @@ impl TextInputData {
             "moveParagraphBackwardAndModifySelection:" => {}
             "moveParagraphForwardAndModifySelection:" => {}
             "moveToBeginningOfParagraph:" => {
-                driver.move_to_hard_line_start();
+                driver.edit(Edit::Move(Motion::HardLineStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToBeginningOfParagraphAndModifySelection:" => {
-                driver.select_to_hard_line_start();
+                driver.edit(Edit::Extend(Motion::HardLineStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfParagraph:" => {
-                driver.move_to_hard_line_end();
+                driver.edit(Edit::Move(Motion::HardLineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfParagraphAndModifySelection:" => {
-                driver.select_to_hard_line_end();
+                driver.edit(Edit::Extend(Motion::HardLineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
             // Moving the Selection in Lines of Text
             "moveToBeginningOfLine:" => {
-                driver.move_to_line_start();
+                driver.edit(Edit::Move(Motion::LineStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToBeginningOfLineAndModifySelection:" => {
-                driver.select_to_line_start();
+                driver.edit(Edit::Extend(Motion::LineStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfLine:" => {
-                driver.move_to_line_end();
+                driver.edit(Edit::Move(Motion::LineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfLineAndModifySelection:" => {
-                driver.select_to_line_end();
+                driver.edit(Edit::Extend(Motion::LineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToLeftEndOfLine:" => {
-                driver.move_to_text_start();
+                driver.edit(Edit::Move(Motion::TextStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToLeftEndOfLineAndModifySelection:" => {
-                driver.select_to_line_start();
+                driver.edit(Edit::Extend(Motion::LineStart));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToRightEndOfLine:" => {
-                driver.move_to_line_end();
+                driver.edit(Edit::Move(Motion::LineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToRightEndOfLineAndModifySelection:" => {
-                driver.select_to_line_end();
+                driver.edit(Edit::Extend(Motion::LineEnd));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
             // Moving the Selection by Word Boundaries
             "moveWordBackward:" => {
-                driver.move_word_left();
+                driver.edit(Edit::Move(Motion::WordLeft));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordBackwardAndModifySelection:" => {
-                driver.select_word_left();
+                driver.edit(Edit::Extend(Motion::WordLeft));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordForward:" => {
-                driver.move_word_right();
+                driver.edit(Edit::Move(Motion::WordRight));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordForwardAndModifySelection:" => {
-                driver.select_word_right();
+                driver.edit(Edit::Extend(Motion::WordRight));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordLeft:" => {
-                driver.move_word_left();
+                driver.edit(Edit::Move(Motion::WordLeft));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordLeftAndModifySelection:" => {
-                driver.select_word_left();
+                driver.edit(Edit::Extend(Motion::WordLeft));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordRight:" => {
-                driver.move_word_right();
+                driver.edit(Edit::Move(Motion::WordRight));
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveWordRightAndModifySelection:" => {
-                driver.select_word_right();
+                driver.edit(Edit::Extend(Motion::WordRight));
                 return Some(GeneratedTextInputEvent::Select);
             }
 
@@ -797,12 +788,13 @@ impl TextInputData {
 
     pub(crate) fn apply_ime_event(
         &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
+        cx: &mut TextContext,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
+        let mut driver = TextInputDriver {
+            editor: &mut self.editor,
+            cx,
+        };
 
         match event {
             BlitzImeEvent::Enabled => {
@@ -810,19 +802,19 @@ impl TextInputData {
                 None
             }
             BlitzImeEvent::Disabled => {
-                driver.clear_compose();
+                driver.edit(Edit::ClearCompose);
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
             BlitzImeEvent::Commit(text) => {
-                driver.clear_compose();
-                driver.insert_or_replace_selection(&text);
+                driver.edit(Edit::ClearCompose);
+                driver.edit(Edit::Insert(&text));
                 Some(GeneratedTextInputEvent::Input)
             }
             BlitzImeEvent::Preedit(text, cursor) => {
                 if text.is_empty() {
-                    driver.clear_compose();
+                    driver.edit(Edit::ClearCompose);
                 } else {
-                    driver.set_compose(&text, cursor);
+                    driver.edit(Edit::SetCompose(&text, cursor));
                 }
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
@@ -842,27 +834,19 @@ impl TextInputData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::{DocumentText as _, FontContext};
 
     #[test]
     fn ime_commit_replaces_preedit() {
         for committed in ["完成", ""] {
             for cursor in [Some((3, 3)), None] {
                 let mut input = TextInputData::new(false);
-                let mut font_ctx = FontContext::new();
-                let mut layout_ctx = LayoutContext::new();
-                input.apply_ime_event(
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Preedit("仮".into(), cursor),
-                );
-                input.apply_ime_event(
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Commit(committed.into()),
-                );
-                assert_eq!(input.editor.text(), committed);
-                input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Disabled);
-                assert_eq!(input.editor.text(), committed);
+                let mut text_ctx = TextContext::new(Some(FontContext::default()));
+                input.apply_ime_event(&mut text_ctx, BlitzImeEvent::Preedit("仮".into(), cursor));
+                input.apply_ime_event(&mut text_ctx, BlitzImeEvent::Commit(committed.into()));
+                assert_eq!(input.editor.raw_text(), committed);
+                input.apply_ime_event(&mut text_ctx, BlitzImeEvent::Disabled);
+                assert_eq!(input.editor.raw_text(), committed);
             }
         }
     }
@@ -871,10 +855,9 @@ mod tests {
     fn ime_commit_without_preedit() {
         let mut input = TextInputData::new(false);
         input.apply_ime_event(
-            &mut FontContext::new(),
-            &mut LayoutContext::new(),
+            &mut TextContext::new(Some(FontContext::default())),
             BlitzImeEvent::Commit("text".into()),
         );
-        assert_eq!(input.editor.text(), "text");
+        assert_eq!(input.editor.raw_text(), "text");
     }
 }

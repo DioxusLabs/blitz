@@ -1,12 +1,18 @@
 //! The Parley text backend.
 
-pub(crate) mod document;
+mod document;
+mod editing;
 pub(crate) mod inline;
 pub(crate) mod stylo_to_parley;
 
 use blitz_traits::node_id::NodeId;
 
-pub use inline::{INLINE_BOX_CHAR, TextLayout, TextOffsetMap};
+/// The Parley crate, for the renderer's Parley painter.
+pub use ::parley;
+pub use document::{ParleyFontContext, ParleyTextContext};
+pub use editing::ParleyTextEditor;
+pub use inline::ParleyMarkerLayout;
+pub use inline::{INLINE_BOX_CHAR, ParleyTextLayout, TextOffsetMap};
 pub(crate) use inline::{InlineLayoutBox, InlineLayoutBoxKind};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -14,6 +20,18 @@ pub(crate) use inline::{InlineLayoutBox, InlineLayoutBoxKind};
 pub struct TextBrush {
     /// The node id for the span
     pub id: NodeId,
+}
+
+/// The Parley text backend.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ParleyTextBackend;
+
+impl crate::text::TextBackend for ParleyTextBackend {
+    type FontContext = ParleyFontContext;
+    type TextContext = ParleyTextContext;
+    type TextEditor = ParleyTextEditor;
+    type TextLayout = ParleyTextLayout;
+    type MarkerLayout = ParleyMarkerLayout;
 }
 
 impl TextBrush {

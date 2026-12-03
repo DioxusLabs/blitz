@@ -1,8 +1,16 @@
+//! Parley's fonts: the collection documents lay text out with, `@font-face` registration, and
+//! the font metrics Stylo resolves font-relative units with.
+
+use std::borrow::Cow;
+#[cfg(feature = "parallel-construct")]
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use super::stylo_to_parley;
 use app_units::Au;
-use parley::{FontContext, FontVariation};
+use blitz_traits::net::Bytes;
+use parley::FontContext;
+use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::{FontVariation, LayoutContext};
 use skrifa::MetadataProvider as _;
 use skrifa::charmap::Charmap;
 use style::properties::style_structs::Font as FontStyles;
@@ -12,42 +20,191 @@ use style::{
     values::computed::{CSSPixelLength, font::QueryFontMetricsFlags},
 };
 
-/// Query fontique for the fonts matching `font_styles` (family list and attributes).
-fn query_for_font_styles<'a>(
-    font_ctx: &'a mut FontContext,
-    font_styles: &'a FontStyles,
-) -> parley::fontique::Query<'a> {
-    use parley::fontique::Attributes;
+#[cfg(feature = "parallel-construct")]
+use thread_local::ThreadLocal;
 
-    let mut query = font_ctx.collection.query(&mut font_ctx.source_cache);
-    let families = &font_styles.font_family.families;
-    let fallback = stylo_to_parley::fallback_font_family(families);
-    query.set_families(
-        families
-            .iter()
-            .map(stylo_to_parley::query_font_family)
-            .chain(fallback.map(parley::fontique::QueryFamily::Generic)),
-    );
-    query.set_attributes(Attributes {
-        width: stylo_to_parley::font_width(font_styles.font_width),
-        weight: stylo_to_parley::font_weight(font_styles.font_weight),
-        style: stylo_to_parley::font_style(font_styles.font_style),
-    });
-    query
-}
+use super::{TextBrush, stylo_to_parley};
+use crate::text::FontFaceOverrides;
+use crate::text::{DocumentText, Fonts};
 
-#[derive(Clone)]
-pub(crate) struct BlitzFontMetricsProvider {
-    pub(crate) font_ctx: Arc<Mutex<FontContext>>,
-}
+/// Parley's font context: the fonts documents lay out text with. Clones share their fonts.
+#[derive(Clone, Default)]
+pub struct ParleyFontContext(pub FontContext);
 
-impl core::fmt::Debug for BlitzFontMetricsProvider {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "BlitzFontMetricsProvider")
+impl ParleyFontContext {
+    /// A font context with the platform's fonts, where the `system-fonts` feature finds them.
+    pub fn new() -> Self {
+        Self::default()
     }
 }
 
-impl FontMetricsProvider for BlitzFontMetricsProvider {
+impl std::ops::Deref for ParleyFontContext {
+    type Target = FontContext;
+
+    fn deref(&self) -> &FontContext {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ParleyFontContext {
+    fn deref_mut(&mut self) -> &mut FontContext {
+        &mut self.0
+    }
+}
+
+impl From<FontContext> for ParleyFontContext {
+    fn from(fonts: FontContext) -> Self {
+        Self(fonts)
+    }
+}
+
+impl Fonts for ParleyFontContext {
+    fn with_single_font(font_data: &[u8]) -> Self {
+        let mut ctx = FontContext {
+            source_cache: SourceCache::new_shared(),
+            collection: Collection::new(CollectionOptions {
+                shared: false,
+                system_fonts: false,
+            }),
+        };
+        let decoded = crate::decode_font_bytes(font_data).into_owned();
+        let registered = ctx
+            .collection
+            .register_fonts(Blob::new(Arc::new(decoded) as _), None);
+        let family_ids: Vec<_> = registered.iter().map(|(id, _)| *id).collect();
+        for generic in [
+            GenericFamily::SansSerif,
+            GenericFamily::Serif,
+            GenericFamily::Monospace,
+            GenericFamily::SystemUi,
+        ] {
+            ctx.collection
+                .append_generic_families(generic, family_ids.iter().copied());
+        }
+        Self(ctx)
+    }
+
+    fn add_fonts(&mut self, font_data: impl Into<Bytes>) {
+        let font_data = font_data.into();
+        let blob = match crate::decode_font_bytes(&font_data) {
+            Cow::Owned(decoded) => Blob::new(Arc::new(decoded) as _),
+            Cow::Borrowed(_) => Blob::new(Arc::new(font_data) as _),
+        };
+        self.0.collection.register_fonts(blob, None);
+    }
+}
+
+/// What a document keeps for its text under Parley.
+pub struct ParleyTextContext {
+    /// A Parley font context
+    pub(crate) font_ctx: Arc<Mutex<FontContext>>,
+    #[cfg(feature = "parallel-construct")]
+    /// Thread-and-document-local copies to the font context
+    pub(crate) thread_font_contexts: ThreadLocal<RefCell<Box<FontContext>>>,
+    /// A Parley layout context
+    pub(crate) layout_ctx: LayoutContext<TextBrush>,
+    #[cfg(not(feature = "parallel-construct"))]
+    /// Reusable `text-transform` buffers for building inline layouts
+    pub(crate) text_transformer: parley_web::TextTransformer,
+}
+
+impl DocumentText for ParleyTextContext {
+    type Fonts = ParleyFontContext;
+
+    fn new(fonts: Option<ParleyFontContext>) -> Self {
+        let font_ctx = fonts
+            .map(|ParleyFontContext(mut font_ctx)| {
+                font_ctx.source_cache.make_shared();
+                // font_ctx.collection.make_shared();
+                font_ctx
+            })
+            .unwrap_or_else(|| {
+                let mut font_ctx = FontContext {
+                    source_cache: SourceCache::new_shared(),
+                    collection: Collection::new(CollectionOptions {
+                        shared: false,
+                        system_fonts: cfg!(all(
+                            feature = "system-fonts",
+                            not(target_arch = "wasm32")
+                        )),
+                    }),
+                };
+                font_ctx
+                    .collection
+                    .register_fonts(Blob::new(Arc::new(crate::BULLET_FONT) as _), None);
+                font_ctx
+            });
+        Self {
+            font_ctx: Arc::new(Mutex::new(font_ctx)),
+            #[cfg(feature = "parallel-construct")]
+            thread_font_contexts: thread_local::ThreadLocal::new(),
+            layout_ctx: LayoutContext::new(),
+            #[cfg(not(feature = "parallel-construct"))]
+            text_transformer: parley_web::TextTransformer::default(),
+        }
+    }
+
+    fn fonts(&self) -> ParleyFontContext {
+        ParleyFontContext(self.font_ctx.lock().unwrap().clone())
+    }
+
+    fn add_web_font(&mut self, bytes: Bytes, overrides: &FontFaceOverrides) {
+        let font = Blob::new(Arc::new(bytes));
+
+        // Build a `FontInfoOverride` from the `@font-face` descriptors
+        // captured during stylesheet parsing. Without this, parley
+        // reads the family name from the TTF's own metadata, which
+        // means CSS `font-family: 'Avenir Book'` won't match a font
+        // file that internally identifies as `Avenir 45 Book`. fontique takes one weight and one
+        // style, so a range registers as its lowest.
+        let info_override = parley::fontique::FontInfoOverride {
+            family_name: overrides.family_name.as_deref(),
+            weight: overrides.descriptors.weight.map(|(min, _)| min),
+            style: overrides.descriptors.style.map(|(min, _)| min),
+            width: overrides.descriptors.width.map(|(min, _)| min),
+            ..Default::default()
+        };
+
+        // TODO: Investigate eliminating double-box
+        let mut global_font_ctx = self.font_ctx.lock().unwrap();
+        global_font_ctx
+            .collection
+            .register_fonts(font.clone(), Some(info_override));
+
+        #[cfg(feature = "parallel-construct")]
+        {
+            rayon::broadcast(|_ctx| {
+                let mut font_ctx = self
+                    .thread_font_contexts
+                    .get_or(|| RefCell::new(Box::new(global_font_ctx.clone())))
+                    .borrow_mut();
+                font_ctx
+                    .collection
+                    .register_fonts(font.clone(), Some(info_override));
+            });
+        }
+        drop(global_font_ctx);
+    }
+
+    fn font_metrics_provider(&self) -> Box<dyn FontMetricsProvider> {
+        Box::new(ParleyFontMetricsProvider {
+            font_ctx: self.font_ctx.clone(),
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ParleyFontMetricsProvider {
+    pub(crate) font_ctx: Arc<Mutex<FontContext>>,
+}
+
+impl core::fmt::Debug for ParleyFontMetricsProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ParleyFontMetricsProvider")
+    }
+}
+
+impl FontMetricsProvider for ParleyFontMetricsProvider {
     fn query_font_metrics(
         &self,
         _vertical: bool,
@@ -175,5 +332,107 @@ impl FontMetricsProvider for BlitzFontMetricsProvider {
             _ => 16.0,
         };
         style::values::computed::Length::from(Au::from_f32_px(size))
+    }
+}
+
+/// Query fontique for the fonts matching `font_styles` (family list and attributes).
+fn query_for_font_styles<'a>(
+    font_ctx: &'a mut FontContext,
+    font_styles: &'a FontStyles,
+) -> parley::fontique::Query<'a> {
+    use parley::fontique::Attributes;
+
+    let mut query = font_ctx.collection.query(&mut font_ctx.source_cache);
+    let families = &font_styles.font_family.families;
+    let fallback = stylo_to_parley::fallback_font_family(families);
+    query.set_families(
+        families
+            .iter()
+            .map(stylo_to_parley::query_font_family)
+            .chain(fallback.map(parley::fontique::QueryFamily::Generic)),
+    );
+    query.set_attributes(Attributes {
+        width: stylo_to_parley::font_width(font_styles.font_width),
+        weight: stylo_to_parley::font_weight(font_styles.font_weight),
+        style: stylo_to_parley::font_style(font_styles.font_style),
+    });
+    query
+}
+
+#[cfg(test)]
+mod font_face_override_tests {
+    use crate::net::{Resource, ResourceLoadResponse};
+    use crate::text::parlance::{FontStyle, FontWeight};
+    use crate::text::{FaceDescriptors, FontFaceOverrides};
+    use crate::{BaseDocument, DocumentConfig};
+
+    /// Regression-pin for the `@font-face` descriptor-honouring fix.
+    ///
+    /// The bug was that `Resource::Font` carried only the raw font bytes,
+    /// so `load_resource` registered fonts with `info_override = None` and
+    /// parley fell back to the TTF's internal `name` table. After the fix,
+    /// `Resource::Font` carries `FontFaceOverrides` and `load_resource`
+    /// builds a `FontInfoOverride` from them — meaning a CSS-declared
+    /// `font-family` alias wins over the file's own metadata.
+    ///
+    /// We drive `load_resource` directly with a fabricated response rather
+    /// than go through HTML parsing → `fetch_font_face`, because the
+    /// downstream HTML parser lives in `blitz-html` (would be a circular
+    /// crate dependency). The mapping from `@font-face` descriptors into
+    /// `FontFaceOverrides` is covered by the unit tests in this module; this
+    /// test pins the load-side of the pipeline.
+    #[test]
+    fn font_face_overrides_alias_family_name() {
+        const ALIAS: &str = "AliasedFamily";
+
+        let mut document = BaseDocument::new(DocumentConfig::default());
+
+        // Sanity: the alias name is not registered before we feed the font.
+        {
+            let mut ctx = document.text_ctx.font_ctx.lock().unwrap();
+            assert!(
+                ctx.collection.family_id(ALIAS).is_none(),
+                "alias must not exist before registration",
+            );
+        }
+
+        // Drive `load_resource` with a `Resource::Font` whose overrides
+        // assert the CSS-side family name. We use the bullet font as a
+        // valid font payload — its internal `name` table is irrelevant to
+        // the assertion; what matters is whether the override wins.
+        let response = ResourceLoadResponse {
+            request_id: 0,
+            node_id: None,
+            resolved_url: Some(String::from("test://aliased-family")),
+            result: Ok(Resource::Font(
+                blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),
+                FontFaceOverrides {
+                    family_name: Some(String::from(ALIAS)),
+                    descriptors: FaceDescriptors {
+                        weight: Some((FontWeight::new(800.0), FontWeight::new(800.0))),
+                        style: Some((FontStyle::Italic, FontStyle::Italic)),
+                        width: None,
+                    },
+                },
+            )),
+        };
+        document.load_resource(response);
+
+        // The override must have taken effect: parley's `Collection` now
+        // resolves the CSS-declared alias to a registered family.
+        let mut ctx = document.text_ctx.font_ctx.lock().unwrap();
+        let family_id = ctx
+            .collection
+            .family_id(ALIAS)
+            .expect("CSS-declared family name should be registered as a family alias");
+        let resolved_name = ctx
+            .collection
+            .family_name(family_id)
+            .expect("family id should resolve back to a name");
+        assert_eq!(
+            resolved_name, ALIAS,
+            "registered family should report the CSS-declared name, \
+             not the font file's internal `name` table entry",
+        );
     }
 }
