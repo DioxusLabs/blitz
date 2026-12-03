@@ -330,7 +330,7 @@ dependencies = [
  "anyrender",
  "image",
  "peniko",
- "read-fonts",
+ "read-fonts 0.46.0",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -969,10 +969,6 @@ dependencies = [
  "debug_timer 0.1.3",
  "euclid",
  "html-escape",
- "icu_casemap",
- "icu_locale_core",
- "icu_properties",
- "icu_segmenter",
  "image",
  "keyboard-types",
  "kurbo",
@@ -980,6 +976,7 @@ dependencies = [
  "markup5ever",
  "objc2 0.6.5",
  "parley",
+ "parley_web",
  "percent-encoding",
  "png 0.18.1",
  "rayon",
@@ -1000,7 +997,6 @@ dependencies = [
  "url",
  "usvg",
  "web-time",
- "writeable",
  "wuff",
 ]
 
@@ -1191,7 +1187,6 @@ dependencies = [
  "boa_gc",
  "boa_runtime",
  "data-url",
- "icu_properties",
  "keyboard-types",
  "log",
  "markup5ever",
@@ -1259,8 +1254,7 @@ dependencies = [
 [[package]]
 name = "boa_ast"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9221b0a090572b4a118b46c5874c0781fe4bc9546b85f0a615b8bfb609ca4ed7"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1275,8 +1269,7 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6aaf7fdc4299df68adb67e1a5440a51d34630a1f5271b9698fd74bc97b60d9"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1332,8 +1325,7 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af82119558ab1002d1978c8459b53a3ebb506177d29a3aca37c07c1777b1d966"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1346,8 +1338,7 @@ dependencies = [
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "317c631e791f5cb7d0017e43c0a758b0eaffd40c34c4c360e2a6be7752b78cd1"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1362,8 +1353,7 @@ dependencies = [
 [[package]]
 name = "boa_macros"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b882fd440dc0f4b7441367cf89567bb077920356750c9a76a16c002d8ec2fa5c"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1376,8 +1366,7 @@ dependencies = [
 [[package]]
 name = "boa_parser"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "641e81b3c8cbb7a2140547fb3ea534e9edf210b4e8c920b5fa864a919e11fbcf"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1394,8 +1383,7 @@ dependencies = [
 [[package]]
 name = "boa_runtime"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4f64cd1483c17ad23f3c9792cc1f949618178b79b0b25d3fee8f07d3019edd5"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -1413,8 +1401,7 @@ dependencies = [
 [[package]]
 name = "boa_string"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30bf86c2bcff5bf2547acbfc516c5d3108ca527cb131511d749bf6fbef762c0e"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "fast-float2",
  "itoa",
@@ -1427,8 +1414,7 @@ dependencies = [
 [[package]]
 name = "boa_wintertc"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c66d29a1e767039bfa1981bf149966d4a4d7453190abe13ffccd8aaf95031299"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "base64 0.23.1",
  "boa_engine",
@@ -3320,9 +3306,9 @@ dependencies = [
 
 [[package]]
 name = "fontique"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb17c03da08e75b2a84346a7548f34c038fa24d9d5cb12b1ed18c1ea8dbe86d8"
+checksum = "ed8fc5fa81f4bf159a67873d2536575bc7b6e4cc21453aa232573372b19aac6b"
 dependencies = [
  "hashbrown 0.17.1",
  "linebender_resource_handle",
@@ -3332,7 +3318,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "parlance",
- "read-fonts",
+ "read-fonts 0.47.0",
  "roxmltree 0.21.1",
  "smallvec",
  "windows",
@@ -3846,7 +3832,20 @@ checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -4154,9 +4153,9 @@ dependencies = [
 
 [[package]]
 name = "icu_calendar"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58655df2f728e46e4eee80bddebefacf52ec3e77cdb925014b47c5a5905eb55c"
+checksum = "a68ffb801cc7acb8dcae62da7c692c47934698d2dd4f479ddee1eb442763dea1"
 dependencies = [
  "calendrical_calculations",
  "displaydoc",
@@ -4170,15 +4169,15 @@ dependencies = [
 
 [[package]]
 name = "icu_calendar_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc00caaa3fb3201ff7a18aa458e8c3ab042b9da154cfdf948bdde3936c31c36e"
+checksum = "514da54e79efa36b5976232d5b3d1d8ee1b47b19ab658f1b1ebe39221696c2d8"
 
 [[package]]
 name = "icu_casemap"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2edfd120d8445de853cf53a1abec916f638f933a70a6f4bf8f7e2d7b7f884e9"
+checksum = "1a6f143e9349267b80ae071a6ec25d4797c45756d8b2671a8b24b7b25b81ab94"
 dependencies = [
  "icu_casemap_data",
  "icu_collections",
@@ -4192,15 +4191,15 @@ dependencies = [
 
 [[package]]
 name = "icu_casemap_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "059fcda0fc8d33effc6633a8cf0d8a3c17caf7d7c91918fba9918744f501e4e8"
+checksum = "71a5c321208537711696af55bc2ab5dad939e4f6e0aef92dd6a2555deceedf3a"
 
 [[package]]
 name = "icu_collections"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa68d21081c4a05d5a901a1c62add574c77048b6a1c67be3b50ce0b60d4ca513"
+checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
 dependencies = [
  "displaydoc",
  "potential_utf",
@@ -4213,9 +4212,9 @@ dependencies = [
 
 [[package]]
 name = "icu_locale_core"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d56e28588da92eee5c3201a6eff33fabdd49b62269c8938d4ff050ce4d900deb"
+checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
 dependencies = [
  "displaydoc",
  "litemap",
@@ -4227,9 +4226,9 @@ dependencies = [
 
 [[package]]
 name = "icu_locale_fallback"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "251af8e57c9400e3eb58242fe5b8b1152b2a64fdf4cf632f923c38ccee6f2fa9"
+checksum = "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c"
 dependencies = [
  "icu_locale_core",
  "icu_locale_fallback_data",
@@ -4241,15 +4240,15 @@ dependencies = [
 
 [[package]]
 name = "icu_locale_fallback_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "decf2a22ec8fa68f1a0c1129a3f8583f8f8bc24e8b9ccbe98ead99f62a4dc3a8"
+checksum = "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c"
 
 [[package]]
 name = "icu_normalizer"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12f9cf5f235641ed274641dd81c3f28d870e276763d0797aeeab72317b1c646f"
+checksum = "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
 dependencies = [
  "icu_collections",
  "icu_normalizer_data",
@@ -4263,15 +4262,15 @@ dependencies = [
 
 [[package]]
 name = "icu_normalizer_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1563da1ed3e0b3bf3d74c9b85917ac9c56464d2f57242270c09c9e752f8021a0"
+checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
 
 [[package]]
 name = "icu_properties"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e7ca276ad3145661a65914e6daf131ca5120cd3dcee8f8f3214b8875184a148"
+checksum = "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
 dependencies = [
  "displaydoc",
  "icu_collections",
@@ -4284,15 +4283,15 @@ dependencies = [
 
 [[package]]
 name = "icu_properties_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e590f038c1464a96894fd6d10127e90a8be4509f56ff7ecef851b15cee0b7caa"
+checksum = "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
 
 [[package]]
 name = "icu_provider"
-version = "2.3.1"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d27bbb9d3abbefac45d55f647c9de1d44aafcd1186eb91879afef17c396c3e73"
+checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
@@ -4307,9 +4306,9 @@ dependencies = [
 
 [[package]]
 name = "icu_segmenter"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82d07aafccd67af15d02512a6adf5896fbc5ed00f2e99b471d2efa14016db3db"
+checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
 dependencies = [
  "core_maths",
  "icu_collections",
@@ -4319,14 +4318,15 @@ dependencies = [
  "potential_utf",
  "smallvec",
  "utf8_iter",
+ "zerotrie",
  "zerovec",
 ]
 
 [[package]]
 name = "icu_segmenter_data"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
+checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
 name = "ident_case"
@@ -6228,18 +6228,18 @@ dependencies = [
 
 [[package]]
 name = "parlance"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e"
+checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "parley"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f00d9e3b12cd601fbd38535b7a8dbc1f761bcc842c4be4803f7ac2d89bb78e01"
+checksum = "61c998861be0826caf644770d2c2471af7c8167d39094dc863fa02e46de7ae73"
 dependencies = [
  "fontique",
  "hashbrown 0.17.1",
@@ -6268,9 +6268,9 @@ dependencies = [
 
 [[package]]
 name = "parley_data"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcd6506d5b966f3324e191691325077cbac6e08ea1b828ba9cd86f660e10d9e5"
+checksum = "adaec4150e143a9e107cb1d27b79874a05b7ffb451e0dbe26d90a1b5784de6fb"
 dependencies = [
  "icu_collections",
  "icu_properties",
@@ -6278,19 +6278,17 @@ dependencies = [
 
 [[package]]
 name = "parley_emoji"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66dbd709d00551ad2305b8a9479ca04d722a3d21276eba3d74596359b8a64eaa"
+checksum = "5bbf00ee69c3c72a0ed82cd1a0f178db7953bbc9fb0e111a9f77e8cc9471f7a1"
 
 [[package]]
 name = "parley_engine"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd9c37658a7f75addef6fb3183cde6ed16fdf7757436dc64f073144f2b99879f"
+checksum = "69dd62a75f25b47df7b5eebb57206a701b92b253b99500169b7aa9c7480d06b9"
 dependencies = [
- "fontique",
- "harfrust",
- "hashbrown 0.17.1",
+ "harfrust 0.16.2",
  "icu_locale_core",
  "icu_normalizer",
  "icu_properties",
@@ -6300,7 +6298,18 @@ dependencies = [
  "parlance",
  "parley_data",
  "parley_emoji",
- "skrifa",
+]
+
+[[package]]
+name = "parley_web"
+version = "0.1.0"
+dependencies = [
+ "icu_casemap",
+ "icu_locale_core",
+ "icu_properties",
+ "icu_segmenter",
+ "parley",
+ "writeable",
 ]
 
 [[package]]
@@ -7022,6 +7031,20 @@ name = "read-fonts"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -7806,7 +7829,7 @@ checksum = "1304685b8b275337200c0c138d8ca1b0b19be6185e4eb4013aebc9a1c270d761"
 dependencies = [
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
- "read-fonts",
+ "read-fonts 0.46.0",
  "skrifa",
  "thiserror 2.0.21",
  "write-fonts",
@@ -7848,7 +7871,7 @@ checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
 dependencies = [
  "bytemuck",
  "once_cell",
- "read-fonts",
+ "read-fonts 0.46.0",
  "smallvec",
  "yoke",
 ]
@@ -7872,8 +7895,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ba60d2df92ba73864714808ca68c059734853e6ab722b40e1cf543ebb3a057a"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 dependencies = [
  "arrayvec",
 ]
@@ -8096,9 +8118,9 @@ dependencies = [
 
 [[package]]
 name = "stylo"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bcaf37ee278f57db8274561000dd859cb94d82871fbfde34bbf3045914855376"
+checksum = "3b42955722cdfe8a394830450cb4087403e9e2fa00ec6148f8de599d56499fb3"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -8131,6 +8153,7 @@ dependencies = [
  "selectors",
  "serde",
  "servo_arc",
+ "siphasher",
  "smallbitvec",
  "smallvec",
  "static_assertions",
@@ -8155,9 +8178,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_atoms"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bda4fa668ec6d629dbb031f7ea4adda29f4a2fc7183a89ae57f0b2dcd72b558"
+checksum = "6047262913f7130dc4d1b726a963afaed5b9514e2794bfff9db55ad41840d453"
 dependencies = [
  "string_cache 0.11.0",
  "string_cache_codegen",
@@ -8165,9 +8188,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_derive"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e9b573e308906d63eea0209657edb6579aec8ab9f0065f636264e653bd5c477"
+checksum = "80c0ca0ba37e60107bd5142c189f4309f0d455cb6e2ac282cbf9a08189be5f48"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -8178,9 +8201,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_dom"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2314cdccd7c410b760eeaaaf1cb69b2077c8e3b35fb9d994f8396ee602ccaed4"
+checksum = "c8457a72ed85995d37aa3ed39b81b8521e4136813367e71db547ef95f1830916"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -8188,9 +8211,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_malloc_size_of"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d346459a462f869a5b0a80170b0f84e89011e5f60f1cdab42248979c6b229931"
+checksum = "f78482ed9795b770ec8e6f87fa4e18f0eceb3a38017ac97733a486085a008c05"
 dependencies = [
  "app_units",
  "cssparser",
@@ -8208,9 +8231,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_static_prefs"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54e6457da825822c818512048e8adcbb80d12a4dc7bd4f848495d54cdcb5aed6"
+checksum = "1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd"
 dependencies = [
  "toml",
 ]
@@ -8227,9 +8250,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_traits"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44414414caccb82c06ff460ab36d2de9d92ffa49f3bcfd6cd9e2e3d287f64bb3"
+checksum = "d68758231e2315e2327b515fae960360a7161b54c570066d381ab8b61d3556e4"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -8387,9 +8410,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.0"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cae92eb1b204bfd239b5c463e1bd2c3ce4913d2d3abfb5c64f5cfee9d65e5c68"
+checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "serde",
  "slotmap",
@@ -8399,8 +8422,7 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0e973b34477b7823833469eb0f5a3a60370fef7a453e02d751b59180d0a5a05"
+source = "git+https://github.com/DioxusLabs/boa?rev=781f6b1329e340febcc1ef38e760e717b3f322cd#781f6b1329e340febcc1ef38e760e717b3f322cd"
 
 [[package]]
 name = "tap"
@@ -8652,9 +8674,9 @@ dependencies = [
 
 [[package]]
 name = "tinystr"
-version = "0.8.4"
+version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1e27c91459209c2986af3dcf603a5a74a4368754ce37414f59acc971167f643"
+checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
  "serde_core",
@@ -9168,7 +9190,7 @@ dependencies = [
  "data-url",
  "flate2",
  "fontdb",
- "harfrust",
+ "harfrust 0.15.0",
  "imagesize",
  "kurbo",
  "log",
@@ -10841,7 +10863,7 @@ checksum = "3e91ad74b39f48f456560ed1ccc75959efa19bf6f0817d1560751bb49db84f6c"
 dependencies = [
  "font-types",
  "log",
- "read-fonts",
+ "read-fonts 0.46.0",
 ]
 
 [[package]]
@@ -11009,9 +11031,9 @@ dependencies = [
 
 [[package]]
 name = "yoke"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5"
+checksum = "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
 dependencies = [
  "stable_deref_trait",
  "yoke-derive",
@@ -11211,9 +11233,9 @@ dependencies = [
 
 [[package]]
 name = "zerovec"
-version = "0.11.8"
+version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb0464e17806c1d976d5cba29399c7f08e516e279e2ba493f63123b5fca67dd8"
+checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
  "serde",
  "yoke",
@@ -11223,9 +11245,9 @@ dependencies = [
 
 [[package]]
 name = "zerovec-derive"
-version = "0.11.6"
+version = "0.11.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34df6fc39dbd26ddc9c10e6a2984476e13acce22e64e4487636ef494369225da"
+checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",

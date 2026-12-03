@@ -100,6 +100,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Input(_) => None,
         DomEventData::Wheel(data) => Some(UiEvent::Wheel(data)),
         DomEventData::Scroll(_) => None,
+        DomEventData::ScrollEnd(_) => None,
         DomEventData::Resize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
@@ -249,14 +250,7 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::PointerDown(event) => {
             record_pointerdown(doc, event.page_x(), event.page_y());
-            handle_pointerdown(
-                doc,
-                target_node_id,
-                event.page_x(),
-                event.page_y(),
-                event.button,
-                event.mods,
-            );
+            handle_pointerdown(doc, target_node_id, event);
         }
         DomEventData::MouseDown(_) => {
             // Do nothing (handled in PointerDown)
@@ -344,7 +338,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::TouchCancel(_) => {
             // Do nothing (default action handled via PointerCancel)
         }
-        DomEventData::Scroll(_) => {
+        DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
             // Handled elsewhere
         }
         DomEventData::Resize(_) => {
