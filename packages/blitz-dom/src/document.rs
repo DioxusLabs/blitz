@@ -285,6 +285,8 @@ pub struct BaseDocument {
     pub(crate) time_origin: Timestamp,
     /// The time of the current frame, set by [`resolve_frame`](Self::resolve_frame)
     pub(crate) frame_time: Timestamp,
+    /// Whether [`resolve_frame`](Self::resolve_frame) has been called yet
+    pub(crate) frame_started: bool,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -562,6 +564,7 @@ impl BaseDocument {
             incremental_layout: config.incremental.unwrap_or(true),
             time_origin: config.time_origin,
             frame_time: config.time_origin,
+            frame_started: false,
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -2549,6 +2552,23 @@ impl BaseDocument {
     /// The time the document was created, on the embedder's clock
     pub fn time_origin(&self) -> Timestamp {
         self.time_origin
+    }
+
+    /// Move the document's time origin to `origin` if it hasn't resolved a frame yet.
+    ///
+    /// For documents created before being attached to an embedder whose clock is already
+    /// running (e.g. a page loaded into a browser tab), so that animations started before
+    /// the first frame aren't fast-forwarded by the embedder's uptime.
+    pub fn adopt_time_origin(&mut self, origin: Timestamp) {
+        if !self.frame_started {
+            self.time_origin = origin;
+            self.frame_time = origin;
+        }
+    }
+
+    /// The current time of the document's animation timeline, in seconds
+    pub(crate) fn animation_time(&self) -> f64 {
+        (self.frame_time - self.time_origin).as_secs_f64()
     }
 
     pub fn is_animating(&self) -> bool {

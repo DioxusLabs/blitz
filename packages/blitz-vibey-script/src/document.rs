@@ -109,7 +109,8 @@ impl ScriptDocument {
     }
 
     /// Switch the document's clock (which drives JS timer deadlines and
-    /// `Date`) to virtual time: time stops and only advances via
+    /// `Date`) to virtual time: time stops at the document's current frame time
+    /// and only advances via
     /// [`advance_clock_to`](Self::advance_clock_to).
     ///
     /// Intended for embedders which drive timers manually by polling
@@ -120,7 +121,8 @@ impl ScriptDocument {
     /// [`without_timer_thread`](Self::without_timer_thread) (the timer thread
     /// sleeps in real time).
     pub fn with_virtual_time(self) -> Self {
-        self.runtime.ctx.state.borrow().clock.make_virtual();
+        let now = self.inner().frame_time();
+        self.runtime.ctx.state.borrow().clock.make_virtual(now);
         self
     }
 

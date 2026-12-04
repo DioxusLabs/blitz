@@ -44,6 +44,7 @@ impl BaseDocument {
     /// Embedders should call this once per frame, before painting it.
     pub fn resolve_frame(&mut self, now: Timestamp) {
         self.frame_time = now;
+        self.frame_started = true;
         self.reresolve_within_frame();
     }
 
@@ -52,7 +53,7 @@ impl BaseDocument {
     /// style and layout queries made between frames see the same animation state as the
     /// frame's paint.
     pub fn reresolve_within_frame(&mut self) {
-        let current_time_for_animations = (self.frame_time - self.time_origin).as_secs_f64();
+        let current_time_for_animations = self.animation_time();
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
@@ -177,6 +178,7 @@ impl BaseDocument {
                 drop(sub_viewport);
 
                 // Sub-documents share the embedder's clock
+                sub_doc.adopt_time_origin(self.frame_time);
                 sub_doc.resolve_frame(self.frame_time);
 
                 subdoc_is_animating |= sub_doc.is_animating();
