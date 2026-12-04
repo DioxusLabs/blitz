@@ -85,8 +85,9 @@ async fn main() {
 
     timer.time("Parsed document");
 
+    let now = document.time_origin();
     loop {
-        document.reresolve_within_frame();
+        document.resolve_frame(now);
         if net.is_empty() {
             break;
         }
@@ -95,7 +96,7 @@ async fn main() {
     timer.time("Fetched assets");
 
     // Compute style, layout, etc for HtmlDocument
-    document.as_mut().reresolve_within_frame();
+    document.as_mut().resolve_frame(now);
 
     timer.time("Resolved styles and layout");
 

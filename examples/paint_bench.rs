@@ -101,13 +101,14 @@ async fn main() {
     );
 
     // Wait for assets
+    let now = document.time_origin();
     loop {
-        document.reresolve_within_frame();
+        document.resolve_frame(now);
         if net.is_empty() {
             break;
         }
     }
-    document.as_mut().reresolve_within_frame();
+    document.as_mut().resolve_frame(now);
 
     println!(
         "Loaded {url_string} at {width}x{height}@{scale}x; running {iters} paint iterations ({backend} backend)"

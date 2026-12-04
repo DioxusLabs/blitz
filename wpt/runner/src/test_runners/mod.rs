@@ -317,7 +317,8 @@ fn parse_and_resolve_document(
     };
 
     document.as_mut().set_viewport(ctx.viewport.clone());
-    document.as_mut().reresolve_within_frame();
+    let now = document.time_origin();
+    document.as_mut().resolve_frame(now);
     pump_net_provider(ctx, document.as_mut());
 
     document.into()
