@@ -23,6 +23,7 @@ mod custom_widget_layout;
 mod detached_attribute;
 mod details_element;
 mod device_coalescing;
+mod dioxus_root_element;
 mod dir_attribute;
 mod display_contents;
 mod drag_and_drop;
