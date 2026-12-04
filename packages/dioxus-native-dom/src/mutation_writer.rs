@@ -1,6 +1,7 @@
 //! Integration between Dioxus and Blitz
 use crate::{
-    NodeId, mutation_buffer::MutationBuffer, qual_name, trace, write_once_attr::WriteOnceAttr,
+    NodeId, attr_name, element_name, mutation_buffer::MutationBuffer, trace,
+    write_once_attr::WriteOnceAttr,
 };
 use blitz_dom::{BaseDocument, Document, DocumentMutator, Widget};
 use blitz_traits::events::DomEventKind;
@@ -310,7 +311,7 @@ impl RealDom for BlitzBackend<'_> {
 
     fn create_element(&mut self, tag: &str, ns: Option<&str>) -> NodeId {
         trace!("create_element tag:{tag} ns:{ns:?}");
-        self.docm.create_element(qual_name(tag, ns), Vec::new())
+        self.docm.create_element(element_name(tag, ns), Vec::new())
     }
 
     fn create_text(&mut self, value: &str) -> NodeId {
@@ -510,7 +511,7 @@ fn set_attribute_inner(
         return;
     }
 
-    let name = qual_name(local_name, Some(ns.unwrap_or("")));
+    let name = attr_name(local_name, ns);
 
     // FIXME: more principled handling of special case attributes
     match value {

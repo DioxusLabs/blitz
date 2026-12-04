@@ -26,10 +26,23 @@ pub use write_once_attr::{CustomWidgetAttr, SubDocumentAttr};
 pub use blitz_dom::NodeId;
 use blitz_dom::{LocalName, Namespace, QualName, ns};
 
-pub(crate) fn qual_name(local_name: &str, namespace: Option<&str>) -> QualName {
+/// Elements without an explicit namespace are in the HTML namespace
+pub(crate) fn element_name(local_name: &str, namespace: Option<&str>) -> QualName {
+    qual_name(
+        local_name,
+        namespace.map(Namespace::from).unwrap_or(ns!(html)),
+    )
+}
+
+/// Attributes without an explicit namespace are in the null namespace
+pub(crate) fn attr_name(local_name: &str, namespace: Option<&str>) -> QualName {
+    qual_name(local_name, namespace.map(Namespace::from).unwrap_or(ns!()))
+}
+
+fn qual_name(local_name: &str, ns: Namespace) -> QualName {
     QualName {
         prefix: None,
-        ns: namespace.map(Namespace::from).unwrap_or(ns!(html)),
+        ns,
         local: LocalName::from(local_name),
     }
 }
