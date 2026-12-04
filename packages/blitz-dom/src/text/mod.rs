@@ -35,11 +35,11 @@ pub(crate) use layout::DeviceExclusions;
 pub(crate) use layout::NoLineExclusions;
 pub use layout::{
     BoxMeasure, ContentWidths, FloatClear, FloatRequest, FloatSide, InlineBoxKind, InlineBuilder,
-    LineExclusions, LineSlot, LinesExtent, PlacedFloat, Placement, SlotSearch, SpanKind,
-    TTextLayout, TextLayout,
+    InlineContent, InlineContentSource, InlineTextHit, LineExclusions, LineSlot, LinesExtent,
+    PlacedFloat, Placement, SlotSearch, SpanKind, TTextLayout, TextLayout, TextOffsetMap,
 };
 pub use layout::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
-pub use marker::TMarkerLayout;
+pub use marker::{Marker, TMarkerLayout};
 
 /// A text backend: the types it lays out and edits text with.
 pub trait TextBackend {

@@ -5,11 +5,34 @@ use kurbo::Rect;
 use linebender_resource_handle::FontData;
 use parlance::NormalizedCoord;
 
-use super::backend;
+use super::{Marker, backend};
+use style::properties::ComputedValues;
+
+/// Maps DOM offsets in an inline formatting context to offsets in its layout text, and back.
+pub type TextOffsetMap = parley_web::TextOffsetMap<NodeId>;
 
 /// The backend's layout of an inline formatting context's lines.
 type BackendLayout = backend::TextLayout;
-use crate::node::{InlineContent, InlineTextHit, Node};
+
+/// A position in an inline root's laid-out text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InlineTextHit {
+    pub node_id: NodeId,
+    pub byte_offset: usize,
+}
+
+/// A piece of an inline root's laid-out content, in logical order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineContent {
+    /// Text of node `node_id`: the bytes `range` of the layout text. The node is the text node,
+    /// or the element it is in, as the text backend maps the text.
+    Text {
+        node_id: NodeId,
+        range: std::ops::Range<usize>,
+    },
+    /// An inline box.
+    Box(NodeId),
+}
 
 /// An inline formatting context: the text backend's layout of its lines, and where Blitz put
 /// them in the inline root's content box.
@@ -41,7 +64,7 @@ impl TextLayout {
     /// [`TTextLayout::build_layouts`].
     pub(crate) fn build_layouts(
         cx: &mut backend::TextContext,
-        nodes: &crate::NodeTree,
+        content: &impl InlineContentSource,
         scale: f32,
         layouts: &mut [(NodeId, Box<Self>)],
     ) {
@@ -49,7 +72,7 @@ impl TextLayout {
             .iter_mut()
             .map(|(node_id, layout)| (*node_id, &mut layout.backend))
             .collect();
-        BackendLayout::build_layouts(cx, nodes, scale, &mut backends);
+        BackendLayout::build_layouts(cx, content, scale, &mut backends);
     }
 }
 
@@ -96,17 +119,14 @@ impl TextLayout {
 
     pub fn fragment_rects(
         &self,
-        root: &Node,
-        node: &Node,
+        origin: taffy::Point<f32>,
+        in_target: impl Fn(NodeId) -> bool,
     ) -> impl Iterator<Item = taffy::Rect<f32>> {
-        let offset = self.block_offset;
-        self.backend
-            .fragment_rects(root, node)
-            .map(move |rect| taffy::Rect {
-                top: rect.top + offset,
-                bottom: rect.bottom + offset,
-                ..rect
-            })
+        let origin = taffy::Point {
+            x: origin.x,
+            y: origin.y + self.block_offset,
+        };
+        self.backend.fragment_rects(origin, in_target)
     }
 
     pub fn debug_print(&self) {
@@ -163,7 +183,11 @@ pub trait TTextLayout: Default + Clone + std::fmt::Debug {
     /// The boxes `node`, a non-atomic inline element inside the inline root `root`, has on each
     /// line, first line first, in CSS pixels relative to `root`'s border box (moved down to the
     /// top of the lines, for a backend's layout), computed as they are walked.
-    fn fragment_rects(&self, root: &Node, node: &Node) -> impl Iterator<Item = taffy::Rect<f32>>;
+    fn fragment_rects(
+        &self,
+        origin: taffy::Point<f32>,
+        in_target: impl Fn(NodeId) -> bool,
+    ) -> impl Iterator<Item = taffy::Rect<f32>>;
 
     /// The lines as they are painted, first line first, with their glyph runs in visual order.
     fn lines(
@@ -181,7 +205,7 @@ pub trait TTextLayout: Default + Clone + std::fmt::Debug {
     /// the DOM. This is the deferred, possibly parallel, part of box construction.
     fn build_layouts(
         cx: &mut Self::Context,
-        nodes: &crate::NodeTree,
+        content: &impl InlineContentSource,
         scale: f32,
         layouts: &mut [(NodeId, &mut Self)],
     );
@@ -192,7 +216,7 @@ pub trait TTextLayout: Default + Clone + std::fmt::Debug {
     /// Gives the inline boxes the sizes Taffy measured them at, in content order, and readies the
     /// lines of `style`, the inline root's computed style, to be broken. `text-indent` percentages
     /// count as zero until the lines are broken, and are then of the width they are broken in.
-    fn prepare(&mut self, sizes: &[BoxMeasure], style: Option<&style::properties::ComputedValues>);
+    fn prepare(&mut self, sizes: &[BoxMeasure], style: Option<&ComputedValues>);
 
     /// Returns the content's min-content and max-content widths, in CSS pixels, with its
     /// floats: the widest of them is as wide as the content gets at min-content, and at
@@ -208,7 +232,7 @@ pub trait TTextLayout: Default + Clone + std::fmt::Debug {
         &mut self,
         width: f32,
         padding_border: f32,
-        style: Option<&style::properties::ComputedValues>,
+        style: Option<&ComputedValues>,
         exclusions: &mut impl LineExclusions,
     );
 
@@ -254,37 +278,38 @@ pub enum InlineBoxKind {
 /// Every span pushed is popped.
 pub trait InlineBuilder {
     /// Pushes the marker of a list item whose marker is inside it, before its content.
-    fn push_marker(&mut self, marker: &crate::node::Marker);
+    fn push_marker(&mut self, marker: &Marker);
 
     /// Opens a span for the element `node`, set in its computed style `style`.
-    fn push_span(&mut self, node: &Node, style: &style::properties::ComputedValues, kind: SpanKind);
+    fn push_span(&mut self, node: NodeId, style: &ComputedValues, kind: SpanKind);
 
     /// Closes the span opened last, which was opened as `kind`.
     fn pop_span(&mut self, kind: SpanKind);
 
     /// Pushes the text of text node `node` as the DOM holds it, set in its parent's computed
     /// style `style`. The backend applies `text-transform`.
-    fn push_text(
-        &mut self,
-        node: &Node,
-        text: &str,
-        style: Option<&style::properties::ComputedValues>,
-    );
+    fn push_text(&mut self, node: NodeId, text: &str, style: Option<&ComputedValues>);
 
     /// Pushes the element `node`, set in its computed style `style`, as a box of its own.
-    fn push_inline_box(
-        &mut self,
-        node: &Node,
-        style: &style::properties::ComputedValues,
-        kind: InlineBoxKind,
-    );
+    fn push_inline_box(&mut self, node: NodeId, style: &ComputedValues, kind: InlineBoxKind);
 
     /// Pushes the forced line break of the `<br>` element `node`, set in `style`.
-    fn push_line_break(&mut self, node: &Node, style: &style::properties::ComputedValues);
+    fn push_line_break(&mut self, node: NodeId, style: &ComputedValues);
 
     /// Pushes the line break opportunity of the `<wbr>` element `node`, which contributes
     /// nothing else: its pseudo-elements are not pushed.
-    fn push_break_opportunity(&mut self, node: &Node);
+    fn push_break_opportunity(&mut self, node: NodeId);
+}
+
+/// Where the content of inline formatting contexts comes from: the walk of the DOM that Blitz
+/// runs for every backend.
+pub trait InlineContentSource: Sync {
+    /// Calls `f` with the computed style the text of the inline formatting context rooted at
+    /// `root` is set in, where it has one.
+    fn with_root_style<R>(&self, root: NodeId, f: impl FnOnce(Option<&ComputedValues>) -> R) -> R;
+
+    /// Pushes the content of the inline formatting context rooted at `root` into `builder`.
+    fn push_content(&self, root: NodeId, builder: &mut impl InlineBuilder);
 }
 
 /// An atomic inline or a float as Taffy measured it, which the lines are broken with.

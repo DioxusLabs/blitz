@@ -11,10 +11,7 @@ use stylo_taffy::CopyStyleGetters;
 
 use super::super::{TextBrush, stylo_to_parley};
 use super::{InlineLayoutBox, InlineLayoutBoxKind, ParleyTextLayout};
-use crate::Node;
-use crate::layout::inline::push_inline_content;
-use crate::node::Marker;
-use crate::text::{InlineBoxKind, InlineBuilder, SpanKind};
+use crate::text::{InlineBoxKind, InlineBuilder, InlineContentSource, Marker, SpanKind};
 
 /// The families a list marker's bullet is set in.
 pub(super) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";
@@ -22,7 +19,7 @@ pub(super) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";
 /// Builds the Parley layout of the inline formatting context rooted at
 /// `inline_context_root_node_id`.
 pub(super) fn build_inline_layout_into(
-    nodes: &crate::NodeTree,
+    content: &impl InlineContentSource,
     layout_ctx: &mut LayoutContext<TextBrush>,
     font_ctx: &mut FontContext,
     text_transformer: &mut TextTransformer,
@@ -31,31 +28,25 @@ pub(super) fn build_inline_layout_into(
     inline_context_root_node_id: NodeId,
 ) {
     // Get the inline context's root node's text styles
-    let root_node = &nodes[inline_context_root_node_id];
-    let root_node_style = root_node.primary_styles().or_else(|| {
-        root_node
-            .parent
-            .and_then(|parent_id| nodes[parent_id].primary_styles())
-    });
-
-    let parley_style = root_node_style
-        .as_ref()
-        .map(|s| stylo_to_parley::style(inline_context_root_node_id, s))
-        .unwrap_or_else(|| parley::TextStyle {
-            white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..Default::default()
+    let (parley_style, base_direction, root_white_space) =
+        content.with_root_style(inline_context_root_node_id, |style| {
+            let parley_style = style
+                .map(|s| stylo_to_parley::style(inline_context_root_node_id, s))
+                .unwrap_or_else(|| parley::TextStyle {
+                    white_space_collapse: WhiteSpaceCollapse::Collapse,
+                    ..Default::default()
+                });
+            let base_direction = style.map(|style| {
+                stylo_to_parley::base_direction(style.clone_direction(), style.clone_unicode_bidi())
+            });
+            (parley_style, base_direction, white_space(style))
         });
 
     let mut runs = layout_ctx.style_run_builder(font_ctx, scale, true);
     let root_style_index = runs.push_style(parley_style, None);
-    if let Some(style) = root_node_style.as_deref() {
-        runs.set_base_direction(stylo_to_parley::base_direction(
-            style.clone_direction(),
-            style.clone_unicode_bidi(),
-        ));
+    if let Some(base_direction) = base_direction {
+        runs.set_base_direction(base_direction);
     }
-    let root_white_space = white_space(root_node_style.as_deref().map(|style| &**style));
-    drop(root_node_style);
 
     text_layout.boxes.clear();
     let root_span = StyleSpan {
@@ -75,7 +66,7 @@ pub(super) fn build_inline_layout_into(
     builder
         .transformer
         .word_break(builder.collapser.text().len());
-    push_inline_content(nodes, root_node, &mut builder);
+    content.push_content(inline_context_root_node_id, &mut builder);
     let ParleyBuilder {
         runs, collapser, ..
     } = builder;
@@ -166,7 +157,7 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
         self.transformer.word_break(self.collapser.text().len());
     }
 
-    fn push_span(&mut self, node: &Node, style: &ComputedValues, kind: SpanKind) {
+    fn push_span(&mut self, node: NodeId, style: &ComputedValues, kind: SpanKind) {
         let white_space = white_space(Some(style));
         let span = match kind {
             // A `display: contents` element keeps only its white space handling.
@@ -192,10 +183,9 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
                 white_space,
             },
             _ => StyleSpan {
-                index: self.runs.push_style(
-                    stylo_to_parley::style(node.id, style),
-                    Some(self.span.index),
-                ),
+                index: self
+                    .runs
+                    .push_style(stylo_to_parley::style(node, style), Some(self.span.index)),
                 parent: Some(self.span.index),
                 white_space,
             },
@@ -211,7 +201,7 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
     }
 
     #[inline]
-    fn push_text(&mut self, node: &Node, text: &str, style: Option<&ComputedValues>) {
+    fn push_text(&mut self, node: NodeId, text: &str, style: Option<&ComputedValues>) {
         let transform = style.map_or(CaseTransform::NONE, stylo_to_parley::case_transform);
         let (pushed, changes) = self.transformer.transform(
             text,
@@ -223,7 +213,7 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
             &mut self.runs,
             self.span.index,
             self.span.parent,
-            node.id,
+            node,
             text,
             pushed,
             changes,
@@ -231,16 +221,16 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
         );
     }
 
-    fn push_inline_box(&mut self, node: &Node, style: &ComputedValues, kind: InlineBoxKind) {
+    fn push_inline_box(&mut self, node: NodeId, style: &ComputedValues, kind: InlineBoxKind) {
         let (kind, text_index) = match kind {
             InlineBoxKind::Absolute => (
                 InlineLayoutBoxKind::Absolute,
-                self.collapser.push_out_of_flow_box(node.id),
+                self.collapser.push_out_of_flow_box(node),
             ),
             InlineBoxKind::Float if cfg!(feature = "floats") => {
-                let index = self.collapser.push_out_of_flow_box(node.id);
+                let index = self.collapser.push_out_of_flow_box(node);
                 self.runs.push_floated_box(FloatedBox {
-                    id: node.id.as_u64(),
+                    id: node.as_u64(),
                     index,
                 });
                 (InlineLayoutBoxKind::Floated, index)
@@ -249,9 +239,9 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
                 let index = self.collapser.push_inline_box(
                     &mut self.runs,
                     self.span.index,
-                    node.id,
+                    node,
                     InlineBox {
-                        id: node.id.as_u64(),
+                        id: node.as_u64(),
                         // Overridden by push_inline_box method
                         index: 0,
                         // Width and height are set during layout
@@ -266,20 +256,20 @@ impl InlineBuilder for ParleyBuilder<'_, '_> {
             }
         };
         self.boxes.push(InlineLayoutBox {
-            node_id: node.id,
+            node_id: node,
             text_index,
             kind,
         });
     }
 
-    fn push_line_break(&mut self, node: &Node, _style: &ComputedValues) {
+    fn push_line_break(&mut self, node: NodeId, _style: &ComputedValues) {
         self.collapser
-            .push_line_break(&mut self.runs, self.span.index, node.id);
+            .push_line_break(&mut self.runs, self.span.index, node);
         self.transformer.word_break(self.collapser.text().len());
     }
 
     #[inline]
-    fn push_break_opportunity(&mut self, _node: &Node) {
+    fn push_break_opportunity(&mut self, _node: NodeId) {
         // TODO: `<wbr>` is not implemented.
     }
 }

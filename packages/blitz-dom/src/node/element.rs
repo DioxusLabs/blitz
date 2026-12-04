@@ -988,13 +988,7 @@ pub struct ListItemLayout {
     pub content_box_subpixel_offset: taffy::Point<f32>,
 }
 
-//We seperate chars from strings in order to optimise rendering - ie not needing to
-//construct a whole text layout for simple char markers
-#[derive(Debug, PartialEq, Clone)]
-pub enum Marker {
-    Char(char),
-    String(String),
-}
+pub use crate::text::Marker;
 
 //Value depends on list-style-position, determining whether a seperate layout is created for it
 #[derive(Clone)]

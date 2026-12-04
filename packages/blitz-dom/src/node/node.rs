@@ -1847,7 +1847,31 @@ impl Node {
 
         let inline_root = self.inline_root_ancestor()?;
         let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
-        Some(inline_layout.fragment_rects(inline_root, self))
+        let root_layout = inline_root.unrounded_layout();
+        let content_box_inset = root_layout.padding + root_layout.border;
+        let origin = taffy::Point {
+            x: content_box_inset.left,
+            y: content_box_inset.top,
+        };
+
+        // Walk up the DOM parent chain from `id` to check whether it is (or is inside) this
+        // node, stopping at the inline root.
+        let (root_id, target_id) = (inline_root.id, self.id);
+        let in_target = move |mut id: NodeId| -> bool {
+            loop {
+                if id == target_id {
+                    return true;
+                }
+                if id == root_id {
+                    return false;
+                }
+                match self.with(id).parent {
+                    Some(parent) => id = parent,
+                    None => return false,
+                }
+            }
+        };
+        Some(inline_layout.fragment_rects(origin, in_target))
     }
 
     /// CSSOM View's `offsetLeft`/`offsetTop`: the offset of this node's border box from the

@@ -6,8 +6,7 @@ use style::properties::ComputedValues;
 
 use super::super::{ParleyTextContext, TextBrush, stylo_to_parley};
 use super::build::BULLET_FONT_FAMILY;
-use crate::node::Marker;
-use crate::text::TMarkerLayout;
+use crate::text::{Marker, TMarkerLayout};
 
 /// An outside list marker, laid out by Parley.
 pub type ParleyMarkerLayout = parley::Layout<TextBrush>;
