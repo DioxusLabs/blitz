@@ -12,7 +12,7 @@ fn body_x(ua_stylesheets: Vec<UserAgentStylesheet>) -> f32 {
         ..Default::default()
     };
     let mut doc = HtmlDocument::from_html(HTML, config).into_inner();
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
     let body = doc.query_selector("body").unwrap().unwrap();
     doc.get_node(body).unwrap().final_layout().location.x
 }

@@ -87,7 +87,7 @@ fn make_doc(html: &str) -> BaseDocument {
         },
     )
     .into();
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -107,7 +107,7 @@ fn make_doc_tree() -> (BaseDocument, usize) {
     let sub_id = sub.id();
     let host_id = parent.query_selector("#host").unwrap().unwrap();
     parent.set_sub_document(host_id, Box::new(sub));
-    parent.reresolve_within_frame();
+    parent.resolve_at_time_origin();
     (parent, sub_id)
 }
 

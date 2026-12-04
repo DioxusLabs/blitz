@@ -44,7 +44,7 @@ fn after_pseudo_styles_after_hover(incremental: bool) -> (f32, f32) {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
 
     // Hover over the .arrow element and run the transition to completion
     doc.set_hover_to(50.0, 50.0);
