@@ -62,7 +62,7 @@ fn main() {
     let mut resolve_time = Duration::ZERO;
     let mut timed_resolve = |doc: &mut BaseDocument| {
         let t = Instant::now();
-        doc.resolve();
+        doc.reresolve_within_frame();
         resolve_time += t.elapsed();
     };
 
@@ -96,7 +96,7 @@ fn main() {
                         for _ in 0..iters {
                             HtmlDocument::from_html(&html, config())
                                 .inner_mut()
-                                .resolve();
+                                .reresolve_within_frame();
                         }
                     })
                 })

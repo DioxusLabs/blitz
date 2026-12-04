@@ -86,7 +86,7 @@ fn namespaced_size_does_not_set_font_size() {
         </html>"#,
         blitz_dom::DocumentConfig::default(),
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     let font = doc.query_selector("#font").unwrap().unwrap();
     assert_eq!(doc.resolved_style_value(font, "font-size"), "30px");
 }

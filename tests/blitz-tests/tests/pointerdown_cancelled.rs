@@ -40,7 +40,7 @@ fn a_cancelled_pointerdown_counts_towards_a_double_click_without_selecting() {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
 
     let mut handler = CancelPointerDown::default();
     let mut driver = EventDriver::new(&mut doc, &mut handler);

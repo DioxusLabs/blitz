@@ -116,10 +116,8 @@ impl<D: Document> Harness<D> {
     /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
         self.doc.poll(None);
-        self.doc
-            .inner_mut()
-            .begin_frame(Timestamp::from_duration(Duration::from_secs_f64(self.time)));
-        self.doc.resolve_and_settle(None);
+        let now = Timestamp::from_duration(Duration::from_secs_f64(self.time));
+        self.doc.resolve_and_settle(now, None);
     }
 
     /// Advance the animation clock by `dt_seconds` and [`pump`](Self::pump)

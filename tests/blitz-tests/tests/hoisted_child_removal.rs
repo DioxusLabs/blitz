@@ -27,12 +27,12 @@ const PSEUDO_HTML: &str = r#"<!doctype html><style>
 fn remove_pseudos_from_hidden_host(incremental: bool) {
     let mut doc = doc(PSEUDO_HTML);
     doc.set_incremental_layout(incremental);
-    doc.resolve();
+    doc.reresolve_within_frame();
     let panel = doc.query_selector("#panel").unwrap().unwrap();
     doc.mutate().set_attribute(panel, qual_name!("hidden"), "");
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc.mutate().set_attribute(panel, qual_name!("class"), "");
-    doc.resolve();
+    doc.reresolve_within_frame();
 }
 
 #[test]
@@ -52,13 +52,13 @@ fn remove_abspos_child_from_hidden_host() {
             <div id="child" style="position: absolute; inset: -10px"></div>
         </div>"#,
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     let panel = doc.query_selector("#panel").unwrap().unwrap();
     let child = doc.query_selector("#child").unwrap().unwrap();
     doc.mutate().set_attribute(panel, qual_name!("hidden"), "");
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc.mutate().remove_and_drop_node(child);
-    doc.resolve();
+    doc.reresolve_within_frame();
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn restyle_clears_hoisted_children_when_contents_ancestor_becomes_hidden() {
             </div>
         </div>"#,
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     let wrapper = doc.query_selector("#wrapper").unwrap().unwrap();
     let panel = doc.query_selector("#panel").unwrap().unwrap();
     let child = doc.query_selector("#child").unwrap().unwrap();

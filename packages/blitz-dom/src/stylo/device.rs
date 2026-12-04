@@ -1,7 +1,7 @@
 //! Management of the Stylo [`Device`]: constructing it from shell state and
 //! coalescing changes to it (viewport resizes, zoom, color-scheme and media
 //! type changes) so that the stylist device is updated at most once per
-//! [`resolve`](crate::BaseDocument::resolve), no matter how many changes
+//! [`resolve`](crate::BaseDocument::resolve_frame), no matter how many changes
 //! occurred since the last resolve.
 
 use std::hash::BuildHasher;

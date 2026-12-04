@@ -1,6 +1,7 @@
 //! Resolve style and layout
 
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 use std::cell::RefCell;
 
 use debug_timer::debug_timer;
@@ -36,9 +37,21 @@ use crate::{
 };
 
 impl BaseDocument {
-    /// Restyle the tree and then relayout it, sampling animations at the time of the
-    /// current frame (see [`begin_frame`](Self::begin_frame))
-    pub fn resolve(&mut self) {
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)), then restyle and relayout the tree with
+    /// animations sampled at `now`.
+    ///
+    /// Embedders should call this once per frame, before painting it.
+    pub fn resolve_frame(&mut self, now: Timestamp) {
+        self.frame_time = now;
+        self.reresolve_within_frame();
+    }
+
+    /// Restyle and relayout the tree without advancing time: animations are sampled at the
+    /// time of the current frame (as set by [`resolve_frame`](Self::resolve_frame)), so that
+    /// style and layout queries made between frames see the same animation state as the
+    /// frame's paint.
+    pub fn reresolve_within_frame(&mut self) {
         let current_time_for_animations = (self.frame_time - self.time_origin).as_secs_f64();
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
@@ -164,8 +177,7 @@ impl BaseDocument {
                 drop(sub_viewport);
 
                 // Sub-documents share the embedder's clock
-                sub_doc.begin_frame(self.frame_time);
-                sub_doc.resolve();
+                sub_doc.resolve_frame(self.frame_time);
 
                 subdoc_is_animating |= sub_doc.is_animating();
             }

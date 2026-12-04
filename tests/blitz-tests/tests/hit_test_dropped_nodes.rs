@@ -17,7 +17,7 @@ fn make_doc(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 
@@ -74,7 +74,7 @@ fn hit_test_skips_dropped_nodes() {
     doc.set_hover_to(10.0, 290.0);
     assert_eq!(doc.get_hover_node_id(), Some(content));
 
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(hit(&doc, 10.0, 290.0), Some(content));
     assert_eq!(hit(&doc, 330.0, 10.0), Some(body));
     assert_eq!(hit(&doc, 10.0, 60.0), Some(content));

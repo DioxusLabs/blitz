@@ -53,7 +53,7 @@ pub fn process_attr_test(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.resolve();
+        doc.reresolve_within_frame();
         pump_net_provider(ctx, &mut doc);
 
         return match harness_results {

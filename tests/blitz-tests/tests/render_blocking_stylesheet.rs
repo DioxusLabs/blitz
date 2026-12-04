@@ -53,7 +53,7 @@ fn failed_stylesheet_unblocks_rendering() {
     assert!(doc.has_pending_critical_resources());
     let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
     handler.error(url, "connection refused".to_string());
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert!(!doc.has_pending_critical_resources());
     let node = doc
         .get_node(doc.get_element_by_id("transitioned").unwrap())
@@ -83,7 +83,7 @@ fn empty_or_non_css_stylesheet_unblocks_rendering() {
         assert!(doc.has_pending_critical_resources());
         let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
         handler.bytes(url, Bytes::copy_from_slice(bytes));
-        doc.resolve();
+        doc.reresolve_within_frame();
         assert!(!doc.has_pending_critical_resources());
         let node = doc
             .get_node(doc.get_element_by_id("transitioned").unwrap())
@@ -103,7 +103,7 @@ fn invalid_stylesheet_url_does_not_block_rendering() {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert!(!doc.has_pending_critical_resources());
     assert!(net.requests.lock().unwrap().is_empty());
 }
@@ -128,14 +128,13 @@ fn transition_does_not_start_from_pre_stylesheet_styles() {
     // Resolve while the stylesheet is still loading. This must not give
     // elements computed styles (which would later be treated as
     // before-change styles and start spurious transitions).
-    doc.resolve();
+    doc.reresolve_within_frame();
 
     // Deliver the stylesheet and resolve again.
     let (url, handler) = net.requests.lock().unwrap().pop().expect("css requested");
     assert!(url.ends_with("case.css"));
     handler.bytes(url, Bytes::from_static(CSS.as_bytes()));
-    doc.begin_frame(Timestamp::from_duration(Duration::from_secs_f64(1.0)));
-    doc.resolve();
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(1.0)));
     assert!(!doc.has_pending_critical_resources());
 
     // The element must be hidden immediately: no transition from the

@@ -46,7 +46,7 @@ fn make_doc(html: &str, incremental: bool) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 
@@ -340,7 +340,7 @@ impl Oracle {
     fn step(&mut self, name: &str, mutation: impl Fn(&mut HtmlDocument)) {
         for doc in [&mut self.inc, &mut self.non] {
             mutation(doc);
-            doc.resolve();
+            doc.reresolve_within_frame();
         }
         self.check(name);
     }
@@ -689,9 +689,9 @@ fn paint_tree_z_index_and_stacking_contexts() {
 fn non_incremental_resolve_clears_all_damage() {
     let mut doc = make_doc(FIXTURE, false);
     assert_no_damage(&doc, "initial");
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_no_damage(&doc, "idle resolve");
     set_style(&mut doc, "#block", "width: 100px;");
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_no_damage(&doc, "after mutation");
 }

@@ -1677,7 +1677,7 @@ mod test {
         mutator.set_attribute(img, qual_name!("src"), "other.png");
         drop(mutator);
 
-        document.resolve();
+        document.reresolve_within_frame();
     }
 
     #[test]
@@ -1713,7 +1713,7 @@ mod test {
         mutator.clear_attribute(stylesheet, qual_name!("href"));
         drop(mutator);
 
-        document.resolve();
+        document.reresolve_within_frame();
     }
 
     #[cfg(feature = "custom-widget")]
@@ -2247,7 +2247,7 @@ mod test {
             mover_id
         };
 
-        document.resolve();
+        document.reresolve_within_frame();
         assert_eq!(
             document
                 .get_node(mover_id)
@@ -2263,7 +2263,7 @@ mod test {
             mutator.set_style_property(mover_id, "left", "120px");
         }
 
-        document.resolve();
+        document.reresolve_within_frame();
         assert_eq!(
             document
                 .get_node(mover_id)
@@ -2329,7 +2329,7 @@ mod test {
         // Not yet in the rule tree: mutated in place.
         assert!(ServoArc::ptr_eq(&before_resolve, &style_block(&document)));
 
-        document.resolve();
+        document.reresolve_within_frame();
         let in_rule_tree = style_block(&document);
         assert!(
             in_rule_tree
@@ -2353,7 +2353,7 @@ mod test {
             assert_ne!(old, new);
         }
 
-        document.resolve();
+        document.reresolve_within_frame();
         assert_eq!(
             document.get_node(div_id).unwrap().final_layout().size.width,
             200.0
@@ -2479,11 +2479,11 @@ mod test {
         };
 
         let (mut incremental, ids) = new_document();
-        incremental.resolve();
+        incremental.reresolve_within_frame();
         let before = snapshot(&incremental);
         for mutate in steps {
             mutate(&mut incremental.mutate(), &ids);
-            incremental.resolve();
+            incremental.reresolve_within_frame();
         }
         let after = snapshot(&incremental);
 
@@ -2491,7 +2491,7 @@ mod test {
         for mutate in steps {
             mutate(&mut fresh.mutate(), &ids);
         }
-        fresh.resolve();
+        fresh.reresolve_within_frame();
         assert_matches_fresh(&after, &snapshot(&fresh));
         assert_ne!(
             before, after,
@@ -2943,15 +2943,15 @@ mod test {
         };
 
         let (mut incremental, ids) = new_document();
-        incremental.resolve();
+        incremental.reresolve_within_frame();
         let before = snapshot(&incremental);
         mutate(&mut incremental.mutate(), &ids);
-        incremental.resolve();
+        incremental.reresolve_within_frame();
         let after = snapshot(&incremental);
 
         let (mut fresh, ids) = new_document();
         mutate(&mut fresh.mutate(), &ids);
-        fresh.resolve();
+        fresh.reresolve_within_frame();
         assert_matches_fresh(&after, &snapshot(&fresh));
         assert_ne!(
             before, after,

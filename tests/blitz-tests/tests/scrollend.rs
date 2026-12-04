@@ -37,7 +37,7 @@ fn scroll_and_record(
 ) -> Vec<(NodeId, &'static str, bool)> {
     let mut doc = harness.base_mut();
     doc.scroll_to(node, 0.0, y, ScrollBehavior::Instant);
-    doc.resolve(0.0);
+    doc.reresolve_within_frame();
     let handler = RecordingHandler::default();
     EventDriver::new(&mut *doc, handler.clone()).flush_pending_events();
     handler.0.take()

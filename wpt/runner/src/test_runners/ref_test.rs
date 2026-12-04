@@ -230,14 +230,13 @@ fn render_html_to_buffer(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.resolve();
+        doc.reresolve_within_frame();
         pump_net_provider(ctx, &mut doc);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut doc);
     } else {
         // Like `wait_for_screenshot_ready`, screenshot two frames after load
         let now = document.time_origin() + FRAME * 2;
-        document.begin_frame(now);
-        document.resolve();
+        document.resolve_frame(now);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut document);
     }
 }
@@ -263,8 +262,7 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
         let now = doc.clock_now();
         {
             let mut inner = doc.inner_mut();
-            inner.begin_frame(now);
-            inner.resolve();
+            inner.resolve_frame(now);
             if has_reftest_wait(&inner) {
                 waiting = true;
                 return None;
@@ -283,8 +281,7 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
     document.advance_clock_to(settle_start + FRAME * 2);
     let now = document.clock_now();
     let mut inner = document.inner_mut();
-    inner.begin_frame(now);
-    inner.resolve();
+    inner.resolve_frame(now);
 }
 
 fn has_reftest_wait(document: &BaseDocument) -> bool {

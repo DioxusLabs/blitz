@@ -44,15 +44,14 @@ fn after_pseudo_styles_after_hover(incremental: bool) -> (f32, f32) {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.resolve();
+    doc.reresolve_within_frame();
 
     // Hover over the .arrow element and run the transition to completion
     doc.set_hover_to(50.0, 50.0);
     for i in 0..=10 {
-        doc.begin_frame(Timestamp::from_duration(Duration::from_secs_f64(
+        doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(
             i as f64 * 0.05,
         )));
-        doc.resolve();
     }
 
     let arrow_id = doc.query_selector(".arrow").unwrap().unwrap();

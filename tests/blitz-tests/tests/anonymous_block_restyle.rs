@@ -38,7 +38,7 @@ fn color_only_restyle_repaints_anonymous_text() {
             .any(|px| px[..3] == [255, 0, 0])
     );
     hover(&mut doc, "#owner");
-    doc.resolve();
+    doc.reresolve_within_frame();
     let after = render(&mut doc);
     assert!(
         after
@@ -67,7 +67,7 @@ fn make_doc(css: &str, body: &str, incremental: bool) -> HtmlDocument {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 
@@ -132,7 +132,7 @@ fn color_only_restyle_updates_flex_grid_and_block_text() {
                 .collect();
 
             hover(&mut doc, "#owner");
-            doc.resolve();
+            doc.reresolve_within_frame();
             let after = anonymous_children(&doc, owner);
             assert_eq!(after.len(), 2);
             assert_eq!(color(&doc, id(&doc, "#wrapped")), [255, 0, 0]);
@@ -159,7 +159,7 @@ fn color_only_restyle_updates_flex_button_text() {
     assert_eq!(before.len(), 1);
     assert_eq!(color(&doc, before[0]), [0, 0, 0]);
     hover(&mut doc, "#owner");
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(anonymous_children(&doc, owner), before);
     assert_eq!(color(&doc, before[0]), [255, 0, 0]);
 }
@@ -177,7 +177,7 @@ fn anonymous_text_inherits_restyled_ancestor_color() {
     assert_eq!(before.len(), 1);
     assert_eq!(color(&doc, before[0]), [0, 0, 0]);
     hover(&mut doc, "#ancestor");
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(color(&doc, owner), [255, 0, 0]);
     assert_eq!(anonymous_children(&doc, owner), before);
     assert_eq!(color(&doc, before[0]), [255, 0, 0]);
@@ -196,7 +196,7 @@ fn pseudo_owned_anonymous_text_updates_without_reconstruction() {
         assert_eq!(before.len(), 1);
         assert_eq!(color(&doc, before[0]), [0, 0, 0]);
         hover(&mut doc, "#owner");
-        doc.resolve();
+        doc.reresolve_within_frame();
         assert_eq!(color(&doc, pseudo), [255, 0, 0]);
         assert_eq!(anonymous_children(&doc, pseudo), before);
         assert_eq!(color(&doc, before[0]), [255, 0, 0]);
@@ -216,15 +216,13 @@ fn anonymous_text_tracks_intermediate_transition_frames() {
     assert_eq!(before.len(), 1);
     assert_eq!(color(&doc, before[0]), [0, 0, 0]);
     hover(&mut doc, "#owner");
-    doc.resolve();
-    doc.begin_frame(Timestamp::from_duration(Duration::from_secs_f64(0.5)));
-    doc.resolve();
+    doc.reresolve_within_frame();
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(0.5)));
     let halfway = color(&doc, owner);
     assert!(halfway[0] > 0 && halfway[0] < 255, "{halfway:?}");
     assert_eq!(anonymous_children(&doc, owner), before);
     assert_eq!(color(&doc, before[0]), halfway);
-    doc.begin_frame(Timestamp::from_duration(Duration::from_secs_f64(1.1)));
-    doc.resolve();
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(1.1)));
     assert_eq!(anonymous_children(&doc, owner), before);
     assert_eq!(color(&doc, before[0]), [255, 0, 0]);
 }
@@ -261,7 +259,7 @@ fn relayout_only_restyle_updates_anonymous_text_alignment() {
         assert!(!doc.get_node(before[0]).unwrap().cache().is_empty());
         assert_eq!(line_offset(&doc, before[0]), 0.0);
         hover(&mut doc, "#owner");
-        doc.resolve();
+        doc.reresolve_within_frame();
         let after = anonymous_children(&doc, owner);
         assert_eq!(after.len(), 1);
         if incremental {
@@ -285,7 +283,7 @@ fn reconstruction_creates_anonymous_boxes_with_current_styles() {
     let before = anonymous_children(&doc, owner);
     assert_eq!(before.len(), 1);
     hover(&mut doc, "#owner");
-    doc.resolve();
+    doc.reresolve_within_frame();
     let after = anonymous_children(&doc, owner);
     assert_eq!(after.len(), 1);
     assert_ne!(after, before);
@@ -319,9 +317,9 @@ fn local_restyle_preserves_unchanged_ancestor_and_unrelated_styles() {
                 .clone()
         })
         .collect();
-    doc.resolve();
+    doc.reresolve_within_frame();
     hover(&mut doc, "#owner");
-    doc.resolve();
+    doc.reresolve_within_frame();
     for (&child, old_style) in unchanged.iter().zip(&styles) {
         let current = doc.get_node(child).unwrap().primary_styles().unwrap();
         assert!(std::ptr::eq(&**current, &**old_style));
@@ -349,7 +347,7 @@ fn non_inherited_restyle_retains_anonymous_style_allocation() {
         .unwrap()
         .clone();
     hover(&mut doc, "#owner");
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(anonymous_children(&doc, owner), before);
     let current = doc.get_node(before[0]).unwrap().primary_styles().unwrap();
     assert!(std::ptr::eq(&**current, &*old_style));

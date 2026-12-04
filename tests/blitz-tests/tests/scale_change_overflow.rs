@@ -21,7 +21,7 @@ fn rescaled_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc.set_viewport(Viewport::new(1200, 900, 1.5, ColorScheme::Light));
     doc
 }
@@ -34,7 +34,7 @@ fn outer_overflow_height(doc: &HtmlDocument) -> f64 {
 #[test]
 fn scale_change_rescales_overflow_of_text_free_boxes() {
     let mut doc = rescaled_doc();
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(outer_overflow_height(&doc), 900.0);
 }
 
@@ -44,6 +44,6 @@ fn scale_change_rescales_overflow_of_text_free_boxes() {
 fn scale_change_applied_before_resolve_rescales_overflow() {
     let mut doc = rescaled_doc();
     doc.stylist_device();
-    doc.resolve();
+    doc.reresolve_within_frame();
     assert_eq!(outer_overflow_height(&doc), 900.0);
 }
