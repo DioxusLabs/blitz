@@ -101,9 +101,9 @@ pub use markup5ever::{
 };
 pub use mutator::DocumentMutator;
 pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
-pub use parley::FontContext;
 pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
 pub use stylo::UserAgentStylesheet;
+pub use text::{backend::FontContext, build_single_font_ctx};
 pub use tree::NodeTree;
 
 /// Convert a Blitz [`NodeId`] into a [`taffy::NodeId`] (which wraps a `u64`).
@@ -125,36 +125,3 @@ pub type SelectorList = selectors::SelectorList<style::selector_parser::Selector
 pub use events::{EventDriver, EventHandler, NoopEventHandler};
 pub use html::{DummyHtmlParserProvider, HtmlParserProvider};
 pub use util::{Point, decode_font_bytes};
-
-/// Convenience builder for the one-font case: produces a [`FontContext`] with
-/// system-font discovery disabled and the supplied font registered as the
-/// fallback for every generic family. The standard setup for WASM, where
-/// browsers don't expose system fonts. WOFF/WOFF2 inputs are decoded
-/// automatically.
-pub fn build_single_font_ctx(font_data: &[u8]) -> FontContext {
-    use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
-    use std::sync::Arc;
-
-    let mut ctx = FontContext {
-        source_cache: SourceCache::new_shared(),
-        collection: Collection::new(CollectionOptions {
-            shared: false,
-            system_fonts: false,
-        }),
-    };
-    let decoded = decode_font_bytes(font_data).into_owned();
-    let registered = ctx
-        .collection
-        .register_fonts(Blob::new(Arc::new(decoded) as _), None);
-    let family_ids: Vec<_> = registered.iter().map(|(id, _)| *id).collect();
-    for generic in [
-        GenericFamily::SansSerif,
-        GenericFamily::Serif,
-        GenericFamily::Monospace,
-        GenericFamily::SystemUi,
-    ] {
-        ctx.collection
-            .append_generic_families(generic, family_ids.iter().copied());
-    }
-    ctx
-}

@@ -22,7 +22,7 @@ fn textarea_metrics_exclude_hanging_spaces() {
     );
     let doc = harness.base();
     let field = editor(&doc, harness.node("#field"));
-    let layout = field.editor.try_layout().unwrap();
+    let layout = field.editor.plain_editor().try_layout().unwrap();
     assert_eq!(layout.len(), 2);
     assert!(layout.full_width() / layout.scale() > 100.0);
     assert!(field.metrics().unwrap().width <= 100.0);
