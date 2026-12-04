@@ -19,8 +19,7 @@ pub fn main() {
 
     let node_id = doc.query_selector("#content_area").unwrap().unwrap();
     doc.mutate().set_inner_html(node_id, INNER_HTML);
-    let now = doc.time_origin();
-    doc.resolve_frame(now);
+    doc.resolve_at_time_origin();
 
     // Create the Winit application and window
     let event_loop = create_default_event_loop();

@@ -47,6 +47,18 @@ impl BaseDocument {
         self.reresolve_within_frame();
     }
 
+    /// Resolve the document's first frame, at its [`time_origin`](Self::time_origin).
+    ///
+    /// For embedders without a running clock (e.g. rendering a single screenshot). Must not
+    /// be called after a later frame has been resolved, as that would rewind animations.
+    pub fn resolve_at_time_origin(&mut self) {
+        debug_assert!(
+            self.frame_time == self.time_origin,
+            "resolve_at_time_origin called after a later frame was resolved"
+        );
+        self.resolve_frame(self.time_origin);
+    }
+
     /// Restyle and relayout the tree without advancing time: animations are sampled at the
     /// time of the current frame (as set by [`resolve_frame`](Self::resolve_frame)), so that
     /// style and layout queries made between frames see the same animation state as the

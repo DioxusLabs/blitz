@@ -62,7 +62,7 @@ fn main() {
     let mut resolve_time = Duration::ZERO;
     let mut timed_resolve = |doc: &mut BaseDocument| {
         let t = Instant::now();
-        doc.resolve_frame(doc.time_origin());
+        doc.resolve_at_time_origin();
         resolve_time += t.elapsed();
     };
 
