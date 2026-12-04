@@ -26,6 +26,7 @@ mod device_coalescing;
 mod dioxus_root_element;
 mod dir_attribute;
 mod display_contents;
+mod document_base_url;
 mod drag_and_drop;
 mod editor_metrics;
 mod event_queue;
