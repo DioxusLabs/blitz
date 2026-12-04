@@ -75,7 +75,7 @@ fn document(html: &str) -> BaseDocument {
     };
     let mut doc = HtmlDocument::from_html(html, config).into_inner();
     doc.viewport_mut().window_size = (300, 300);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -315,7 +315,7 @@ fn widget_accepts_a_drop_by_setting_the_drop_effect() {
         let mut doc = document(html);
         let widget_id = node(&doc, "#widget");
         doc.mutate().set_custom_widget(widget_id, Box::new(widget));
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
 
         let op = drag_over(&mut doc, &handler, &drag, (50.0, 50.0));
         assert_eq!(op, accepted);
@@ -363,7 +363,7 @@ fn sub_document_accepts_and_leaves_a_drag_over_its_host() {
         handler: child_handler.clone(),
     };
     parent.set_sub_document(host, Box::new(child));
-    parent.resolve(0.0);
+    parent.resolve_at_time_origin();
     let parent_handler = Handler::default();
     let drag = text_drag();
 

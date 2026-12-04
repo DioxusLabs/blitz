@@ -49,7 +49,7 @@ fn make_doc() -> (HtmlDocument, Arc<RecordingShell>) {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     (doc, shell)
 }
 

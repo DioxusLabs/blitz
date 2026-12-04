@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use blitz_dom::Document as _;
 use blitz_vibey_script::{FetchError, ScriptFetcher};
 use log::{debug, warn};
 use url::Url;
@@ -134,6 +135,8 @@ pub fn process_harness_test(
     // their own; they only decide the outcome if the harness never reports.
     let mut js_errors = Vec::new();
     let outcome = pump_timers(&mut document, HARNESS_TIMEOUT, |document| {
+        let now = document.clock_now();
+        document.inner_mut().resolve_frame(now);
         let messages = document.take_messages();
         if let Some((feature, command)) = messages
             .iter()

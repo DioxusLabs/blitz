@@ -89,13 +89,13 @@ fn hosted_doc(window: &Arc<Window>) -> (PlainDocument, NodeId) {
     parent.viewport_mut().window_size = (300, 300);
     let host = parent.query_selector("#host").unwrap().unwrap();
     parent.set_sub_document(host, Box::new(PlainDocument(document(CHILD, window))));
-    parent.resolve(0.0);
+    parent.resolve_at_time_origin();
     (PlainDocument(parent), host)
 }
 
 fn send(parent: &mut PlainDocument, event: UiEvent) {
     EventDriver::new(parent, NoopEventHandler).handle_ui_event(event);
-    parent.0.resolve(0.0);
+    parent.0.resolve_at_time_origin();
 }
 
 fn child_hover(parent: &PlainDocument, host: NodeId) -> Option<NodeId> {
@@ -144,8 +144,8 @@ fn sub_document_does_not_rehover_after_pointer_left_host() {
             "display:none",
         );
     }
-    parent.0.resolve(0.0);
-    parent.0.resolve(0.0);
+    parent.0.resolve_at_time_origin();
+    parent.0.resolve_at_time_origin();
 
     assert_eq!(child_hover(&parent, host), None);
     assert_eq!(window.cursors.lock().unwrap().len(), cursor_requests);
@@ -192,7 +192,7 @@ fn prevent_default_does_not_cancel_pointerleave() {
     // `pointerleave` isn't cancelable, so it is still forwarded to the sub-document
     EventDriver::new(&mut parent, PreventDefault)
         .handle_ui_event(UiEvent::PointerLeave(mouse_event(100.0, -1.0)));
-    parent.0.resolve(0.0);
+    parent.0.resolve_at_time_origin();
     assert_eq!(child_hover(&parent, host), None);
 }
 

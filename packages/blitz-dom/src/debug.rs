@@ -177,7 +177,7 @@ mod tests {
         mutator.append_children(html, &[body]);
         mutator.append_children(root, &[html]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.reresolve_within_frame();
 
         let doc: &BaseDocument = &doc;
         doc.print_taffy_tree();

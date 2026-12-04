@@ -11,7 +11,7 @@ fn includes_aria_description_as_description() -> TestResult<()> {
         r#"<html><div role="button" aria-description="A description"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -37,7 +37,7 @@ fn includes_aria_describedby_targets_as_described_by_in_order() -> TestResult<()
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -76,7 +76,7 @@ fn excludes_aria_describedby_targets_which_are_not_in_the_accessibility_tree() -
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
