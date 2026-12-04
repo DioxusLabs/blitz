@@ -95,8 +95,7 @@ fn main() {
                     std::thread::spawn(move || {
                         for _ in 0..iters {
                             let mut doc = HtmlDocument::from_html(&html, config());
-                            let now = doc.time_origin();
-                            doc.resolve_frame(now);
+                            doc.resolve_at_time_origin();
                         }
                     })
                 })
