@@ -304,6 +304,18 @@ vello_gpu = "0.4"
 wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 
+# Filter fixes from anyrender#165. Remove once it is merged and released.
+[patch.crates-io]
+anyrender = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_serialize = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_skia = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_vello = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_vello_cpu = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_vello_gpu = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_svg = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+wgpu_context = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+anyrender_tiny_skia = { git = "https://github.com/DioxusLabs/anyrender", rev = "45bf9bcaaec984f759eebc0805ea2f2b10fea4d8" }
+
 # [patch.crates-io]
 # anyrender = { path = "../anyrender/crates/anyrender" }
 # anyrender_skia = { path = "../anyrender/crates/anyrender_skia" }
