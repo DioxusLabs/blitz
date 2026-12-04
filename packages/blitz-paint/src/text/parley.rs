@@ -2,8 +2,7 @@
 
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::node::Marker;
-use blitz_dom::text::TTextLayout as _;
-use blitz_dom::text::backend;
+use blitz_dom::node::TextLayout;
 use blitz_dom::text::parley::{ParleyMarkerLayout, ParleyTextEditor, lines};
 use blitz_dom::{BaseDocument, NodeId};
 use kurbo::{Affine, Point};
@@ -79,7 +78,7 @@ pub(crate) fn paint_marker(
     scene: &mut impl PaintScene,
     marker: &Marker,
     layout: &ParleyMarkerLayout,
-    text_layout: Option<&backend::TextLayout>,
+    text_layout: Option<&TextLayout>,
     item_layout: &taffy::Layout,
     doc: &BaseDocument,
     pos: Point,

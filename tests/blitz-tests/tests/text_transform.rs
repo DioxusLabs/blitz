@@ -11,8 +11,8 @@ fn layout_text(html: &str) -> String {
         .inline_layout_data
         .as_ref()
         .unwrap()
-        .text
-        .clone()
+        .text()
+        .to_string()
 }
 
 #[test]

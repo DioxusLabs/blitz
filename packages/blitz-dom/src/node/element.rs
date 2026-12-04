@@ -33,7 +33,7 @@ use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
 use crate::Document;
 use crate::layout::table::TableContext;
-use crate::node::TextInputData;
+use crate::node::{TextInputData, TextLayout};
 use crate::text::backend;
 
 #[cfg(feature = "custom-widget")]
@@ -87,7 +87,7 @@ pub struct ElementData {
     pub mask_images: ThinVec<Option<ImageResourceData>>,
 
     /// Text layout (elements with inline inner display mode only)
-    pub inline_layout_data: Option<Box<backend::TextLayout>>,
+    pub inline_layout_data: Option<Box<TextLayout>>,
 
     /// Data associated with display: list-item. Note that this display mode
     /// does not exclude inline_layout_data
@@ -866,7 +866,7 @@ impl ElementData {
         resource_ids
     }
 
-    pub fn take_inline_layout(&mut self) -> Option<Box<backend::TextLayout>> {
+    pub fn take_inline_layout(&mut self) -> Option<Box<TextLayout>> {
         std::mem::take(&mut self.inline_layout_data)
     }
 

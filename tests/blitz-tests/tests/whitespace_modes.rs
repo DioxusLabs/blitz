@@ -1,3 +1,6 @@
+//! Parley white-box tests: they read the Parley layout of an inline formatting context.
+
+use blitz_dom::text::TTextLayout as _;
 use blitz_dom::{BaseDocument, text::backend};
 use blitz_test_harness::Harness;
 
@@ -9,6 +12,7 @@ fn inline<'a>(doc: &'a BaseDocument, selector: &str) -> &'a backend::TextLayout 
         .unwrap()
         .inline_layout_data
         .as_ref()
+        .map(|layout| &layout.backend)
         .unwrap()
 }
 
@@ -19,7 +23,7 @@ fn pre_line_collapses_across_spans_and_preserves_breaks() {
     );
     let doc = harness.base();
     let text = inline(&doc, "#test");
-    assert_eq!(text.text, "a b\nc d\ne f");
+    assert_eq!(text.text(), "a b\nc d\ne f");
     assert_eq!(text.layout.len(), 3);
     assert!(text.layout.full_width() > 0.);
 }
@@ -31,7 +35,7 @@ fn preserved_spans_and_br_restore_parent_collapsing() {
     );
     let doc = harness.base();
     let text = inline(&doc, "#test");
-    assert_eq!(text.text, "x  y\nz  w q");
+    assert_eq!(text.text(), "x  y\nz  w q");
     assert_eq!(text.layout.len(), 2);
 }
 
@@ -41,7 +45,7 @@ fn display_contents_preserves_its_whitespace_mode() {
         "<div id='test'>a<span style='display:contents;white-space:pre'>b  c</span> d  e</div>",
     );
     let doc = harness.base();
-    assert_eq!(inline(&doc, "#test").text, "ab  c d e");
+    assert_eq!(inline(&doc, "#test").text(), "ab  c d e");
 }
 
 #[test]
@@ -62,7 +66,7 @@ fn out_of_flow_box_retains_its_text_offset() {
     );
     let doc = harness.base();
     let text = inline(&doc, "#test");
-    assert_eq!(text.text, "unbroken");
+    assert_eq!(text.text(), "unbroken");
     assert_eq!(text.layout.inline_boxes().len(), 0);
     assert!(
         text.boxes_in_document_order()
@@ -83,7 +87,7 @@ fn inline_boxes_stay_in_document_order_across_collapsible_space() {
     let floated = doc.query_selector("#float").unwrap().unwrap();
     let abs = doc.query_selector("#abs").unwrap().unwrap();
     let inline_box = doc.query_selector("#inline").unwrap().unwrap();
-    assert_eq!(text.text, "one \u{fffc}two");
+    assert_eq!(text.text(), "one \u{fffc}two");
     assert!(
         text.boxes_in_document_order()
             .eq([(3, floated), (3, abs), (4, inline_box)])
@@ -100,11 +104,11 @@ fn break_spaces_wraps_preserved_spaces_across_spans_and_br() {
         ));
         let doc = harness.base();
         let text = inline(&doc, "#test");
-        assert_eq!(text.text, "a   b\n  c");
+        assert_eq!(text.text(), "a   b\n  c");
         let lines: Vec<_> = text
             .layout
             .lines()
-            .map(|line| &text.text[line.text_range()])
+            .map(|line| &text.text()[line.text_range()])
             .collect();
         assert_eq!(lines, ["a ", " ", " ", "b\n", " ", " ", "c"]);
         for line in text.layout.lines() {
@@ -120,7 +124,7 @@ fn display_contents_break_spaces_restores_parent_collapsing() {
     );
     let doc = harness.base();
     let text = inline(&doc, "#test");
-    assert_eq!(text.text, "a   b\n  c d");
+    assert_eq!(text.text(), "a   b\n  c d");
     assert_eq!(text.layout.len(), 2);
 }
 

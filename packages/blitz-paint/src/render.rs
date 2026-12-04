@@ -411,12 +411,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     - node.scroll_offset().x;
                 let y = (layout_box.padding.top + layout_box.border.top) as f64
                     - node.scroll_offset().y
-                    + layout.block_offset as f64;
+                    + layout.block_offset() as f64;
                 let text_transform =
                     transform * Affine::translate((x * self.scale, y * self.scale));
                 crate::text::paint_inline_text(
                     scene,
-                    &**layout,
+                    &layout.backend,
                     self.dom,
                     text_transform,
                     TextPaintOptions {
@@ -1029,7 +1029,7 @@ impl ElementCx<'_, '_> {
             let subpixel_offset = text_layout.content_box_subpixel_offset;
             let pos = Point {
                 x: pos.x + subpixel_offset.x as f64,
-                y: pos.y + subpixel_offset.y as f64 + text_layout.block_offset as f64,
+                y: pos.y + subpixel_offset.y as f64 + text_layout.block_offset() as f64,
             };
             let transform =
                 self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
@@ -1037,7 +1037,7 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::paint_inline_layout(
                 scene,
-                &**text_layout,
+                &text_layout.backend,
                 self.context.dom,
                 transform,
                 TextPaintOptions {

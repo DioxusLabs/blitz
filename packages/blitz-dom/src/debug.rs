@@ -2,8 +2,6 @@ use blitz_traits::node_id::NodeId;
 
 use crate::BaseDocument;
 use crate::layout::TaffyDebugTree;
-use crate::text::TTextLayout as _;
-
 impl BaseDocument {
     pub fn print_taffy_tree(&self) {
         let root_id = crate::taffy_node_id(self.root_element().id);

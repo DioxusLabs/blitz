@@ -12,8 +12,6 @@ use crate::{
     text::{TMarkerLayout as _, backend},
 };
 
-pub(crate) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";
-
 pub(super) fn collect_list_item_children(
     doc: &mut BaseDocument,
     index: &mut usize,

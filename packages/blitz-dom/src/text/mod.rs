@@ -10,8 +10,9 @@
 //!   text in.
 //! - `backend::TextEditor` ([`TTextEditor`]): the text of an `<input>` or `<textarea>`, and its
 //!   editing.
-//! - `backend::TextLayout` ([`TTextLayout`]): an inline formatting context, read back for hit
-//!   testing, selection and `innerText`.
+//! - `backend::TextLayout` ([`TTextLayout`]): an inline formatting context's lines, built from
+//!   the DOM, measured and broken into lines, and read back for hit testing, selection and
+//!   `innerText`. Blitz places them in the inline root as a [`TextLayout`].
 //! - `backend::MarkerLayout` ([`TMarkerLayout`]): an outside list marker.
 //! - [`FontFaceOverrides`] and [`FaceDescriptors`]: an `@font-face` rule's family name and
 //!   descriptors, which a backend registers a web font by, in [`parlance`]'s font value types.
@@ -29,7 +30,15 @@ pub use parlance;
 pub use context::{TFontContext, TTextContext, build_single_font_ctx};
 pub use editing::{Edit, EditorMetrics, Motion, TTextEditor, TextInputDriver};
 pub use fonts::{FaceDescriptors, FontFaceOverrides};
-pub use layout::{Glyph, GlyphRun, GlyphRunMetrics, TTextLayout, TextLine};
+pub(crate) use layout::DeviceExclusions;
+#[cfg_attr(feature = "floats", allow(unused_imports))]
+pub(crate) use layout::NoLineExclusions;
+pub use layout::{
+    BoxMeasure, ContentWidths, FloatClear, FloatRequest, FloatSide, InlineBoxKind, InlineBuilder,
+    LineExclusions, LineSlot, LinesExtent, PlacedFloat, Placement, SlotSearch, SpanKind,
+    TTextLayout, TextLayout,
+};
+pub use layout::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
 pub use marker::TMarkerLayout;
 
 /// A text backend: the types it lays out and edits text with.
@@ -41,7 +50,7 @@ pub trait TextBackend {
     /// The text of an `<input>` or `<textarea>`.
     type TextEditor: TTextEditor<Context = Self::TextContext>;
     /// An inline formatting context.
-    type TextLayout: TTextLayout;
+    type TextLayout: TTextLayout<Context = Self::TextContext>;
     /// An outside list marker.
     type MarkerLayout: TMarkerLayout<Context = Self::TextContext>;
 }
