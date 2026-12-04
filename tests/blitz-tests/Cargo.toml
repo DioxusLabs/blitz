@@ -10,6 +10,10 @@ edition.workspace = true
 autotests = false
 rust-version.workspace = true
 
+[features]
+default = ["parley"]
+parley = ["blitz-paint/parley", "blitz-test-harness/parley"]
+
 [dev-dependencies]
 # Blitz dependencies
 blitz-test-harness = { workspace = true }

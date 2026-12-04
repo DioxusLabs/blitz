@@ -29,7 +29,8 @@
 //  - `tracing`: Enables tracing support.
 
 pub const DEFAULT_CSS: &str = include_str!("../assets/default.css");
-pub const BULLET_FONT: &[u8] = include_bytes!("../assets/moz-bullet-font.otf");
+#[cfg(feature = "parley")]
+pub use text::parley::BULLET_FONT;
 
 /// The DOM implementation.
 ///
@@ -124,4 +125,6 @@ pub use style::stylist::RegisterCustomPropertyResult;
 pub type SelectorList = selectors::SelectorList<style::selector_parser::SelectorImpl>;
 pub use events::{EventDriver, EventHandler, NoopEventHandler};
 pub use html::{DummyHtmlParserProvider, HtmlParserProvider};
-pub use util::{Point, decode_font_bytes};
+#[cfg(feature = "parley")]
+pub use text::parley::decode_font_bytes;
+pub use util::Point;

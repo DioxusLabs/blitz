@@ -19,43 +19,91 @@
 //!
 //! Painting is the renderer's part: blitz-paint paints the backend's types in a module of its own.
 
-mod context;
-mod editing;
-mod fonts;
 mod layout;
-mod marker;
 
-pub use parlance;
-
-pub use context::{TFontContext, TTextContext, build_single_font_ctx};
-pub use editing::{Edit, EditorMetrics, Motion, TTextEditor, TextInputDriver};
-pub use fonts::{FaceDescriptors, FontFaceOverrides};
-pub(crate) use layout::DeviceExclusions;
-#[cfg_attr(feature = "floats", allow(unused_imports))]
-pub(crate) use layout::NoLineExclusions;
-pub use layout::{
-    BoxMeasure, ContentWidths, FloatClear, FloatRequest, FloatSide, InlineBoxKind, InlineBuilder,
+pub use blitz_text::{
+    BoxMeasure, ContentWidths, Edit, EditorMetrics, FaceDescriptors, FloatClear, FloatRequest,
+    FloatSide, FontFaceOverrides, Glyph, GlyphRun, GlyphRunMetrics, InlineBoxKind, InlineBuilder,
     InlineContent, InlineContentSource, InlineTextHit, LineExclusions, LineSlot, LinesExtent,
-    PlacedFloat, Placement, SlotSearch, SpanKind, TTextLayout, TextLayout, TextOffsetMap,
+    Marker, Motion, NoLineExclusions, PlacedFloat, Placement, SlotSearch, SpanKind, TFontContext,
+    TMarkerLayout, TTextContext, TTextEditor, TTextLayout, TextBackend, TextLine, parlance,
 };
-pub use layout::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
-pub use marker::{Marker, TMarkerLayout};
+pub use layout::TextLayout;
 
-/// A text backend: the types it lays out and edits text with.
-pub trait TextBackend {
-    /// The fonts documents lay out text with. Clones share their fonts.
-    type FontContext: TFontContext;
-    /// What a document keeps for its text.
-    type TextContext: TTextContext<FontContext = Self::FontContext>;
-    /// The text of an `<input>` or `<textarea>`.
-    type TextEditor: TTextEditor<Context = Self::TextContext>;
-    /// An inline formatting context.
-    type TextLayout: TTextLayout<Context = Self::TextContext>;
-    /// An outside list marker.
-    type MarkerLayout: TMarkerLayout<Context = Self::TextContext>;
+/// An `<input>` or `<textarea>`'s editor with the document's text context, handed to
+/// [`BaseDocument::with_text_input`](crate::BaseDocument::with_text_input).
+pub type TextInputDriver<'a> = blitz_text::TextInputDriver<'a, backend::TextEditor>;
+
+/// Fonts with only the fonts in `font_data`, which every generic family resolves to, and no
+/// platform fonts: the standard setup for WASM, where browsers do not expose them. WOFF and WOFF2
+/// are decoded.
+pub fn build_single_font_ctx(font_data: &[u8]) -> backend::FontContext {
+    backend::FontContext::with_single_font(font_data)
 }
 
-pub mod parley;
+/// The Parley text backend.
+#[cfg(feature = "parley")]
+pub use blitz_text_parley as parley;
 
 /// The text backend in use.
+#[cfg(feature = "parley")]
 pub use self::parley as backend;
+
+#[cfg(not(feature = "parley"))]
+compile_error!("blitz-dom needs a text backend: enable its `parley` feature");
+
+#[cfg(test)]
+mod tests {
+    use style::stylesheets::{CssRule, Origin, StylesheetInDocument as _};
+
+    use super::parlance::{FontStyle, FontWeight};
+
+    use super::FaceDescriptors;
+    use crate::{BaseDocument, DocumentConfig};
+
+    /// The descriptors of an `@font-face` rule with `declarations`.
+    fn face(declarations: &str) -> FaceDescriptors {
+        let doc = BaseDocument::new(DocumentConfig::default());
+        let css = format!("@font-face {{ font-family: face; {declarations} }}");
+        let sheet = doc.make_stylesheet(css, Origin::Author);
+        let guard = doc.guard.read();
+        let rules = sheet.0.contents(&guard).rules(&guard);
+        rules
+            .iter()
+            .find_map(|rule| match rule {
+                CssRule::FontFace(face) => Some(FaceDescriptors::from_rule(
+                    &face.read_with(&guard).descriptors,
+                )),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn face_weight_is_a_value_or_a_range() {
+        assert_eq!(face("").weight, None);
+        let weight = |min, max| Some((FontWeight::new(min), FontWeight::new(max)));
+        assert_eq!(face("font-weight: 700").weight, weight(700.0, 700.0));
+        assert_eq!(face("font-weight: bold").weight, weight(700.0, 700.0));
+        assert_eq!(face("font-weight: 300 600").weight, weight(300.0, 600.0));
+    }
+
+    #[test]
+    fn face_style_is_normal_italic_or_oblique() {
+        let style = |style| Some((style, style));
+        assert_eq!(face("").style, None);
+        assert_eq!(face("font-style: normal").style, style(FontStyle::Normal));
+        assert_eq!(face("font-style: italic").style, style(FontStyle::Italic));
+        assert_eq!(
+            face("font-style: oblique").style,
+            style(FontStyle::Oblique(Some(14.0)))
+        );
+        assert_eq!(
+            face("font-style: oblique 10deg 20deg").style,
+            Some((
+                FontStyle::Oblique(Some(10.0)),
+                FontStyle::Oblique(Some(20.0))
+            ))
+        );
+    }
+}

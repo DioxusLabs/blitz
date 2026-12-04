@@ -32,7 +32,7 @@ pub struct FaceDescriptors {
 
 impl FaceDescriptors {
     /// Reads the descriptors of an `@font-face` rule.
-    pub(crate) fn from_rule(descriptors: &style::font_face::Descriptors) -> Self {
+    pub fn from_rule(descriptors: &style::font_face::Descriptors) -> Self {
         use style::font_face::FontStyleRange;
         Self {
             weight: descriptors
@@ -69,61 +69,5 @@ impl FaceDescriptors {
                     )
                 }),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use style::stylesheets::{CssRule, Origin, StylesheetInDocument as _};
-
-    use parlance::{FontStyle, FontWeight};
-
-    use super::FaceDescriptors;
-    use crate::{BaseDocument, DocumentConfig};
-
-    /// The descriptors of an `@font-face` rule with `declarations`.
-    fn face(declarations: &str) -> FaceDescriptors {
-        let doc = BaseDocument::new(DocumentConfig::default());
-        let css = format!("@font-face {{ font-family: face; {declarations} }}");
-        let sheet = doc.make_stylesheet(css, Origin::Author);
-        let guard = doc.guard.read();
-        let rules = sheet.0.contents(&guard).rules(&guard);
-        rules
-            .iter()
-            .find_map(|rule| match rule {
-                CssRule::FontFace(face) => Some(FaceDescriptors::from_rule(
-                    &face.read_with(&guard).descriptors,
-                )),
-                _ => None,
-            })
-            .unwrap()
-    }
-
-    #[test]
-    fn face_weight_is_a_value_or_a_range() {
-        assert_eq!(face("").weight, None);
-        let weight = |min, max| Some((FontWeight::new(min), FontWeight::new(max)));
-        assert_eq!(face("font-weight: 700").weight, weight(700.0, 700.0));
-        assert_eq!(face("font-weight: bold").weight, weight(700.0, 700.0));
-        assert_eq!(face("font-weight: 300 600").weight, weight(300.0, 600.0));
-    }
-
-    #[test]
-    fn face_style_is_normal_italic_or_oblique() {
-        let style = |style| Some((style, style));
-        assert_eq!(face("").style, None);
-        assert_eq!(face("font-style: normal").style, style(FontStyle::Normal));
-        assert_eq!(face("font-style: italic").style, style(FontStyle::Italic));
-        assert_eq!(
-            face("font-style: oblique").style,
-            style(FontStyle::Oblique(Some(14.0)))
-        );
-        assert_eq!(
-            face("font-style: oblique 10deg 20deg").style,
-            Some((
-                FontStyle::Oblique(Some(10.0)),
-                FontStyle::Oblique(Some(20.0))
-            ))
-        );
     }
 }

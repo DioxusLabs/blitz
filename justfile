@@ -11,7 +11,7 @@ fmt:
   cargo fmt --all
 
 small:
-  cargo build --profile small -p counter --no-default-features --features cpu,system-fonts
+  cargo build --profile small -p counter --no-default-features --features parley,cpu,system-fonts
 
 ## WPT test runner
 
@@ -25,7 +25,7 @@ browser-with-perf:
   cargo run --release --package browser --features log-frame-times,log-phase-times
 
 browskia:
-  cargo run -rp browser --no-default-features --features skia,cookies,cache,log-frame-times,log-phase-times
+  cargo run -rp browser --no-default-features --features parley,skia,cookies,cache,log-frame-times,log-phase-times
 
 ## Browser
 
@@ -36,28 +36,28 @@ open *ARGS:
   cargo run --release --package rdme --features log-frame-times,log-phase-times {{ARGS}}
 
 openskia *ARGS:
-  cargo run --release --package rdme --no-default-features --features skia,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,skia,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 opencpu *ARGS:
-  cargo run --release --package rdme --no-default-features --features cpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,cpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 dev *ARGS:
   cargo run --package rdme --features log-frame-times,log-phase-times {{ARGS}}
 
 cpu *ARGS:
-  cargo run --release --package rdme --no-default-features --features cpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,cpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 vello-gpu *ARGS:
-  cargo run --release --package rdme --no-default-features --features vello-gpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,vello-gpu,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 skia *ARGS:
-  cargo run --release --package rdme --no-default-features --features skia,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,skia,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 skia-pixels *ARGS:
-  cargo run --release --package rdme --no-default-features --features skia-pixels,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,skia-pixels,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 skia-softbuffer *ARGS:
-  cargo run --release --package rdme --no-default-features --features skia-softbuffer,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
+  cargo run --release --package rdme --no-default-features --features parley,skia-softbuffer,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
 
 ## 7GUIs
 
@@ -70,17 +70,17 @@ todomvc *ARGS:
   cargo run --release --package todomvc --bin todomvc_native {{ARGS}}
 
 todoskia *ARGS:
-  cargo run --release --package todomvc --bin todomvc_native {{ARGS}} --no-default-features --features skia
+  cargo run --release --package todomvc --bin todomvc_native {{ARGS}} --no-default-features --features parley,skia
 
 todoandroid *ARGS:
   export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore"
   export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
-  cargo apk run --lib --no-default-features --features skia -p todomvc
+  cargo apk run --lib --no-default-features --features parley,skia -p todomvc
 
 counterandroid *ARGS:
   export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore"
   export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
-  cargo apk run --lib --no-default-features --features skia -p counter
+  cargo apk run --lib --no-default-features --features parley,skia -p counter
 
 ## WASM
 

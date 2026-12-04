@@ -4,12 +4,21 @@ use blitz_traits::node_id::NodeId;
 use parley::FontFamily;
 use style::properties::ComputedValues;
 
-use super::super::{ParleyTextContext, TextBrush, stylo_to_parley};
 use super::build::BULLET_FONT_FAMILY;
-use crate::text::{Marker, TMarkerLayout};
+use crate::{ParleyTextContext, TextBrush, stylo_to_parley};
+use blitz_text::{Marker, TMarkerLayout};
 
 /// An outside list marker, laid out by Parley.
-pub type ParleyMarkerLayout = parley::Layout<TextBrush>;
+#[derive(Clone)]
+pub struct ParleyMarkerLayout(parley::Layout<TextBrush>);
+
+impl ParleyMarkerLayout {
+    /// The marker's Parley layout, to paint.
+    #[inline]
+    pub fn parley_layout(&self) -> &parley::Layout<TextBrush> {
+        &self.0
+    }
+}
 
 impl TMarkerLayout for ParleyMarkerLayout {
     type Context = ParleyTextContext;
@@ -50,6 +59,6 @@ impl TMarkerLayout for ParleyMarkerLayout {
         let mut layout = builder.build().0;
         let width = layout.calculate_content_widths().max;
         layout.break_all_lines(Some(width));
-        layout
+        Self(layout)
     }
 }

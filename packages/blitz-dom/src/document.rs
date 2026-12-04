@@ -2880,10 +2880,10 @@ impl BaseDocument {
             .element_data_mut()
             .and_then(|el| el.text_input_data_mut())
         {
-            cb(TextInputDriver {
-                editor: &mut text_input.editor,
-                cx: &mut self.text_ctx,
-            })
+            cb(TextInputDriver::new(
+                &mut text_input.editor,
+                &mut self.text_ctx,
+            ))
         }
     }
 

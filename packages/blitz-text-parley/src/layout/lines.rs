@@ -14,15 +14,15 @@ use stylo_taffy::CopyStyleGetters;
 #[cfg(feature = "floats")]
 use parley::{BreakerState, LineBreakData, YieldData};
 
-#[cfg(feature = "parallel-construct")]
-use super::super::TextBrush;
-use super::super::stylo_to_parley;
 use super::{InlineLayoutBoxKind, ParleyTextLayout};
-use crate::text::{
+#[cfg(feature = "parallel-construct")]
+use crate::TextBrush;
+use crate::stylo_to_parley;
+use blitz_text::{
     BoxMeasure, ContentWidths, FloatClear, FloatSide, LineExclusions, LinesExtent, Placement,
 };
 #[cfg(feature = "floats")]
-use crate::text::{FloatRequest, LineSlot, SlotSearch};
+use blitz_text::{FloatRequest, LineSlot, SlotSearch};
 
 // FIXME: static thread_local FontCtx isn't necessarily correct in multi-document context.
 // Should use thread_local crate with ThreadLocal value store in the Document.

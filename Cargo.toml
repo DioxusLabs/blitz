@@ -7,6 +7,8 @@ members = [
     "packages/blitz-html",
     "packages/blitz-net",
     "packages/blitz-paint",
+    "packages/blitz-text",
+    "packages/blitz-text-parley",
     "packages/blitz-vibey-script",
     "packages/blitz-shell",
     "packages/blitz-vibey-cdp-server",
@@ -51,6 +53,8 @@ blitz-vibey-script = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey
 blitz-shell = { version = "=0.3.0-beta.6", path = "./packages/blitz-shell", default-features = false }
 blitz-vibey-cdp-server = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-cdp-server", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.6", path = "./packages/blitz-traits", default-features = false }
+blitz-text = { version = "=0.3.0-beta.6", path = "./packages/blitz-text", default-features = false }
+blitz-text-parley = { version = "=0.3.0-beta.6", path = "./packages/blitz-text-parley", default-features = false }
 stylo_taffy = { version = "=0.3.0-beta.6", path = "./packages/stylo_taffy", default-features = false }
 parley_web = { version = "0.1.0", path = "./packages/parley_web", default-features = false }
 dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
@@ -260,6 +264,9 @@ rust-version = "1.96.0"
 publish = false
 
 [features]
+# The text backend, which is Parley: on by default, and required.
+default = ["parley"]
+parley = ["dioxus-native/parley"]
 log-times = ["log-frame-times", "log-phase-times"]
 log-frame-times = ["dioxus-native/log-frame-times"]
 log-phase-times = ["dioxus-native/log-phase-times"]

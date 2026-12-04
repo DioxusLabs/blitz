@@ -10,6 +10,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
+# The text backend, which is Parley: on by default, and required.
+default = ["parley"]
+parley = ["blitz-dom/parley"]
 accessibility = ["blitz-dom/accessibility"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 

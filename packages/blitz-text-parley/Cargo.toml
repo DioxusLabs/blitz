@@ -1,0 +1,40 @@
+[package]
+name = "blitz-text-parley"
+description = "Parley text backend for Blitz"
+documentation = "https://docs.rs/blitz-text-parley"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["system-fonts"]
+system-fonts = ["parley/system"]
+# complex-scripts: enable dictionary-based line-breaking
+complex-scripts = ["parley/complex-scripts"]
+# text-transform-icu: language-aware, Unicode-complete case mapping for `text-transform`
+text-transform-icu = ["parley_web/text-transform-icu"]
+# WOFF and WOFF2 decoding
+woff = ["dep:wuff"]
+floats = ["taffy/float_layout", "stylo_taffy/floats"]
+parallel-construct = ["dep:thread_local"]
+tracing = ["dep:tracing"]
+
+[dependencies]
+blitz-text = { workspace = true }
+blitz-traits = { workspace = true }
+stylo_taffy = { workspace = true, features = ["default"] }
+parlance = { workspace = true }
+parley = { workspace = true }
+parley_web = { workspace = true }
+skrifa = { workspace = true }
+style = { workspace = true }
+app_units = { workspace = true }
+taffy = { workspace = true }
+kurbo = { workspace = true }
+rayon = { workspace = true }
+wuff = { workspace = true, optional = true }
+thread_local = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }

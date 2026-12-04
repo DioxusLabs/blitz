@@ -9,9 +9,9 @@ use parley_web::{CaseTransform, TextTransformer, WhiteSpace, WhiteSpaceCollapser
 use style::properties::ComputedValues;
 use stylo_taffy::CopyStyleGetters;
 
-use super::super::{TextBrush, stylo_to_parley};
 use super::{InlineLayoutBox, InlineLayoutBoxKind, ParleyTextLayout};
-use crate::text::{InlineBoxKind, InlineBuilder, InlineContentSource, Marker, SpanKind};
+use crate::{TextBrush, stylo_to_parley};
+use blitz_text::{InlineBoxKind, InlineBuilder, InlineContentSource, Marker, SpanKind};
 
 /// The families a list marker's bullet is set in.
 pub(super) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";

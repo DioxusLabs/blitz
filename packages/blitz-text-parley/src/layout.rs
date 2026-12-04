@@ -18,14 +18,13 @@ use std::cell::RefCell;
 #[cfg(feature = "parallel-construct")]
 use parley::LayoutContext;
 
-use super::ParleyTextContext;
-use super::TextBrush;
-use crate::text::{
+use crate::ParleyTextContext;
+use crate::{TextBrush, TextOffsetMap};
+use blitz_text::{
     BoxMeasure, ContentWidths, DeviceExclusions, FloatClear, FloatSide, InlineContent,
     InlineContentSource, InlineTextHit, LineExclusions, LinesExtent, Placement, TTextLayout,
-    TextOffsetMap,
 };
-use crate::text::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
+use blitz_text::{Glyph, GlyphRun, GlyphRunMetrics, TextLine};
 #[cfg(feature = "parallel-construct")]
 use lines::{LAYOUT_CTX, TEXT_TRANSFORMER};
 pub use marker::ParleyMarkerLayout;

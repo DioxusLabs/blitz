@@ -1,0 +1,18 @@
+[package]
+name = "blitz-text"
+description = "The text backend interface Blitz lays out, edits and reads back text through"
+documentation = "https://docs.rs/blitz-text"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blitz-traits = { workspace = true }
+style = { workspace = true }
+taffy = { workspace = true }
+kurbo = { workspace = true }
+linebender_resource_handle = { workspace = true }
+parlance = { workspace = true }

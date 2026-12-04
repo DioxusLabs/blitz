@@ -29,6 +29,4 @@ pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
 pub use stylo_data::ComputedStyleRef;
 #[cfg(feature = "svg")]
 pub use svg::{SvgImageData, SvgIntrinsicDimensions};
-pub use text::{
-    GeneratedTextInputEvent, InlineContent, InlineTextHit, TextInputData, TextLayout, TextOffsetMap,
-};
+pub use text::{GeneratedTextInputEvent, InlineContent, InlineTextHit, TextInputData, TextLayout};

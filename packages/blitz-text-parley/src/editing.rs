@@ -9,8 +9,8 @@ use parley::{PlainEditor, PlainEditorDriver, StyleProperty};
 use style::properties::ComputedValues;
 use stylo_taffy::CopyStyleGetters;
 
-use super::{ParleyTextContext, TextBrush, stylo_to_parley};
-use crate::text::{Edit, EditorMetrics, Motion, TTextEditor};
+use crate::{ParleyTextContext, TextBrush, stylo_to_parley};
+use blitz_text::{Edit, EditorMetrics, Motion, TTextEditor};
 
 /// The text of an `<input>` or `<textarea>`, edited and laid out by Parley.
 #[derive(Clone)]
@@ -248,8 +248,8 @@ mod tests {
     use blitz_traits::node_id::NodeId;
 
     use super::ParleyTextEditor;
-    use crate::text::parley::ParleyTextContext;
-    use crate::text::{Edit, Motion, TTextContext as _, TTextEditor};
+    use crate::ParleyTextContext;
+    use blitz_text::{Edit, Motion, TTextContext as _, TTextEditor};
 
     fn context() -> ParleyTextContext {
         ParleyTextContext::new(Some(parley::FontContext::new().into()))

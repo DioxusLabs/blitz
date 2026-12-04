@@ -962,6 +962,8 @@ dependencies = [
  "app_units",
  "atomic_refcell",
  "bitflags 2.13.2",
+ "blitz-text",
+ "blitz-text-parley",
  "blitz-traits",
  "color",
  "cssparser",
@@ -975,14 +977,11 @@ dependencies = [
  "linebender_resource_handle",
  "markup5ever",
  "objc2 0.6.5",
- "parlance",
- "parley",
  "parley_web",
  "percent-encoding",
  "png 0.18.1",
  "rayon",
  "selectors",
- "skrifa",
  "slotmap",
  "smallvec",
  "stylo",
@@ -993,7 +992,6 @@ dependencies = [
  "svgtypes",
  "taffy",
  "thin-vec",
- "thread_local",
  "tracing",
  "url",
  "usvg",
@@ -1070,6 +1068,7 @@ dependencies = [
  "anyrender",
  "anyrender_svg",
  "blitz-dom",
+ "blitz-text-parley",
  "blitz-traits",
  "bytemuck",
  "color",
@@ -1144,6 +1143,39 @@ dependencies = [
  "taffy",
  "test-that",
  "usvg",
+]
+
+[[package]]
+name = "blitz-text"
+version = "0.3.0-beta.6"
+dependencies = [
+ "blitz-traits",
+ "kurbo",
+ "linebender_resource_handle",
+ "parlance",
+ "stylo",
+ "taffy",
+]
+
+[[package]]
+name = "blitz-text-parley"
+version = "0.3.0-beta.6"
+dependencies = [
+ "app_units",
+ "blitz-text",
+ "blitz-traits",
+ "kurbo",
+ "parlance",
+ "parley",
+ "parley_web",
+ "rayon",
+ "skrifa",
+ "stylo",
+ "stylo_taffy",
+ "taffy",
+ "thread_local",
+ "tracing",
+ "wuff",
 ]
 
 [[package]]
