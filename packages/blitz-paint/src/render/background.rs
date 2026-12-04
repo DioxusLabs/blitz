@@ -576,6 +576,20 @@ impl ElementCx<'_, '_> {
                 y: y.translate,
             });
         let tile_rect = Rect::new(0.0, 0.0, x.rect_len, y.rect_len);
+        let tiles_in_brush = |repeat| {
+            matches!(
+                repeat,
+                BackgroundRepeatKeyword::Repeat | BackgroundRepeatKeyword::Round
+            )
+        };
+        // Keep the sampler symmetric when a brush must tile: some backends
+        // only support one extend mode for both axes.
+        let extend = if tiles_in_brush(*repeat_x) || tiles_in_brush(*repeat_y) {
+            peniko::Extend::Repeat
+        } else {
+            peniko::Extend::Pad
+        };
+        let brush = to_peniko_image(image_data, quality).with_extend(extend);
 
         for hc in 0..y.count {
             for wc in 0..x.count {
@@ -587,7 +601,7 @@ impl ElementCx<'_, '_> {
                 scene.fill(
                     peniko::Fill::NonZero,
                     transform,
-                    to_peniko_image(image_data, quality).as_ref(),
+                    brush.as_ref(),
                     None,
                     &tile_rect,
                     AntiAliasing::Enabled,
