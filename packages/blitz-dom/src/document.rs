@@ -170,29 +170,23 @@ pub trait Document: Any + 'static {
     fn resolve_and_settle(&mut self, now: Timestamp, waker: Option<&Waker>) {
         const MAX_SETTLE_PASSES: usize = 3;
 
-        for pass in 0..=MAX_SETTLE_PASSES {
-            let has_pending_events = {
-                let mut inner = self.inner_mut();
-                if pass == 0 {
-                    inner.resolve_frame(now);
-                } else {
-                    inner.reresolve_within_frame();
-                }
-                inner.has_pending_events()
-            };
-            // Settled: resolving queued no events
-            if !has_pending_events {
-                break;
-            }
-            if pass == MAX_SETTLE_PASSES {
+        let mut has_pending_events = {
+            let mut inner = self.inner_mut();
+            inner.resolve_frame(now);
+            inner.has_pending_events()
+        };
+
+        let mut settle_passes = 0;
+        while has_pending_events {
+            if settle_passes == MAX_SETTLE_PASSES {
                 if let Some(waker) = waker {
                     waker.wake_by_ref();
                 }
                 break;
             }
 
-            // Dispatch the queued events, then loop to resolve again: their handlers and
-            // default actions may have changed the document, even if `poll` returns false.
+            // Dispatch the queued events, then resolve again: their handlers and default
+            // actions may have changed the document, even if `poll` returns false.
             let changed = self.poll(waker.map(TaskContext::from_waker));
 
             // The exception is a `poll` that left the events in the queue and changed
@@ -202,6 +196,13 @@ pub trait Document: Any + 'static {
             if events_not_dispatched {
                 break;
             }
+
+            has_pending_events = {
+                let mut inner = self.inner_mut();
+                inner.reresolve_within_frame();
+                inner.has_pending_events()
+            };
+            settle_passes += 1;
         }
     }
 
