@@ -258,7 +258,9 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         self.doc = new_doc;
 
+        let now = self.now();
         let mut inner = self.doc.inner_mut();
+        inner.adopt_time_origin(now);
         inner.set_viewport(viewport);
         inner.set_shell_provider(shell_provider);
         drop(inner);

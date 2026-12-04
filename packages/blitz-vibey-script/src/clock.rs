@@ -42,10 +42,9 @@ impl ScriptClock {
         }
     }
 
-    /// Switch to virtual mode. Time stops at the current time and only
-    /// advances via [`advance_to`](Self::advance_to).
-    pub fn make_virtual(&self) {
-        let now = self.now();
+    /// Switch to virtual mode. Time is set to `now` and only advances via
+    /// [`advance_to`](Self::advance_to).
+    pub fn make_virtual(&self, now: Timestamp) {
         let mut mode = self.inner.borrow_mut();
         if matches!(*mode, ClockMode::Real { .. }) {
             *mode = ClockMode::Virtual { now };
