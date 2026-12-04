@@ -19,25 +19,32 @@ pub(crate) struct ScriptClock {
 }
 
 enum ClockMode {
-    Real { origin: Instant },
+    Real { origin: Instant, base: Timestamp },
     Virtual { now: Timestamp },
 }
 
 impl Default for ScriptClock {
     fn default() -> Self {
-        Self {
-            inner: Rc::new(RefCell::new(ClockMode::Real {
-                origin: Instant::now(),
-            })),
-        }
+        Self::new(Timestamp::ZERO)
     }
 }
 
 impl ScriptClock {
+    /// A real-mode clock which reads `start` now, and advances with the system's
+    /// monotonic clock
+    pub fn new(start: Timestamp) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(ClockMode::Real {
+                origin: Instant::now(),
+                base: start,
+            })),
+        }
+    }
+
     /// The current time according to this clock
     pub fn now(&self) -> Timestamp {
         match *self.inner.borrow() {
-            ClockMode::Real { origin } => Timestamp::from_duration(origin.elapsed()),
+            ClockMode::Real { origin, base } => base + origin.elapsed(),
             ClockMode::Virtual { now } => now,
         }
     }
