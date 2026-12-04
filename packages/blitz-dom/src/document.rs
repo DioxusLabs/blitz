@@ -284,8 +284,6 @@ pub struct BaseDocument {
     pub(crate) time_origin: Timestamp,
     /// The time of the current frame, set by [`resolve_frame`](Self::resolve_frame)
     pub(crate) frame_time: Timestamp,
-    /// Whether [`resolve_frame`](Self::resolve_frame) has been called yet
-    pub(crate) frame_started: bool,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -562,7 +560,6 @@ impl BaseDocument {
             incremental_layout: config.incremental.unwrap_or(true),
             time_origin: config.time_origin,
             frame_time: config.time_origin,
-            frame_started: false,
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -1050,7 +1047,8 @@ impl BaseDocument {
         self.sub_document_nodes.iter().copied().collect()
     }
 
-    pub fn set_sub_document(&mut self, node_id: NodeId, sub_document: Box<dyn Document>) {
+    pub fn set_sub_document(&mut self, node_id: NodeId, mut sub_document: Box<dyn Document>) {
+        sub_document.inner_mut().rebase_clock(self.frame_time);
         self.nodes[node_id]
             .element_data_mut()
             .unwrap()
@@ -2595,16 +2593,16 @@ impl BaseDocument {
         self.time_origin
     }
 
-    /// Move the document's time origin to `origin` if it hasn't resolved a frame yet.
+    /// Move the document onto another clock whose current time is `now`, keeping the time
+    /// elapsed on the document's timeline.
     ///
-    /// For documents created before being attached to an embedder whose clock is already
-    /// running (e.g. a page loaded into a browser tab), so that animations started before
-    /// the first frame aren't fast-forwarded by the embedder's uptime.
-    pub fn adopt_time_origin(&mut self, origin: Timestamp) {
-        if !self.frame_started {
-            self.time_origin = origin;
-            self.frame_time = origin;
-        }
+    /// For documents which join an embedder whose clock is already running (e.g. a page
+    /// loaded into a browser tab, or a replacement document), so that animations started
+    /// before they joined aren't fast-forwarded by the embedder's uptime.
+    pub fn rebase_clock(&mut self, now: Timestamp) {
+        let elapsed = self.frame_time - self.time_origin;
+        self.time_origin = Timestamp::from_duration(now.since_origin().saturating_sub(elapsed));
+        self.frame_time = now;
     }
 
     /// The current time of the document's animation timeline, in seconds

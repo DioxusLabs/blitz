@@ -260,7 +260,7 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         let now = self.now();
         let mut inner = self.doc.inner_mut();
-        inner.adopt_time_origin(now);
+        inner.rebase_clock(now);
         inner.set_viewport(viewport);
         inner.set_shell_provider(shell_provider);
         drop(inner);
