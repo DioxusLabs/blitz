@@ -76,7 +76,7 @@ fn scroller_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 

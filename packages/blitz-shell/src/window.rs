@@ -309,8 +309,7 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         let (width, height) = {
             let mut inner = self.doc.inner_mut();
-            inner.begin_frame(now);
-            inner.resolve();
+            inner.resolve_frame(now);
             inner.viewport().window_size
         };
 
@@ -350,8 +349,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         // resume could be at a stale size by the time we get here.
         self.waker = Some(create_waker(&self.proxy, window_id));
         let now = self.now();
-        self.doc.inner_mut().begin_frame(now);
-        self.doc.resolve_and_settle(self.waker.as_ref());
+        self.doc.resolve_and_settle(now, self.waker.as_ref());
         let mut inner = self.doc.inner_mut();
         let (width, height) = inner.viewport().window_size;
         let scale = inner.viewport().scale_f64();
@@ -426,8 +424,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         let now = self.now();
         let is_visible = self.is_visible;
 
-        self.doc.inner_mut().begin_frame(now);
-        self.doc.resolve_and_settle(self.waker.as_ref());
+        self.doc.resolve_and_settle(now, self.waker.as_ref());
 
         let mut inner = self.doc.inner_mut();
 

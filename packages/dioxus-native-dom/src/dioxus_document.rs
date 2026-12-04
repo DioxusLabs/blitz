@@ -738,7 +738,7 @@ mod tests {
         let mut doc = DioxusDocument::new(VirtualDom::new(app), config);
         doc.initial_build();
         poll_until_idle(&mut doc);
-        doc.inner.borrow_mut().resolve();
+        doc.inner.borrow_mut().reresolve_within_frame();
 
         assert!(doc.inner.borrow().get_focussed_node_id().is_some());
         assert!(shell_provider.0.load(Ordering::SeqCst));

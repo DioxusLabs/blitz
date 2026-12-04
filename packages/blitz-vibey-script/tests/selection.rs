@@ -311,7 +311,7 @@ fn retains_dom_endpoints_when_anonymous_inline_roots_are_rebuilt() {
     let mut doc =
         ScriptDocument::from_html("<div id='test'>h<p>x</p>y</div>", DocumentConfig::default());
     doc.eval("const s = getSelection(); s.setBaseAndExtent(test.firstChild, 0, test.firstChild, 1); test.style.textTransform = 'math-auto';");
-    doc.inner_mut().resolve();
+    doc.inner_mut().reresolve_within_frame();
     doc.eval("__blitz_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), ["ℎ"]);

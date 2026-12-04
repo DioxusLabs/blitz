@@ -24,7 +24,7 @@ fn doc_for(css: &str, scale: f32) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 

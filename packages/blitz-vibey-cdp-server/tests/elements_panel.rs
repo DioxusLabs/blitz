@@ -30,7 +30,7 @@ impl DocumentProvider for SingleDocProvider {
         if id == self.0.id() {
             // Re-resolve styles/layout before each access, as the shell's
             // event loop does between commands (after a mutation's redraw)
-            self.0.resolve();
+            self.0.reresolve_within_frame();
             cb(&mut self.0);
         }
     }
@@ -113,7 +113,7 @@ fn elements_panel_session() {
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 
@@ -177,7 +177,7 @@ fn subtree_depth() {
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 
@@ -298,7 +298,7 @@ fn unknown_target_id_errors() {
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 
@@ -401,7 +401,7 @@ fn connection_close_clears_devtools_state() {
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 
@@ -1307,7 +1307,7 @@ fn run_structural_session(html: &str, client: impl FnOnce(std::net::SocketAddr, 
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 
@@ -1640,7 +1640,7 @@ fn run_mutation_session(
         },
     )
     .into();
-    doc.resolve();
+    doc.reresolve_within_frame();
     let mut provider = SingleDocProvider(doc);
     let doc_id = provider.0.id();
 

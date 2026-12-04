@@ -28,7 +28,7 @@ fn make_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve();
+    doc.reresolve_within_frame();
     doc
 }
 
@@ -139,7 +139,7 @@ fn offset_sizes_use_unrounded_border_box() {
                 ..Default::default()
             },
         );
-        doc.resolve();
+        doc.reresolve_within_frame();
         let box_id = node(&doc, "#box");
         let rect = doc.offset_rect(box_id).unwrap();
         assert_eq!(rect.width, 12.5, "{writing_mode}");
