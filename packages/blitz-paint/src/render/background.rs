@@ -575,29 +575,40 @@ impl ElementCx<'_, '_> {
                 x: x.translate,
                 y: y.translate,
             });
-        let tile_rect = Rect::new(0.0, 0.0, x.rect_len, y.rect_len);
-        // Keep the sampler symmetric when a brush must tile: some backends
-        // only support one extend mode for both axes.
-        let extend = if x.rect_len > image_width || y.rect_len > image_height {
+        let repeats = x.rect_len > image_width || y.rect_len > image_height;
+        let [sx, skew_y, skew_x, sy, tx, ty] = transform.as_coeffs();
+        let columns = (x.rect_len / image_width).ceil() as u32;
+        let rows = (y.rect_len / image_height).ceil() as u32;
+        let is_pixel_aligned = |value: f64| (value - value.round()).abs() < 1e-6;
+        // Split only at device-pixel boundaries to avoid antialiasing seams.
+        // Cap the draw count so dense patterns still use brush repetition.
+        let split_repeats = repeats
+            && skew_x == 0.0
+            && skew_y == 0.0
+            && (columns <= 1 || (is_pixel_aligned(tx) && is_pixel_aligned(sx * image_width)))
+            && (rows <= 1 || (is_pixel_aligned(ty) && is_pixel_aligned(sy * image_height)))
+            && columns
+                .saturating_mul(rows)
+                .saturating_mul(x.count)
+                .saturating_mul(y.count)
+                <= MAX_EXPLICIT_RASTER_TILES;
+        let extend = if repeats && !split_repeats {
             peniko::Extend::Repeat
         } else {
             peniko::Extend::Pad
         };
         let brush = to_peniko_image(image_data, quality).with_extend(extend);
 
-        for hc in 0..y.count {
-            for wc in 0..x.count {
-                let transform = transform.then_translate(Vec2 {
-                    x: wc as f64 * x.stride,
-                    y: hc as f64 * y.stride,
-                });
+        for (dy, height) in y.raster_tiles(image_height, sy, split_repeats) {
+            for (dx, width) in x.raster_tiles(image_width, sx, split_repeats) {
+                let transform = transform.then_translate(Vec2::new(dx, dy));
 
                 scene.fill(
                     peniko::Fill::NonZero,
                     transform,
                     brush.as_ref(),
                     None,
-                    &tile_rect,
+                    &Rect::new(0.0, 0.0, width, height),
                     AntiAliasing::Enabled,
                 );
             }
@@ -901,6 +912,32 @@ struct AxisTiling {
     /// Stride (in device pixels) between the starts of consecutive tiles
     stride: f64,
 }
+
+impl AxisTiling {
+    fn raster_tiles(
+        &self,
+        image_len: f64,
+        scale: f64,
+        split_repeats: bool,
+    ) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let split = split_repeats && self.rect_len > image_len;
+        let (count, stride) = if split {
+            ((self.rect_len / image_len).ceil() as u32, image_len * scale)
+        } else {
+            (self.count, self.stride)
+        };
+        (0..count).map(move |index| {
+            let length = if split {
+                (self.rect_len - index as f64 * image_len).min(image_len)
+            } else {
+                self.rect_len
+            };
+            (index as f64 * stride, length)
+        })
+    }
+}
+
+const MAX_EXPLICIT_RASTER_TILES: u32 = 64;
 
 /// Per-axis placement and tiling for a raster image layer. `Repeat`/`Round`
 /// produce a single fill covering the whole positioning area (relying on the
