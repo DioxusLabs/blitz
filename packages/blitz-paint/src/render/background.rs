@@ -576,15 +576,9 @@ impl ElementCx<'_, '_> {
                 y: y.translate,
             });
         let tile_rect = Rect::new(0.0, 0.0, x.rect_len, y.rect_len);
-        let tiles_in_brush = |repeat| {
-            matches!(
-                repeat,
-                BackgroundRepeatKeyword::Repeat | BackgroundRepeatKeyword::Round
-            )
-        };
         // Keep the sampler symmetric when a brush must tile: some backends
         // only support one extend mode for both axes.
-        let extend = if tiles_in_brush(*repeat_x) || tiles_in_brush(*repeat_y) {
+        let extend = if x.rect_len > image_width || y.rect_len > image_height {
             peniko::Extend::Repeat
         } else {
             peniko::Extend::Pad
