@@ -61,6 +61,7 @@ impl BaseDocument {
         }
 
         self.resolve_scroll_animation();
+        self.wheel_gesture.resolve_end(current_time_for_animations);
 
         // Drop scrollbar-activity entries whose fade-out has finished (also
         // sheds entries for removed nodes).
