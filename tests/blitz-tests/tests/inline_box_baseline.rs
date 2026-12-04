@@ -20,7 +20,7 @@ fn layout_doc(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
     doc
 }
 

@@ -32,7 +32,7 @@ fn doc_scaled(html: &str, scale: f32) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -65,7 +65,7 @@ fn click(doc: &mut HtmlDocument, x: f32, y: f32) {
     let event = pointer_event(x, y);
     doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
     doc.handle_ui_event(UiEvent::PointerUp(event));
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
 }
 
 fn is_open(doc: &HtmlDocument, selector: &str) -> bool {

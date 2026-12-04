@@ -19,7 +19,7 @@ fn resolve_does_not_panic_after_removing_animated_node() {
     "#;
 
     let mut doc = HtmlDocument::from_html(html, DocumentConfig::default());
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
 
     let pulse_id = doc.get_element_by_id("pulse-node");
     if let Some(id) = pulse_id {
@@ -53,7 +53,7 @@ fn fill_mode_forwards_survives_restyle() {
             .clone_opacity()
     };
 
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
     doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(1.0)));
     doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(2.0)));
     assert_eq!(opacity(&doc), 1.0);

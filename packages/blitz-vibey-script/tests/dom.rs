@@ -345,7 +345,7 @@ fn checkbox_click_fires_input_and_change_events() {
 
     // Resolve style/layout: this constructs the checkbox's internal state
     // (as would happen before rendering in a windowed application)
-    doc.inner_mut().reresolve_within_frame();
+    doc.inner_mut().resolve_at_time_origin();
 
     let click_event = {
         let inner = doc.inner();

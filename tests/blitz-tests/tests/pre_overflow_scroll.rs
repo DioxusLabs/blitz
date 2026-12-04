@@ -23,7 +23,7 @@ fn wide_pre_makes_scroller_scrollable() {
             ..Default::default()
         },
     );
-    doc.reresolve_within_frame();
+    doc.resolve_at_time_origin();
 
     let pre_id = doc.query_selector("#pre").unwrap().expect("#pre");
     let pre_layout = doc.get_node(pre_id).unwrap().final_layout();
