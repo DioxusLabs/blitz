@@ -161,6 +161,7 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
     #[cfg(feature = "net")]
     #[cfg(not(target_arch = "wasm32"))]
     let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
