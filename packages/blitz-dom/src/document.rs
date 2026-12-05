@@ -318,6 +318,8 @@ pub struct BaseDocument {
     /// This is never a layout-generated (anonymous) node, so it remains valid
     /// across box-tree reconstruction.
     pub(crate) hover_node_id: Option<NodeId>,
+    /// The node for which hover boundary DOM events were last dispatched (if any).
+    pub(crate) dispatched_hover_node_id: Option<NodeId>,
     /// The node an ongoing drag is over (if any). In a parent document this is the
     /// sub-document's node while the drag is over a sub-document.
     pub(crate) drag_target_node_id: Option<NodeId>,
@@ -563,6 +565,7 @@ impl BaseDocument {
             text_transformer: TextTransformer::default(),
 
             hover_node_id: None,
+            dispatched_hover_node_id: None,
             drag_target_node_id: None,
             hover_hit_node_id: None,
             hover_node_is_text: false,
@@ -1188,6 +1191,9 @@ impl BaseDocument {
         if self.hover_node_id == Some(node_id) {
             self.hover_node_id = self.nearest_surviving_element_ancestor(node_id);
             self.hover_node_is_text = false;
+        }
+        if self.dispatched_hover_node_id == Some(node_id) {
+            self.dispatched_hover_node_id = self.nearest_surviving_element_ancestor(node_id);
         }
         if self.hover_hit_node_id == Some(node_id) {
             self.hover_hit_node_id = None;
