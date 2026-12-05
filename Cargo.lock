@@ -1136,6 +1136,7 @@ dependencies = [
  "blitz-traits",
  "cursor-icon",
  "dioxus-core",
+ "dioxus-native",
  "dioxus-native-dom",
  "dioxus-vdom",
  "keyboard-types",
