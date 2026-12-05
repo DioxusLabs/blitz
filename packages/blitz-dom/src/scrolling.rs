@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use blitz_traits::events::{BlitzScrollEvent, DomEvent, DomEventData, EventDispatchSource};
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 use style::values::computed::Overflow;
 use stylo_taffy::CopyStyleGetters;
 
@@ -106,6 +107,9 @@ pub(crate) struct ScrollRequest {
     /// Whether to abort a smooth scroll in progress. Set for user-initiated scrolls, so that
     /// an animation does not fight the user's input for the rest of its duration.
     pub(crate) interrupt_animation: bool,
+    /// The time of the input event (or frame) which caused the scroll, if any. Times the
+    /// overlay scrollbars' fade-out; `None` times it from the next frame.
+    pub(crate) timestamp: Option<Timestamp>,
 }
 
 /// State driving a fling: the scroll which continues, decelerating, after a touch pan
@@ -283,7 +287,7 @@ impl BaseDocument {
             return end != current;
         }
 
-        let has_changed = self.write_scroll_offset(target, end);
+        let has_changed = self.write_scroll_offset(target, end, request.timestamp);
         if has_changed && self.tracks_scroll_end(request.source) {
             self.track_scroll(target);
         }
@@ -419,7 +423,12 @@ impl BaseDocument {
 
     /// Write a scroll target's offset (which must already be clamped to its scrollable
     /// range), dispatching a `scroll` event and returning whether the offset changed.
-    pub(crate) fn write_scroll_offset(&mut self, target: ScrollTarget, offset: Point<f64>) -> bool {
+    fn write_scroll_offset(
+        &mut self,
+        target: ScrollTarget,
+        offset: Point<f64>,
+        timestamp: Option<Timestamp>,
+    ) -> bool {
         match self.canonical_scroll_target(target) {
             ScrollTarget::Viewport => {
                 let initial = self.viewport_scroll();
@@ -452,7 +461,7 @@ impl BaseDocument {
                 let event = self.nodes[node_id].scroll_event_data();
                 self.queue_ua_event(node_id, DomEventData::Scroll(event));
 
-                self.show_scrollbars(node_id);
+                self.show_scrollbars(node_id, timestamp);
                 self.shell_provider.request_redraw();
                 true
             }
@@ -558,6 +567,7 @@ impl BaseDocument {
             source: ScrollSource::User,
             behavior: ScrollBehavior::Instant,
             interrupt_animation: false,
+            timestamp: None,
         })
     }
 
@@ -574,14 +584,18 @@ impl BaseDocument {
             source: ScrollSource::User,
             behavior: ScrollBehavior::Instant,
             interrupt_animation: false,
+            timestamp: None,
         })
     }
 
+    /// Scroll by a user-facing delta, chaining unconsumed scroll to ancestors.
+    /// `timestamp` is the time of the input event (or frame) driving the scroll.
     pub(crate) fn scroll_chain_by(
         &mut self,
         anchor_node_id: Option<NodeId>,
         scroll_x: f64,
         scroll_y: f64,
+        timestamp: Timestamp,
     ) -> bool {
         self.scroll(ScrollRequest {
             target: anchor_node_id.map_or(ScrollTarget::Viewport, ScrollTarget::Node),
@@ -595,6 +609,7 @@ impl BaseDocument {
             // A user-initiated scroll aborts any smooth scroll in progress, so that the
             // two do not fight over the scroll offset for the rest of the animation.
             interrupt_animation: true,
+            timestamp: Some(timestamp),
         })
     }
 
@@ -712,6 +727,7 @@ impl BaseDocument {
             source: ScrollSource::Programmatic,
             behavior,
             interrupt_animation: true,
+            timestamp: None,
         });
     }
 
@@ -871,7 +887,7 @@ impl BaseDocument {
                 let dx = fling_state.x_velocity * time_diff_ms;
                 let dy = fling_state.y_velocity * time_diff_ms;
 
-                self.scroll_chain_by(Some(fling_state.target), dx, dy);
+                self.scroll_chain_by(Some(fling_state.target), dx, dy, self.frame_time());
                 if fling_state.x_velocity.abs() < 0.1 && fling_state.y_velocity.abs() < 0.1 {
                     self.scroll_animation = ScrollAnimationState::None;
                 }
@@ -888,7 +904,7 @@ impl BaseDocument {
                     x: scroll_to.start.x + (scroll_to.end.x - scroll_to.start.x) * eased,
                     y: scroll_to.start.y + (scroll_to.end.y - scroll_to.start.y) * eased,
                 };
-                if self.write_scroll_offset(scroll_to.target, target) {
+                if self.write_scroll_offset(scroll_to.target, target, Some(self.frame_time())) {
                     self.track_scroll(scroll_to.target);
                 }
 

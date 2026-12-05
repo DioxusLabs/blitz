@@ -219,7 +219,7 @@ pub(crate) fn handle_pointermove(
     let y = event.page_y();
     let buttons = event.buttons;
 
-    let mut changed = doc.set_pointer_hover_to(event.id, x, y);
+    let mut changed = doc.set_pointer_hover_to_at(event.id, x, y, Some(event.timestamp));
 
     // Check if we've moved enough to be considered a selection drag (2px threshold).
     // A captured pointer is being dragged by the application, so it doesn't select text.
@@ -278,7 +278,7 @@ pub(crate) fn handle_pointermove(
         let target = state.target;
         let (dx, dy) = state.update(time, event.screen_x(), event.screen_y());
 
-        let has_changed = doc.scroll_chain_by(Some(target), dx, dy);
+        let has_changed = doc.scroll_chain_by(Some(target), dx, dy, event.timestamp);
         return has_changed;
     }
 
@@ -298,7 +298,7 @@ pub(crate) fn handle_pointermove(
             AbsoluteAxis::Horizontal => (-delta_px * ratio, 0.0),
             AbsoluteAxis::Vertical => (0.0, -delta_px * ratio),
         };
-        let has_changed = doc.scroll_chain_by(Some(node_id), dx, dy);
+        let has_changed = doc.scroll_chain_by(Some(node_id), dx, dy, event.timestamp);
         return has_changed;
     }
 
@@ -576,7 +576,7 @@ pub(crate) fn handle_pointerup(
     // Repaint so a dragged scrollbar thumb drops its active styling, and
     // restart its fade-out delay now that the drag no longer holds it shown
     if let DragMode::ScrollbarDrag(state) = &drag_mode {
-        doc.show_scrollbars(state.scrollbar.node_id);
+        doc.show_scrollbars(state.scrollbar.node_id, Some(event.timestamp));
         doc.shell_provider.request_redraw();
     }
 
