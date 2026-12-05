@@ -1,15 +1,7 @@
 use std::sync::Arc;
 
-use blitz_dom::{DocumentConfig, LocalName, QualName, ns};
+use blitz_dom::{DocumentConfig, qual_name};
 use blitz_html::{HtmlDocument, HtmlProvider};
-
-fn qname(local: &str) -> QualName {
-    QualName {
-        prefix: None,
-        ns: ns!(html),
-        local: LocalName::from(local),
-    }
-}
 
 #[test]
 fn detached_attribute_before_insertion_resolves_with_descendant_selector() {
@@ -26,10 +18,10 @@ fn detached_attribute_before_insertion_resolves_with_descendant_selector() {
     let body_id = doc.query_selector("body").unwrap().unwrap();
     let mut mutator = doc.mutate();
 
-    let header = mutator.create_element(qname("header"), Vec::new());
-    mutator.set_attribute(header, qname("class"), "page-header");
+    let header = mutator.create_element(qual_name!("header", html), Vec::new());
+    mutator.set_attribute(header, qual_name!("class"), "page-header");
 
-    let h1 = mutator.create_element(qname("h1"), Vec::new());
+    let h1 = mutator.create_element(qual_name!("h1", html), Vec::new());
     let text = mutator.create_text_node("Title");
     mutator.append_children(h1, &[text]);
     mutator.append_children(header, &[h1]);
@@ -37,4 +29,5 @@ fn detached_attribute_before_insertion_resolves_with_descendant_selector() {
     drop(mutator);
 
     doc.resolve(0.0);
+    assert_eq!(doc.query_selector(".page-header h1").unwrap(), Some(h1));
 }
