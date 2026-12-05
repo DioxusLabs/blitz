@@ -499,6 +499,8 @@ impl LayoutPassState<'_> {
 
         // Compute size of inline boxes
         let child_inputs = taffy::tree::LayoutInput {
+            // Atomic inline measurements need baselines as well as sizes.
+            run_mode: RunMode::PerformLayout,
             known_dimensions: Size::NONE,
             available_space,
             sizing_mode: SizingMode::InherentSize,
@@ -1083,7 +1085,8 @@ impl LayoutPassState<'_> {
         // Store sizes and positions of inline boxes. Walking a line's items builds every
         // glyph run on it, so lines are only walked when there are boxes to find.
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
-        let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
+        let lines = (has_inline_boxes && inputs.run_mode == RunMode::PerformLayout)
+            .then(|| inline_layout.layout.lines());
         for line in lines.into_iter().flatten() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
