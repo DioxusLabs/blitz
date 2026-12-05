@@ -67,6 +67,7 @@ fn tab_key_event() -> BlitzKeyEvent {
         is_composing: false,
         state: KeyState::Pressed,
         text: None,
+        timestamp: Default::default(),
     }
 }
 

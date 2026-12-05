@@ -47,7 +47,7 @@ fn native_event_data_can_be_constructed_outside_the_crate() {
     let mut pointer = base
         .get_node(target)
         .unwrap()
-        .synthetic_click_event_data(Default::default());
+        .synthetic_click_event_data(Default::default(), base.frame_time());
     pointer.id = BlitzPointerId::finger(5);
 
     let wheel = WheelData::new(NativeWheelData::new(BlitzWheelEvent {
@@ -58,6 +58,7 @@ fn native_event_data_can_be_constructed_outside_the_crate() {
         buttons: Default::default(),
         mods: Default::default(),
         element: Default::default(),
+        timestamp: pointer.timestamp,
     }));
     let native_wheel = wheel.downcast::<NativeWheelData>().unwrap();
     assert_eq!(native_wheel.phase(), BlitzWheelPhase::Started);

@@ -691,7 +691,8 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                         let disabled = target_node
                             .element_data()
                             .is_some_and(|el| el.has_attr(local_name!("disabled")));
-                        let syn_event = target_node.synthetic_click_event_data(event.mods);
+                        let syn_event =
+                            target_node.synthetic_click_event_data(event.mods, event.timestamp);
                         handle_click(doc, target_node_id, &syn_event);
                         if !disabled {
                             doc.set_focus_to(target_node_id);

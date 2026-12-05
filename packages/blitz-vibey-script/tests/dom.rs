@@ -1,8 +1,10 @@
 //! Tests for the JavaScript DOM APIs exposed by blitz-vibey-script
 
+use std::time::Duration;
+
 use blitz_dom::{Document, DocumentConfig};
-use blitz_traits::events::DomEvent;
-use blitz_traits::events::EventDispatchSource;
+use blitz_traits::events::{DomEvent, EventDispatchSource};
+use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
 
@@ -177,6 +179,8 @@ fn click_event_listeners() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -185,7 +189,7 @@ fn click_event_listeners() {
             inner
                 .get_node(btn_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::empty()),
+                .synthetic_click_event(Modifiers::empty(), now),
             EventDispatchSource::UserAgent,
         )
     };
@@ -199,6 +203,42 @@ fn click_event_listeners() {
         text_of_selector(&doc, "#out"),
         "clicked 2 times; target=BUTTON; ct=btn"
     );
+}
+
+#[test]
+fn click_timestamp_is_relative_to_the_document_origin() {
+    let time_origin = Timestamp::from_duration(Duration::from_secs(5));
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <button id="btn">Click me</button>
+        <output id="out"></output>
+        <script>
+            document.getElementById("btn").onclick = event => {
+                document.getElementById("out").textContent = String(event.timeStamp);
+            };
+        </script>
+        "#,
+        DocumentConfig {
+            time_origin,
+            ..Default::default()
+        },
+    )
+    .with_virtual_time();
+    doc.execute_scripts();
+    doc.inner_mut()
+        .resolve_frame(time_origin + Duration::from_millis(250));
+
+    let event = {
+        let base = doc.inner();
+        let target = base.query_selector("#btn").unwrap().unwrap();
+        let click = base
+            .get_node(target)
+            .unwrap()
+            .synthetic_click_event(Modifiers::empty(), time_origin + Duration::from_millis(125));
+        DomEvent::new(target, click, EventDispatchSource::UserAgent)
+    };
+    doc.dispatch_dom_event(event);
+    assert_eq!(text_of_selector(&doc, "#out"), "125");
 }
 
 #[test]
@@ -225,6 +265,8 @@ fn click_events_bubble_and_stop_propagation() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#inner").unwrap().unwrap();
@@ -233,7 +275,7 @@ fn click_events_bubble_and_stop_propagation() {
             inner
                 .get_node(btn_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::empty()),
+                .synthetic_click_event(Modifiers::empty(), now),
             EventDispatchSource::UserAgent,
         )
     };
@@ -347,6 +389,8 @@ fn checkbox_click_fires_input_and_change_events() {
     // (as would happen before rendering in a windowed application)
     doc.inner_mut().resolve_at_time_origin();
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let check_id = inner.query_selector("#check").unwrap().unwrap();
@@ -355,7 +399,7 @@ fn checkbox_click_fires_input_and_change_events() {
             inner
                 .get_node(check_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::empty()),
+                .synthetic_click_event(Modifiers::empty(), now),
             EventDispatchSource::UserAgent,
         )
     };
@@ -399,6 +443,8 @@ fn on_event_idl_properties_are_dispatched() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -407,7 +453,7 @@ fn on_event_idl_properties_are_dispatched() {
             inner
                 .get_node(btn_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::empty()),
+                .synthetic_click_event(Modifiers::empty(), now),
             EventDispatchSource::UserAgent,
         )
     };
@@ -511,6 +557,7 @@ fn event_get_modifier_state() {
         </body></html>
         "#,
     );
+    let now = doc.clock_now();
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -519,7 +566,7 @@ fn event_get_modifier_state() {
             inner
                 .get_node(btn_id)
                 .unwrap()
-                .synthetic_click_event(Modifiers::SHIFT),
+                .synthetic_click_event(Modifiers::SHIFT, now),
             EventDispatchSource::UserAgent,
         )
     };

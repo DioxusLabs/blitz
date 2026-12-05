@@ -156,7 +156,7 @@ fn only_input_pointer_events_dispatch_a_mouse_event() {
     let data = doc
         .get_node(a)
         .unwrap()
-        .synthetic_click_event_data(Default::default());
+        .synthetic_click_event_data(Default::default(), doc.frame_time());
 
     let names_for = |doc: &mut blitz_dom::BaseDocument, source| {
         let event = DomEvent::new(a, DomEventData::PointerMove(data.clone()), source);
