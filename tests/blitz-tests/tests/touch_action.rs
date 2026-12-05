@@ -10,8 +10,10 @@ use blitz_traits::{
         PointerCoords, PointerDetails, UiEvent,
     },
     shell::{ColorScheme, Viewport},
+    time::Timestamp,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 fn doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
@@ -75,6 +77,32 @@ fn scroller_doc(touch_action: &str) -> HtmlDocument {
             </div>
         </body></html>"#
     ))
+}
+
+#[test]
+fn fling_uses_input_time_then_advances_only_with_frame_time() {
+    let mut doc = scroller_doc("auto");
+    let at = |ms| Timestamp::ZERO + Duration::from_millis(ms);
+    let event = |y, ms| BlitzPointerEvent {
+        timestamp: at(ms),
+        ..finger_event(100.0, y)
+    };
+    doc.handle_ui_event(UiEvent::PointerDown(event(100.0, 0)));
+    doc.handle_ui_event(UiEvent::PointerMove(event(90.0, 10)));
+    doc.handle_ui_event(UiEvent::PointerMove(event(70.0, 20)));
+    doc.handle_ui_event(UiEvent::PointerUp(event(70.0, 30)));
+
+    let scroller = doc.query_selector("#scroller").unwrap().unwrap();
+    let offset = |doc: &HtmlDocument| doc.get_node(scroller).unwrap().scroll_offset().y;
+    let after_pan = offset(&doc);
+    assert!(after_pan > 0.0);
+    doc.reresolve_within_frame();
+    assert_eq!(offset(&doc), after_pan);
+    doc.resolve_frame(at(46));
+    let after_fling = offset(&doc);
+    assert!(after_fling > after_pan);
+    doc.reresolve_within_frame();
+    assert_eq!(offset(&doc), after_fling);
 }
 
 #[test]

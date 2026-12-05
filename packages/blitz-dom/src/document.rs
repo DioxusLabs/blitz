@@ -50,6 +50,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGuard};
 use std::task::{Context as TaskContext, Waker};
+use std::time::Duration;
 use style::Atom;
 use style::animation::DocumentAnimationSet;
 use style::attr::{AttrIdentifier, AttrValue};
@@ -348,8 +349,8 @@ pub struct BaseDocument {
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
     pub(crate) mousedown_node_id: Option<NodeId>,
-    /// The last time a mousedown was made (for double-click detection)
-    pub(crate) last_mousedown_time: Option<Instant>,
+    /// The timestamp of the last mousedown event (for double-click detection)
+    pub(crate) last_mousedown_time: Option<Duration>,
     /// The position where mousedown occurred (for selection drags and double-click detection)
     pub(crate) mousedown_position: taffy::Point<f32>,
     /// How many clicks have been made in quick succession
@@ -2568,7 +2569,12 @@ impl BaseDocument {
 
     /// The current time of the document's animation timeline, in seconds
     pub(crate) fn animation_time(&self) -> f64 {
-        (self.frame_time - self.time_origin).as_secs_f64()
+        self.frame_elapsed().as_secs_f64()
+    }
+
+    /// Frame time relative to the document origin, so animation state survives a clock rebase.
+    pub(crate) fn frame_elapsed(&self) -> Duration {
+        self.frame_time - self.time_origin
     }
 
     pub fn is_animating(&self) -> bool {

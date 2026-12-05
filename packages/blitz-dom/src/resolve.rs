@@ -39,7 +39,7 @@ use crate::{
 impl BaseDocument {
     /// Start a new frame at `now` (on the same clock as the document's
     /// [`time_origin`](Self::time_origin)), then restyle and relayout the tree with
-    /// animations sampled at `now`.
+    /// animations (including smooth scrolls and flings) sampled at `now`.
     ///
     /// Embedders should call this once per frame, before painting it.
     pub fn resolve_frame(&mut self, now: Timestamp) {
