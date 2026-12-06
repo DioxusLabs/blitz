@@ -22,7 +22,7 @@ impl BaseDocument {
         #[cfg(feature = "tracing")]
         {
             tracing::info!("Layout: {:?}", node.final_layout());
-            tracing::info!("Display: {:?}", node.taffy_display());
+            tracing::info!("Display: {:?}", node.display_style());
         }
 
         println!("\nNode {} {}", node.id, node.node_debug_str());
@@ -72,8 +72,7 @@ impl BaseDocument {
                             )
                         }
                         PositionedLayoutItem::InlineBox(ibox) => print!(
-                            "BOX {:?} (id: {} x: {} y: {} w: {}, h: {})",
-                            ibox.kind,
+                            "BOX (id: {} x: {} y: {} w: {}, h: {})",
                             ibox.id,
                             ibox.x.round(),
                             ibox.y.round(),

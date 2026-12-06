@@ -6,12 +6,11 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blitz_traits::{
     events::{
-        BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, DomEventData, MouseEventButton,
-        MouseEventButtons,
+        BlitzInputEvent, BlitzPointerEvent, DomEventData, MouseEventButton, MouseEventButtons,
+        PointerKind,
     },
     navigation::NavigationOptions,
 };
-use keyboard_types::Modifiers;
 use markup5ever::local_name;
 use style::values::computed::{Overflow, TouchAction, UserSelect};
 use style_dom::ElementState;
@@ -211,15 +210,19 @@ pub(crate) fn handle_pointermove(
     let y = event.page_y();
     let buttons = event.buttons;
 
-    let mut changed = doc.set_hover_to(x, y);
+    let mut changed = doc.set_pointer_hover_to(event.id, x, y);
 
-    // Check if we've moved enough to be considered a selection drag (2px threshold)
-    if buttons != MouseEventButtons::None && doc.drag_mode == DragMode::None {
+    // Check if we've moved enough to be considered a selection drag (2px threshold).
+    // A captured pointer is being dragged by the application, so it doesn't select text.
+    if buttons != MouseEventButtons::None
+        && doc.drag_mode == DragMode::None
+        && doc.pointer_capture_target(event.id).is_none()
+    {
         let dx = x - doc.mousedown_position.x;
         let dy = y - doc.mousedown_position.y;
         if dx.abs() > 2.0 || dy.abs() > 2.0 {
-            match event.id {
-                BlitzPointerId::Mouse | BlitzPointerId::Pen => {
+            match event.id.kind() {
+                PointerKind::Mouse | PointerKind::Pen => {
                     if let Some(mousedown_node_id) = doc.mousedown_node_id {
                         let node = &doc.nodes[mousedown_node_id];
                         if let Some(style) = node.primary_styles() {
@@ -242,7 +245,7 @@ pub(crate) fn handle_pointermove(
                         }
                     }
                 }
-                BlitzPointerId::Finger(_) => {
+                PointerKind::Finger => {
                     let (allow_x, allow_y) = touch_action_pan_axes(doc, target);
                     // If `touch-action` forbids panning on both axes (e.g. `touch-action: none`)
                     // there is nothing to scroll, so don't enter the panning drag mode.
@@ -333,35 +336,28 @@ pub(crate) fn handle_pointermove(
             return changed;
         }
 
-        let mut content_box_offset = taffy::Point {
+        let content_box_offset = taffy::Point {
             x: final_layout.padding.left + final_layout.border.left,
-            y: final_layout.padding.top + final_layout.border.top,
+            y: final_layout.padding.top
+                + final_layout.border.top
+                + text_input_data.vertical_centering_offset(final_layout.content_box_height()),
         };
-        if !text_input_data.is_multiline {
-            let layout = text_input_data.editor.try_layout().unwrap();
-            let content_box_height = final_layout.content_box_height();
-            let input_height = layout.height() / layout.scale();
-            let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
 
-            content_box_offset.y += y_offset;
-        }
-
-        // Account for the input's scroll offset (stored in CSS pixels, scaled here to device
-        // pixels) when mapping the pointer location into the text content's coordinate space.
-        let scroll_offset = text_input_data.scroll_offset as f64 * doc.viewport.scale_f64();
+        let scroll_offset = text_input_data.scroll_offset;
         let (scroll_x, scroll_y) = if text_input_data.is_multiline {
             (0.0, scroll_offset)
         } else {
             (scroll_offset, 0.0)
         };
 
-        let x = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64() + scroll_x;
-        let y = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64() + scroll_y;
-
-        text_input_data
-            .editor
-            .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
-            .extend_selection_to_point(x as f32, y as f32);
+        text_input_data.extend_selection_to_point(
+            &mut doc.font_ctx.lock().unwrap(),
+            &mut doc.layout_ctx,
+            taffy::Point {
+                x: hit.x - content_box_offset.x + scroll_x,
+                y: hit.y - content_box_offset.y + scroll_y,
+            },
+        );
 
         changed = true;
     } else if event.is_mouse()
@@ -404,15 +400,21 @@ pub(crate) fn record_pointerdown(doc: &mut BaseDocument, x: f32, y: f32) {
 /// The default action of a `pointerdown`, which [`record_pointerdown`] has recorded.
 pub(crate) fn handle_pointerdown(
     doc: &mut BaseDocument,
-    _target: NodeId,
-    x: f32,
-    y: f32,
-    button: MouseEventButton,
-    mods: Modifiers,
+    target: NodeId,
+    event: &BlitzPointerEvent,
 ) {
+    let (x, y) = (event.page_x(), event.page_y());
+    let (button, mods) = (event.button, event.mods);
+
+    // A finger only moves focus once it is lifted without panning (see `handle_pointerup`)
+    let moves_focus = button == MouseEventButton::Main && !event.is_finger();
+
     let Some(hit) = doc.hit(x, y) else {
         // Clear text selection when clicking outside any element
         doc.clear_text_selection();
+        if moves_focus {
+            doc.clear_focus();
+        }
         return;
     };
 
@@ -444,8 +446,8 @@ pub(crate) fn handle_pointerdown(
     enum ClickTarget {
         TextInput {
             content_box_offset: taffy::Point<f32>,
-            /// Scroll offset of the input along each axis, in scaled (device) pixels.
-            scroll: taffy::Point<f64>,
+            /// Scroll offset of the input along each axis, in CSS pixels.
+            scroll: taffy::Point<f32>,
         },
         Disabled,
         SelectableText,
@@ -457,21 +459,13 @@ pub(crate) fn handle_pointerdown(
             Some(el) if el.has_attr(local_name!("disabled")) => ClickTarget::Disabled,
             Some(el) => {
                 if let SpecialElementData::TextInput(ref text_input_data) = el.special_data {
-                    let mut content_box_offset = taffy::Point {
+                    let content_box_offset = taffy::Point {
                         x: node.final_layout().padding.left + node.final_layout().border.left,
-                        y: node.final_layout().padding.top + node.final_layout().border.top,
+                        y: node.final_layout().padding.top
+                            + node.final_layout().border.top
+                            + node.text_input_v_centering_offset() as f32,
                     };
-                    if !text_input_data.is_multiline {
-                        let layout = text_input_data.editor.try_layout().unwrap();
-                        let content_box_height = node.final_layout().content_box_height();
-                        let input_height = layout.height() / layout.scale();
-                        let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
-                        content_box_offset.y += y_offset;
-                    }
-                    // `scroll_offset` is stored in CSS pixels; scale it to device pixels to
-                    // match the editor's coordinate space.
-                    let scroll_offset =
-                        text_input_data.scroll_offset as f64 * doc.viewport.scale_f64();
+                    let scroll_offset = text_input_data.scroll_offset;
                     let scroll = if text_input_data.is_multiline {
                         taffy::Point {
                             x: 0.0,
@@ -505,6 +499,10 @@ pub(crate) fn handle_pointerdown(
             } else {
                 doc.clear_text_selection();
             }
+
+            if moves_focus {
+                doc.focus_nearest_focussable_ancestor(target);
+            }
         }
         ClickTarget::TextInput {
             content_box_offset,
@@ -513,8 +511,10 @@ pub(crate) fn handle_pointerdown(
             // Clear general text selection when focusing a text input
             doc.clear_text_selection();
 
-            let tx = (hit.x - content_box_offset.x) as f64 * doc.viewport.scale_f64() + scroll.x;
-            let ty = (hit.y - content_box_offset.y) as f64 * doc.viewport.scale_f64() + scroll.y;
+            let point = taffy::Point {
+                x: hit.x - content_box_offset.x + scroll.x,
+                y: hit.y - content_box_offset.y + scroll.y,
+            };
 
             // Now get mutable access to the text input
             let click_count = doc.click_count;
@@ -522,23 +522,13 @@ pub(crate) fn handle_pointerdown(
             let el = node.data.downcast_element_mut().unwrap();
             if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
                 let mut font_ctx = doc.font_ctx.lock().unwrap();
-                let mut driver = text_input_data
-                    .editor
-                    .driver(&mut font_ctx, &mut doc.layout_ctx);
-
-                match click_count {
-                    1 => {
-                        if mods.shift() {
-                            driver.shift_click_extension(tx as f32, ty as f32);
-                        } else {
-                            driver.move_to_point(tx as f32, ty as f32);
-                        }
-                    }
-                    2 => driver.select_word_at_point(tx as f32, ty as f32),
-                    _ => driver.select_hard_line_at_point(tx as f32, ty as f32),
-                }
-
-                drop(font_ctx);
+                text_input_data.click_at_point(
+                    &mut font_ctx,
+                    &mut doc.layout_ctx,
+                    point,
+                    click_count,
+                    mods.shift(),
+                );
             }
 
             doc.set_focus_to(hit.node_id);
@@ -599,6 +589,9 @@ pub(crate) fn handle_pointerup(
 
     // Dispatch a click event
     if do_click && event.button == MouseEventButton::Main {
+        if event.is_finger() {
+            doc.focus_nearest_focussable_ancestor(target);
+        }
         doc.queue_ua_event(target, DomEventData::Click(event.clone()));
     }
 
@@ -612,7 +605,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
     let double_click_event = event.clone();
 
     let mut maybe_node_id = Some(target);
-    let matched = 'matched: {
+    'matched: {
         while let Some(node_id) = maybe_node_id {
             let maybe_element = {
                 let node = &mut doc.nodes[node_id];
@@ -626,11 +619,11 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
 
             let disabled = el.attr(local_name!("disabled")).is_some();
             if disabled {
-                break 'matched true;
+                break 'matched;
             }
 
             if let SpecialElementData::TextInput(_) = el.special_data {
-                break 'matched true;
+                break 'matched;
             }
 
             match el.name.local {
@@ -645,7 +638,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                     let value = is_checked.to_string();
                     doc.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
                     doc.set_focus_to(node_id);
-                    break 'matched true;
+                    break 'matched;
                 }
                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
                     if let Some(radio_set) = el.attr(local_name!("name")).map(str::to_string) {
@@ -665,7 +658,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
 
                     doc.set_focus_to(node_id);
 
-                    break 'matched true;
+                    break 'matched;
                 }
                 // Activating the first <summary> of a <details> element toggles
                 // the details' `open` attribute (expand/collapse).
@@ -684,7 +677,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                         if is_first_summary {
                             doc.toggle_details_open(parent_id);
                             doc.set_focus_to(node_id);
-                            break 'matched true;
+                            break 'matched;
                         }
                     }
                 }
@@ -695,9 +688,15 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                     {
                         // Apply default click event action for target node
                         let target_node = doc.get_node_mut(target_node_id).unwrap();
+                        let disabled = target_node
+                            .element_data()
+                            .is_some_and(|el| el.has_attr(local_name!("disabled")));
                         let syn_event = target_node.synthetic_click_event_data(event.mods);
                         handle_click(doc, target_node_id, &syn_event);
-                        break 'matched true;
+                        if !disabled {
+                            doc.set_focus_to(target_node_id);
+                        }
+                        break 'matched;
                     }
                 }
                 local_name!("a") => {
@@ -720,7 +719,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                             #[cfg(feature = "tracing")]
                             tracing::warn!("{href} is not parseable as a url. : {:?}", *doc.url);
                         }
-                        break 'matched true;
+                        break 'matched;
                     } else {
                         #[cfg(feature = "tracing")]
                         tracing::info!("Clicked link without href: {:?}", el.attrs());
@@ -774,14 +773,6 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
             // No match. Recurse up to parent.
             maybe_node_id = doc.nodes[node_id].parent;
         }
-
-        // Didn't match anything
-        false
-    };
-
-    // If nothing is matched then clear focus
-    if !matched {
-        doc.clear_focus();
     }
 
     // Dispatch double-click event if this is the second click in quick succession

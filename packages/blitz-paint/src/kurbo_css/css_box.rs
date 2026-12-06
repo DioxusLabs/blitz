@@ -1,6 +1,6 @@
 use anyrender::NonUniformRoundedRect;
 use kurbo::{Arc, BezPath, Insets, PathEl, Point, Rect, Shape as _, Vec2};
-use std::{f64::consts::FRAC_PI_2, f64::consts::PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use super::non_uniform_radii::NonUniformRoundedRectRadii;
 use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
@@ -630,9 +630,10 @@ impl BuildBezpath for BezPath {
 
 /// Get the start angle of the arc based on the border width and the radii
 fn start_angle(bt_width: f64, br_width: f64, radii: Vec2) -> f64 {
-    // slope of the border intersection split
-    let w = bt_width / br_width;
-    let x = radii.y / (w * radii.x);
+    // Neither side has a border, so there is no split to find.
+    if bt_width == 0.0 && br_width == 0.0 {
+        return FRAC_PI_4;
+    }
 
     /*
     Any point on an ellipse is given by:
@@ -666,11 +667,14 @@ fn start_angle(bt_width: f64, br_width: f64, radii: Vec2) -> f64 {
     This form is well behaved for all k >= 0 (in particular around k == 2,
     which occurs for perfectly ordinary elliptical corners, e.g. a 80px/30px
     radius with 40px/10px border widths), always yielding t in [0, π/2).
+
+    We evaluate it as s = 1 / (1 + √(2/k)), with 2/k = 2 * bt * a / (br * b),
+    so a zero-width side gives s = 1 (bt == 0) or s = 0 (br == 0) rather than
+    a NaN that would erase every edge filled in the same path.
     */
 
-    use std::f64::consts::SQRT_2;
-    let sqrt_x = x.sqrt();
-    let s = sqrt_x / (sqrt_x + SQRT_2);
+    let two_over_k = 2.0 * bt_width * radii.x / (br_width * radii.y);
+    let s = 1.0 / (1.0 + two_over_k.sqrt());
     s.atan() * 2.0
 }
 
@@ -785,6 +789,46 @@ mod tests {
         for &(bt, br) in &[(1.0, 1.0), (1.0, 4.0), (4.0, 1.0), (3.0, 7.0)] {
             for &(rx, ry) in &[(80.0, 30.0), (30.0, 80.0), (60.0, 60.0), (120.0, 20.0)] {
                 assert_solves(bt, br, Vec2 { x: rx, y: ry });
+            }
+        }
+    }
+
+    /// A zero-width side must give the whole corner to the other side rather
+    /// than a NaN angle, which erased every same-coloured edge of the border.
+    #[test]
+    fn zero_width_side_gives_whole_corner_to_other_side() {
+        let radii = Vec2 { x: 12.0, y: 12.0 };
+        assert_eq!(start_angle(0.0, 4.0, radii), FRAC_PI_2);
+        assert_eq!(start_angle(4.0, 0.0, radii), 0.0);
+        assert_eq!(start_angle(0.0, 0.0, radii), FRAC_PI_4);
+
+        for border in [
+            Insets::new(4.0, 0.0, 4.0, 4.0),
+            Insets::new(4.0, 4.0, 4.0, 0.0),
+            Insets::new(0.0, 4.0, 4.0, 4.0),
+            Insets::new(4.0, 4.0, 0.0, 4.0),
+            Insets::new(0.0, 0.0, 4.0, 4.0),
+        ] {
+            let b = CssBox::new(
+                Rect::new(0.0, 0.0, 120.0, 48.0),
+                border,
+                Insets::ZERO,
+                0.0,
+                NonUniformRoundedRectRadii {
+                    top_left: radii,
+                    top_right: radii,
+                    bottom_right: radii,
+                    bottom_left: radii,
+                },
+            );
+            for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+                let path = b.border_edge_shape(edge);
+                assert!(
+                    path.elements()
+                        .iter()
+                        .all(|el| el.end_point().is_none_or(|p| p.is_finite())),
+                    "{border:?} {edge:?}: non-finite point in {path:?}"
+                );
             }
         }
     }

@@ -2,9 +2,9 @@
 use crate::{
     NodeId, mutation_buffer::MutationBuffer, qual_name, trace, write_once_attr::WriteOnceAttr,
 };
-use blitz_dom::{BaseDocument, Document, DocumentMutator, Widget};
+use blitz_dom::{BaseDocument, Document, DocumentMutator, Namespace, Widget, ns};
 use blitz_traits::events::DomEventKind;
-use dioxus_core::{BorrowedAttributeValue, ElementId, WriteMutations};
+use dioxus_vdom::{BorrowedAttributeValue, ElementId, WriteMutations};
 use std::str::FromStr as _;
 
 pub(crate) trait RealDom {
@@ -310,7 +310,10 @@ impl RealDom for BlitzBackend<'_> {
 
     fn create_element(&mut self, tag: &str, ns: Option<&str>) -> NodeId {
         trace!("create_element tag:{tag} ns:{ns:?}");
-        self.docm.create_element(qual_name(tag, ns), Vec::new())
+        self.docm.create_element(
+            qual_name(tag, ns.map(Namespace::from).unwrap_or(ns!(html))),
+            Vec::new(),
+        )
     }
 
     fn create_text(&mut self, value: &str) -> NodeId {
@@ -387,13 +390,19 @@ impl RealDom for BlitzBackend<'_> {
         self.set_attribute_impl(node, "data-dioxus-id", None, value);
 
         if let Ok(kind) = DomEventKind::from_str(name) {
+            if kind == DomEventKind::Resize {
+                self.docm.doc.observe_resize(node);
+            }
             let idx = kind.discriminant() as usize;
             self.event_handler_counts[idx] += 1;
         }
     }
 
-    fn remove_event_listener(&mut self, _node: NodeId, _element_id: ElementId, name: &str) {
+    fn remove_event_listener(&mut self, node: NodeId, _element_id: ElementId, name: &str) {
         if let Ok(kind) = DomEventKind::from_str(name) {
+            if kind == DomEventKind::Resize {
+                self.docm.doc.unobserve_resize(node);
+            }
             let idx = kind.discriminant() as usize;
             self.event_handler_counts[idx] -= 1;
         }
@@ -504,7 +513,7 @@ fn set_attribute_inner(
         return;
     }
 
-    let name = qual_name(local_name, Some(ns.unwrap_or("")));
+    let name = qual_name(local_name, ns.map(Namespace::from).unwrap_or(ns!()));
 
     // FIXME: more principled handling of special case attributes
     match value {
@@ -564,8 +573,8 @@ mod tests {
     use crate::{DioxusDocument, DocumentConfig};
     use blitz_dom::Document as _;
     use blitz_dom::LocalName;
-    use dioxus::prelude::*;
-    use dioxus_core::ScopeId;
+    use dioxus_core::prelude::*;
+    use dioxus_vdom::ScopeId;
     use std::{cell::Cell, rc::Rc};
 
     fn build(app: fn() -> Element) -> DioxusDocument {
