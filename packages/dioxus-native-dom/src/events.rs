@@ -475,19 +475,22 @@ impl ModifiersInteraction for NativePointerData {
     }
 }
 
-fn blitz_mouse_button_to_dioxus_mouse_button(button: &MouseEventButton) -> MouseButton {
+fn blitz_mouse_button_to_dioxus_mouse_button(
+    button: &MouseEventButton,
+) -> Option<MouseButton> {
     match button {
-        MouseEventButton::Main => MouseButton::Primary,
-        MouseEventButton::Auxiliary => MouseButton::Auxiliary,
-        MouseEventButton::Secondary => MouseButton::Secondary,
-        MouseEventButton::Fourth => MouseButton::Fourth,
-        MouseEventButton::Fifth => MouseButton::Fifth,
+        MouseEventButton::None => None,
+        MouseEventButton::Main => Some(MouseButton::Primary),
+        MouseEventButton::Auxiliary => Some(MouseButton::Auxiliary),
+        MouseEventButton::Secondary => Some(MouseButton::Secondary),
+        MouseEventButton::Fourth => Some(MouseButton::Fourth),
+        MouseEventButton::Fifth => Some(MouseButton::Fifth),
     }
 }
 
 impl PointerInteraction for NativePointerData {
     fn trigger_button(&self) -> Option<MouseButton> {
-        Some(blitz_mouse_button_to_dioxus_mouse_button(&self.0.button))
+        blitz_mouse_button_to_dioxus_mouse_button(&self.0.button)
     }
 
     fn held_buttons(&self) -> MouseButtonSet {
@@ -960,7 +963,7 @@ impl InteractionElementOffset for NativeDragData {
 
 impl PointerInteraction for NativeDragData {
     fn trigger_button(&self) -> Option<MouseButton> {
-        Some(blitz_mouse_button_to_dioxus_mouse_button(&self.0.button))
+        blitz_mouse_button_to_dioxus_mouse_button(&self.0.button)
     }
 
     fn held_buttons(&self) -> MouseButtonSet {
@@ -1025,6 +1028,20 @@ mod tests {
             assert_eq!(data.pointer_id(), id.as_i32());
             assert_eq!(data.pointer_type(), kind);
         }
+    }
+
+    #[test]
+    fn trigger_button_distinguishes_buttonless_movement() {
+        let mut event = finger_event(7, 1.0, 2.0);
+
+        event.button = MouseEventButton::None;
+        assert_eq!(NativePointerData(event.clone()).trigger_button(), None);
+
+        event.button = MouseEventButton::Main;
+        assert_eq!(
+            NativePointerData(event).trigger_button(),
+            Some(MouseButton::Primary)
+        );
     }
 
     #[test]
