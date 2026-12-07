@@ -350,6 +350,9 @@ impl DocumentMutator<'_> {
         }
 
         element.attrs.set(name.clone(), value);
+        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+            element.flush_required_state();
+        }
         element.presentational_hints.take();
         if node_is_in_document {
             devtools!(
@@ -481,6 +484,9 @@ impl DocumentMutator<'_> {
         let had_attr = removed_attr.is_some();
         if !had_attr {
             return;
+        }
+        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+            element.flush_required_state();
         }
         element.presentational_hints.take();
         self.mutations_occurred |= node_is_in_document;
