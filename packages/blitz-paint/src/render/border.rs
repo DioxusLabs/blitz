@@ -631,8 +631,8 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    /// ❌ dotted - Defines a dotted border
-    /// ❌ dashed - Defines a dashed border
+    /// ✅ dotted - Defines a dotted border
+    /// ✅ dashed - Defines a dashed border
     /// ✅ solid - Defines a solid border
     /// ❌ double - Defines a double border
     /// ❌ groove - Defines a 3D grooved border. The effect depends on the border-color value
@@ -659,13 +659,52 @@ impl ElementCx<'_, '_> {
             BorderStyle::None | BorderStyle::Hidden => return,
             BorderStyle::Solid => self.frame.outline(),
 
+            BorderStyle::Dotted | BorderStyle::Dashed => {
+                let width = self.frame.outline_width;
+                if width <= 0.0 {
+                    return;
+                }
+                let offset = outline.outline_offset.to_f64_px() * self.scale;
+                let path = self.frame.outline_centerline(offset);
+                if style == BorderStyle::Dotted {
+                    let perimeter = path.perimeter(0.1);
+                    if perimeter <= 0.0 {
+                        return;
+                    }
+                    let count = (perimeter / (2.0 * width)).round().max(1.0);
+                    let mut dots = BezPath::new();
+                    for center in sample_points_along_path(&path, perimeter / count, count as usize)
+                    {
+                        dots.extend(Circle::new(center, width * 0.5).path_elements(0.1));
+                    }
+                    scene.fill(
+                        Fill::NonZero,
+                        self.transform,
+                        color,
+                        None,
+                        &dots,
+                        AntiAliasing::Enabled,
+                    );
+                } else {
+                    let stroke = Stroke::new(width)
+                        .with_caps(Cap::Butt)
+                        .with_dashes(0.0, [3.0 * width, 3.0 * width]);
+                    scene.stroke(
+                        &stroke,
+                        self.transform,
+                        color,
+                        None,
+                        &path,
+                        AntiAliasing::Enabled,
+                    );
+                }
+                return;
+            }
             // TODO: Implement other border styles
             BorderStyle::Inset
             | BorderStyle::Groove
             | BorderStyle::Outset
             | BorderStyle::Ridge
-            | BorderStyle::Dotted
-            | BorderStyle::Dashed
             | BorderStyle::Double => self.frame.outline(),
         };
 

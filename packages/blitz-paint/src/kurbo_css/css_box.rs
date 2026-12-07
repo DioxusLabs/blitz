@@ -209,6 +209,15 @@ impl CssBox {
         )
     }
 
+    pub fn outline_centerline(&self, offset: f64) -> BezPath {
+        let mut frame = self.clone();
+        frame.outline_width = offset + self.outline_width * 0.5;
+        let mut path = BezPath::new();
+        frame.shape(&mut path, CssBoxKind::OutlineBox, Direction::Clockwise);
+        path.close_path();
+        path
+    }
+
     /// Construct a bezpath drawing the outline
     pub fn outline(&self) -> BezPath {
         let mut path = BezPath::new();
