@@ -11,7 +11,7 @@ use style::{
 
 use crate::{
     color::{ToColorColor as _, contrast_ratio},
-    kurbo_css::Edge,
+    kurbo_css::{CssBox, Edge},
     render::{ElementCx, PhysicalTracks},
 };
 
@@ -269,8 +269,12 @@ impl ElementCx<'_, '_> {
 
                 // Dashed and dotted edges are drawn immediately as their own
                 // (clipped) shapes rather than being batched with the solid edges.
-                BorderStyle::Dotted => self.draw_dotted_border_edge(scene, edge, color),
-                BorderStyle::Dashed => self.draw_dashed_border_edge(scene, edge, color),
+                BorderStyle::Dotted => {
+                    self.draw_dotted_border_edge(scene, &self.frame, edge, color)
+                }
+                BorderStyle::Dashed => {
+                    self.draw_dashed_border_edge(scene, &self.frame, edge, color)
+                }
 
                 // A double border is two solid lines separated by a gap, splitting
                 // the border width into three equal parts (outer line / gap / inner
@@ -280,7 +284,7 @@ impl ElementCx<'_, '_> {
                     // Needs at least 3px (one device pixel per line and per gap) to
                     // render as two lines; thinner borders fall back to a solid
                     // fill, matching browser behaviour.
-                    let path = if self.edge_width(edge) < 3.0 * self.scale {
+                    let path = if self.frame.edge_width(edge) < 3.0 * self.scale {
                         self.frame.border_edge_shape(edge)
                     } else {
                         let mut path = self
@@ -362,16 +366,6 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    /// The border width (in device pixels) of a single edge.
-    fn edge_width(&self, edge: Edge) -> f64 {
-        match edge {
-            Edge::Top => self.frame.border_width.y0,
-            Edge::Bottom => self.frame.border_width.y1,
-            Edge::Left => self.frame.border_width.x0,
-            Edge::Right => self.frame.border_width.x1,
-        }
-    }
-
     /// Draw a single `dashed` border edge.
     ///
     /// The dashes are produced by stroking the centre line of the border with a
@@ -379,8 +373,14 @@ impl ElementCx<'_, '_> {
     /// to the edge's region (the same trapezoid used by the solid path) so corners
     /// are mitred, adjacent edges of different colors don't overlap, and any
     /// border-radius is respected.
-    fn draw_dashed_border_edge(&self, scene: &mut impl PaintScene, edge: Edge, color: Color) {
-        let thickness = self.edge_width(edge);
+    fn draw_dashed_border_edge(
+        &self,
+        scene: &mut impl PaintScene,
+        frame: &CssBox,
+        edge: Edge,
+        color: Color,
+    ) {
+        let thickness = frame.edge_width(edge);
         if thickness <= 0.0 {
             return;
         }
@@ -388,13 +388,13 @@ impl ElementCx<'_, '_> {
         let (dash_ratio, gap_ratio) = dashed_ratios(thickness, self.scale);
 
         // Work out the centre line to stroke and the dash/gap lengths along it.
-        let (centerline, dash, gap) = if self.frame.has_border_radius() {
+        let (centerline, dash, gap) = if frame.has_border_radius() {
             // Rounded corners: stroke the rounded centre line running through the
             // whole perimeter. Every edge uses the same centre line and pattern, so
             // dashes stay continuous and aligned as they wrap around each corner.
             // Dash and gap keep their ratio, sized so a whole number of periods fit
             // exactly around the perimeter (kurbo merges the dash across the seam).
-            let mut centerline = self.frame.border_slice(0.0, 0.5).padding_box_path();
+            let mut centerline = frame.border_slice(0.0, 0.5).padding_box_path();
             centerline.close_path();
             let perimeter = centerline.perimeter(0.1);
             if perimeter <= 0.0 {
@@ -409,7 +409,7 @@ impl ElementCx<'_, '_> {
             // Square corners: stroke a straight line through the middle of the edge,
             // corner to corner. Dash and gap keep their ratio but are scaled so the
             // edge both starts and ends with a dash (covering the corners).
-            let bb = self.frame.border_box;
+            let bb = frame.border_box;
             let half = thickness / 2.0;
             let (start, end, length) = match edge {
                 Edge::Top => (
@@ -452,7 +452,7 @@ impl ElementCx<'_, '_> {
         let stroke = Stroke::new(thickness)
             .with_caps(Cap::Butt)
             .with_dashes(0.0, [dash, gap]);
-        let clip = self.frame.border_edge_shape(edge);
+        let clip = frame.border_edge_shape(edge);
         scene.push_clip_layer(Fill::NonZero, self.transform, &clip);
         scene.stroke(
             &stroke,
@@ -472,18 +472,24 @@ impl ElementCx<'_, '_> {
     /// (so a round-capped dash pattern would render nothing); drawing them
     /// explicitly also lets us anchor a dot in each square corner. Everything is
     /// clipped to the edge's region, as for the other styles.
-    fn draw_dotted_border_edge(&self, scene: &mut impl PaintScene, edge: Edge, color: Color) {
-        let thickness = self.edge_width(edge);
+    fn draw_dotted_border_edge(
+        &self,
+        scene: &mut impl PaintScene,
+        frame: &CssBox,
+        edge: Edge,
+        color: Color,
+    ) {
+        let thickness = frame.edge_width(edge);
         if thickness <= 0.0 {
             return;
         }
         let radius = thickness / 2.0;
 
         let mut path = BezPath::new();
-        if self.frame.has_border_radius() {
+        if frame.has_border_radius() {
             // Rounded corners: dots spaced evenly around the rounded centre line so
             // the ring wraps seamlessly around the corners.
-            let mut centerline = self.frame.border_slice(0.0, 0.5).padding_box_path();
+            let mut centerline = frame.border_slice(0.0, 0.5).padding_box_path();
             centerline.close_path();
             let perimeter = centerline.perimeter(0.1);
             if perimeter <= 0.0 {
@@ -498,7 +504,7 @@ impl ElementCx<'_, '_> {
             // Square corners: a dot is anchored in each corner (both ends of the
             // edge, inset by the radius so it sits snugly in the corner) and the
             // rest are spread evenly between them.
-            let bb = self.frame.border_box;
+            let bb = frame.border_box;
             let length = match edge {
                 Edge::Top | Edge::Bottom => bb.width(),
                 Edge::Left | Edge::Right => bb.height(),
@@ -532,7 +538,7 @@ impl ElementCx<'_, '_> {
             }
         }
 
-        let clip = self.frame.border_edge_shape(edge);
+        let clip = frame.border_edge_shape(edge);
         scene.push_clip_layer(Fill::NonZero, self.transform, &clip);
         scene.fill(
             Fill::NonZero,
@@ -660,43 +666,14 @@ impl ElementCx<'_, '_> {
             BorderStyle::Solid => self.frame.outline(),
 
             BorderStyle::Dotted | BorderStyle::Dashed => {
-                let width = self.frame.outline_width;
-                if width <= 0.0 {
-                    return;
-                }
                 let offset = outline.outline_offset.to_f64_px() * self.scale;
-                let path = self.frame.outline_centerline(offset);
-                if style == BorderStyle::Dotted {
-                    let perimeter = path.perimeter(0.1);
-                    if perimeter <= 0.0 {
-                        return;
+                let frame = self.frame.outline_as_border(offset);
+                for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+                    if style == BorderStyle::Dotted {
+                        self.draw_dotted_border_edge(scene, &frame, edge, color);
+                    } else {
+                        self.draw_dashed_border_edge(scene, &frame, edge, color);
                     }
-                    let count = (perimeter / (2.0 * width)).round().max(1.0);
-                    let mut dots = BezPath::new();
-                    for center in sample_points_along_path(&path, perimeter / count, count as usize)
-                    {
-                        dots.extend(Circle::new(center, width * 0.5).path_elements(0.1));
-                    }
-                    scene.fill(
-                        Fill::NonZero,
-                        self.transform,
-                        color,
-                        None,
-                        &dots,
-                        AntiAliasing::Enabled,
-                    );
-                } else {
-                    let stroke = Stroke::new(width)
-                        .with_caps(Cap::Butt)
-                        .with_dashes(0.0, [3.0 * width, 3.0 * width]);
-                    scene.stroke(
-                        &stroke,
-                        self.transform,
-                        color,
-                        None,
-                        &path,
-                        AntiAliasing::Enabled,
-                    );
                 }
                 return;
             }
