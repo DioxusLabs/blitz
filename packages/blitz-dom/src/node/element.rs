@@ -488,6 +488,7 @@ impl ElementData {
                 });
         }
 
+        data.flush_required_state();
         data.flush_open_state();
 
         data
@@ -522,6 +523,32 @@ impl ElementData {
                 .map(|attr| &*attr.value)
         };
         href(ns!()).or_else(|| href(ns!(xlink)))
+    }
+
+    pub(crate) fn flush_required_state(&mut self) {
+        if self.name.ns != ns!(html)
+            || !matches!(
+                self.name.local,
+                local_name!("input") | local_name!("select") | local_name!("textarea")
+            )
+        {
+            return;
+        }
+
+        let mut required = self.attrs.get(&crate::qual_name!("required")).is_some();
+        if required
+            && self.name.local == local_name!("input")
+            && let Some(ty) = self.attrs.get(&crate::qual_name!("type"))
+        {
+            required = ![
+                "hidden", "range", "color", "submit", "image", "reset", "button",
+            ]
+            .iter()
+            .any(|name| ty.value.eq_ignore_ascii_case(name));
+        }
+
+        self.element_state.set(ElementState::REQUIRED, required);
+        self.element_state.set(ElementState::OPTIONAL_, !required);
     }
 
     pub fn can_be_disabled(&self) -> bool {
