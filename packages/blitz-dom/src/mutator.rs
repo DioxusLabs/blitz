@@ -421,7 +421,7 @@ impl DocumentMutator<'_> {
             if (tag, attr) == tag_and_attr!("input", "checked")
                 && element.checkbox_input_checked().is_some()
             {
-                set_input_checked_state(element, value.to_string());
+                set_input_checked_state(element, value);
             }
             return;
         }
@@ -433,7 +433,7 @@ impl DocumentMutator<'_> {
         }
 
         if (tag, attr) == tag_and_attr!("input", "checked") {
-            set_input_checked_state(element, value.to_string());
+            set_input_checked_state(element, value);
         } else if (tag, attr) == tag_and_attr!("img", "src")
             || (cfg!(feature = "svg")
                 && element.name.ns == ns!(svg)
@@ -1550,11 +1550,11 @@ impl<'doc> DocumentMutator<'doc> {
                 qual_name!("button", html),
                 vec![
                     Attribute {
-                        name: qual_name!("type", html),
+                        name: qual_name!("type"),
                         value: "button".to_string(),
                     },
                     Attribute {
-                        name: qual_name!("tabindex", html),
+                        name: qual_name!("tabindex"),
                         value: "-1".to_string(),
                     },
                 ],
@@ -1576,21 +1576,11 @@ fn is_data_url(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
-fn set_input_checked_state(element: &mut ElementData, value: String) {
-    let Ok(checked) = value.parse() else {
-        return;
-    };
-    match element.special_data {
-        SpecialElementData::CheckboxInput(_) => element.set_checkbox_input_checked(checked),
-        // If we have just constructed the element, set the node attribute,
-        // and NodeSpecificData will be created from that later
-        // this simulates the checked attribute being set in html,
-        // and the element's checked property being set from that
-        SpecialElementData::None => element.attrs.push(Attribute {
-            name: qual_name!("checked", html),
-            value: checked.to_string(),
-        }),
-        _ => {}
+fn set_input_checked_state(element: &mut ElementData, value: &str) {
+    if let SpecialElementData::CheckboxInput(_) = element.special_data
+        && let Ok(checked) = value.parse()
+    {
+        element.set_checkbox_input_checked(checked);
     }
 }
 

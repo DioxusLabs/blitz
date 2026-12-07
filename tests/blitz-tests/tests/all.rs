@@ -29,6 +29,7 @@ mod display_contents;
 mod drag_and_drop;
 mod editor_metrics;
 mod event_queue;
+mod file_input;
 mod fixed_position;
 mod fixed_position_client_rect;
 mod flex_br;

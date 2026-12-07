@@ -59,3 +59,15 @@ fn removing_checked_unchecks_a_checkbox() {
 fn removing_checked_unchecks_a_radio() {
     removing_checked_unchecks("radio");
 }
+
+#[test]
+fn removing_checked_leaves_no_namespaced_duplicate() {
+    let mut doc = make_doc("<input type=hidden>");
+    let node = node_id(&doc, "input");
+
+    doc.mutate().set_attribute(node, checked(), "true");
+    assert_eq!(doc.query_selector("input[checked]").unwrap(), Some(node));
+
+    doc.mutate().clear_attribute(node, checked());
+    assert_eq!(doc.query_selector("input[*|checked]").unwrap(), None);
+}
