@@ -138,6 +138,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Pushes the content `source` of the text node `node`, transformed and with its white
     /// space collapsed as the current span's style says.
+    #[inline]
     pub fn push_text(&mut self, node: Id, source: &str) {
         let span = &self.spans[self.current];
         let white_space = span.white_space;
@@ -270,10 +271,12 @@ struct SpanRuns<'r, 'a, B: Brush> {
 impl<B: Brush> StyleRuns for SpanRuns<'_, '_, B> {
     type Style = usize;
 
+    #[inline]
     fn push_run(&mut self, span: usize, range: Range<usize>) {
         self.runs.push_style_run(self.spans[span].style, range);
     }
 
+    #[inline]
     fn push_wrappable_run(&mut self, span: usize, range: Range<usize>) {
         let span = &mut self.spans[span];
         let style = *span.wrappable_style.get_or_insert_with(|| {
@@ -286,6 +289,7 @@ impl<B: Brush> StyleRuns for SpanRuns<'_, '_, B> {
         self.runs.push_style_run(style, range);
     }
 
+    #[inline]
     fn push_inline_box(&mut self, inline_box: InlineBox) {
         self.runs.push_inline_box(inline_box);
     }
