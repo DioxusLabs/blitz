@@ -898,10 +898,6 @@ impl LayoutPassState<'_> {
                         line_start_state = has_active_floats.then(|| breaker.state().clone());
                         continue;
                     }
-                    YieldData::MaxHeightExceeded(_data) => {
-                        // TODO
-                        continue;
-                    }
                     YieldData::FloatedBox(box_break_data) => {
                         let state = breaker.state_mut();
                         let node_id = NodeId::from_u64(box_break_data.id);
