@@ -75,3 +75,20 @@ fn trailing_br_does_not_move_last_baseline() {
     assert_eq!(a_height, 20.0);
     assert_eq!(a_y, b_y);
 }
+
+/// The box's margin box is finite in CSS px but overflows `f32` once scaled to device px.
+#[test]
+fn inline_box_taller_than_f32_max_in_device_px_terminates() {
+    let mut doc = HtmlDocument::from_html(
+        r#"<div><span id="a" style="display: inline-block; height: 3e38px">X</span> after</div>"#,
+        DocumentConfig {
+            viewport: Some(Viewport::new(800, 600, 2.0, ColorScheme::Light)),
+            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
+            font_ctx: Some(FontContext::new()),
+            ..Default::default()
+        },
+    );
+    doc.resolve(0.0);
+    let (_, height) = rect(&doc, "#a");
+    assert_eq!(height, 3e38);
+}
