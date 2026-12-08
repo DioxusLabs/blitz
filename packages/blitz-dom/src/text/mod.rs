@@ -10,3 +10,5 @@ pub use parlance;
 pub use fonts::{FaceDescriptors, FontFaceOverrides};
 
 pub(crate) mod parley;
+#[cfg(feature = "svg")]
+pub(crate) mod svg_fonts;
