@@ -735,7 +735,7 @@ impl BaseDocument {
                 self.id(),
                 None, // Don't pass node_id, we'll handle it via pending_images
                 self.shell_provider.clone(),
-                ImageHandler::new(image_type),
+                ImageHandler::new(image_type, self.font_ctx.clone()),
             ),
         );
     }

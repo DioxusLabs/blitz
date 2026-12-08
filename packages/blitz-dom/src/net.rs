@@ -3,7 +3,7 @@ use selectors::context::QuirksMode;
 use std::sync::atomic::Ordering as Ao;
 use std::{
     io::Cursor,
-    sync::{Arc, atomic::AtomicUsize, mpsc::Sender},
+    sync::{Arc, Mutex, atomic::AtomicUsize, mpsc::Sender},
 };
 use style::{
     font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source, SourceList},
@@ -22,6 +22,7 @@ use style::{
 use blitz_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::ShellProvider;
 
+use parley::FontContext;
 use url::Url;
 
 use crate::text::FaceDescriptors;
@@ -555,10 +556,13 @@ impl NetHandler for ResourceHandler<DocumentSrcHandler> {
 
 pub struct ImageHandler {
     kind: ImageType,
+    /// The document's font context, which SVG text uses
+    #[cfg_attr(not(feature = "svg"), allow(dead_code))]
+    font_ctx: Arc<Mutex<FontContext>>,
 }
 impl ImageHandler {
-    pub fn new(kind: ImageType) -> Self {
-        Self { kind }
+    pub fn new(kind: ImageType, font_ctx: Arc<Mutex<FontContext>>) -> Self {
+        Self { kind, font_ctx }
     }
 }
 
@@ -593,7 +597,7 @@ impl ImageHandler {
         #[cfg(feature = "svg")]
         let svg_err = {
             use crate::util::parse_svg;
-            match parse_svg(&bytes, None) {
+            match parse_svg(&bytes, &self.font_ctx, None) {
                 Ok(svg) => return Ok(Resource::Svg(self.kind, svg)),
                 Err(e) => e.to_string(),
             }

@@ -125,7 +125,7 @@ anyrender_skia = "0.14.0"
 anyrender_vello = "0.17.0"
 anyrender_vello_cpu = "0.20.0"
 anyrender_vello_gpu = "0.13.0"
-anyrender_svg = "0.17.0"
+anyrender_svg = { version = "0.17.0", default-features = false }
 wgpu_context = "0.11.0"
 anyrender_tiny_skia = "0.2.0"
 
@@ -135,7 +135,7 @@ linebender_resource_handle = "0.1"
 peniko = "0.6.0"
 kurbo = "0.13.1"
 wgpu = "30"
-usvg = "0.51.0"
+usvg = { version = "0.51.0", default-features = false, features = ["text", "svgz"] }
 svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
