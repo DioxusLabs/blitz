@@ -265,19 +265,13 @@ impl ElementCx<'_, '_> {
         let mut borders: SmallVec<[(Color, BezPath); 8]> = SmallVec::new();
 
         let edges = [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left];
-        for (
-            edge,
-            BorderSide {
-                style: edge_style,
-                color,
-            },
-        ) in edges.into_iter().zip(sides)
-        {
+        for (edge, side) in edges.into_iter().zip(sides) {
+            let color = side.color;
             if color.components[3] <= 0.0 {
                 continue;
             }
 
-            match edge_style {
+            match side.style {
                 // `none`/`hidden` produce a zero-width border during layout, but
                 // guard against drawing them anyway.
                 BorderStyle::None | BorderStyle::Hidden => {}
@@ -308,7 +302,7 @@ impl ElementCx<'_, '_> {
                 // `inset`/`outset` are solid, but each edge is shaded lighter or
                 // darker to give a bevelled (3D) appearance.
                 BorderStyle::Inset | BorderStyle::Outset => {
-                    let inset = edge_style == BorderStyle::Inset;
+                    let inset = side.style == BorderStyle::Inset;
                     let shade = beveled_edge_color(color, edge, inset);
                     borders.push((shade, frame.border_edge_shape(edge)));
                 }
@@ -317,7 +311,7 @@ impl ElementCx<'_, '_> {
                 // each shaded as if it were `inset`/`outset`, producing a carved or
                 // raised ridge.
                 BorderStyle::Groove | BorderStyle::Ridge => {
-                    let ridge = edge_style == BorderStyle::Ridge;
+                    let ridge = side.style == BorderStyle::Ridge;
                     let (outer, inner) = grooved_edge_colors(color, edge, ridge);
                     borders.push((outer, frame.border_slice(0.0, 0.5).border_edge_shape(edge)));
                     borders.push((inner, frame.border_slice(0.5, 1.0).border_edge_shape(edge)));
