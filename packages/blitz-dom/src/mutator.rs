@@ -1384,6 +1384,7 @@ impl<'doc> DocumentMutator<'doc> {
 
         let rel_attr = node.attr(local_name!("rel"));
         let href_attr = node.attr(local_name!("href"));
+        let media_attr = node.attr(local_name!("media")).map(str::to_owned);
 
         let (Some(rels), Some(href)) = (rel_attr, href_attr) else {
             return;
@@ -1411,7 +1412,14 @@ impl<'doc> DocumentMutator<'doc> {
             },
         );
 
-        if is_in_head && !self.doc.net_provider.is_noop() {
+        // Like browsers, fetch a stylesheet whose media doesn't match, but don't block
+        // rendering on it
+        if is_in_head
+            && !self.doc.net_provider.is_noop()
+            && media_attr
+                .as_deref()
+                .is_none_or(|media| self.doc.media_matches(media))
+        {
             self.doc
                 .pending_critical_resources
                 .insert(handler.request_id());
