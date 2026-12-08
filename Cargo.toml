@@ -114,20 +114,20 @@ taffy = { version = "0.16.1", default-features = false, features = [
 # The font value types shared by the text backends, from Parley's release
 parlance = { version = "0.1.2", default-features = false, features = ["std"] }
 parley = { version = "0.14", default-features = false, features = ["std"] }
-skrifa = { version = "0.49", default-features = false, features = [
+skrifa = { version = "0.50", default-features = false, features = [
     "std",
 ] } # Should match parley and vello versions
 
 # AnyRender
-anyrender = "0.15.0"
-anyrender_serialize = "0.9.0"
-anyrender_skia = "0.13.0"
-anyrender_vello = "0.16.0"
-anyrender_vello_cpu = "0.19.0"
-anyrender_vello_gpu = "0.12.0"
-anyrender_svg = "0.16.0"
+anyrender = "0.16.0"
+anyrender_serialize = "0.10.0"
+anyrender_skia = "0.14.0"
+anyrender_vello = "0.17.0"
+anyrender_vello_cpu = "0.20.0"
+anyrender_vello_gpu = "0.13.0"
+anyrender_svg = "0.17.0"
 wgpu_context = "0.11.0"
-anyrender_tiny_skia = "0.1.0"
+anyrender_tiny_skia = "0.2.0"
 
 # Linebender + Fontations + WGPU + SVG
 color = "0.3"
@@ -135,7 +135,7 @@ linebender_resource_handle = "0.1"
 peniko = "0.6.0"
 kurbo = "0.13.1"
 wgpu = "30"
-usvg = "0.50.0"
+usvg = "0.51.0"
 svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
@@ -298,8 +298,8 @@ color = { workspace = true }
 env_logger = "0.11"
 tracing-subscriber = "0.3"
 vello = "0.12"
-vello_cpu = "0.4"
-vello_gpu = "0.4"
+vello_cpu = "0.5"
+vello_gpu = "0.5"
 wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 

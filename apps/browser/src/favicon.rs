@@ -64,7 +64,13 @@ fn is_decodable_image(bytes: &[u8]) -> bool {
         .with_guessed_format()
         .ok()
         .is_some_and(|r| r.decode().is_ok());
-    raster_ok || usvg::Tree::from_data(bytes, &usvg::Options::default()).is_ok()
+    raster_ok
+        || usvg::Tree::from_data(
+            bytes,
+            &usvg::Options::default(),
+            &usvg::Resolvers::default(),
+        )
+        .is_ok()
 }
 
 #[cfg(test)]
