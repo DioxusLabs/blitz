@@ -288,7 +288,7 @@ impl BaseDocument {
             return false;
         };
 
-        let mut context = self.parser_context(CssRuleType::Style);
+        let mut context = self.stylo_parser_context(CssRuleType::Style);
         condition.eval(&mut context)
     }
 

@@ -16,6 +16,7 @@ pub(crate) use prefs::init_stylo_prefs;
 pub(crate) use presentational_hints::PresentationalHints;
 pub use user_agent::UserAgentStylesheet;
 
+use crate::BaseDocument;
 use selectors::matching::QuirksMode;
 use style::parser::ParserContext;
 use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
@@ -39,4 +40,12 @@ pub(crate) fn author_parser_context(
         /* use_counters = */ None,
         /* attr_taint = */ Default::default(),
     )
+}
+
+impl BaseDocument {
+    /// A `ParserContext` for parsing author CSS against this document's URL
+    /// and quirks mode.
+    pub(crate) fn stylo_parser_context(&self, rule_type: CssRuleType) -> ParserContext<'_> {
+        author_parser_context(self.url.url_data(), rule_type, self.stylist.quirks_mode())
+    }
 }

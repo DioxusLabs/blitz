@@ -1486,24 +1486,11 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
-    /// A `ParserContext` for parsing author CSS against this document's URL
-    /// and quirks mode.
-    pub(crate) fn parser_context(
-        &self,
-        rule_type: style::stylesheets::CssRuleType,
-    ) -> style::parser::ParserContext<'_> {
-        crate::stylo::author_parser_context(
-            self.url.url_data(),
-            rule_type,
-            self.stylist.quirks_mode(),
-        )
-    }
-
     fn parse_media_list(&self, media: &str) -> MediaList {
         use cssparser::Parser;
         use style::stylesheets::CssRuleType;
 
-        let mut context = self.parser_context(CssRuleType::Media);
+        let mut context = self.stylo_parser_context(CssRuleType::Media);
         MediaList::parse(&mut context, &mut Parser::new(media))
     }
 
