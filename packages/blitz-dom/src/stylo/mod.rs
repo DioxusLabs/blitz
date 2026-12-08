@@ -15,3 +15,28 @@ pub(crate) use dom::BlitzNode;
 pub(crate) use prefs::init_stylo_prefs;
 pub(crate) use presentational_hints::PresentationalHints;
 pub use user_agent::UserAgentStylesheet;
+
+use selectors::matching::QuirksMode;
+use style::parser::ParserContext;
+use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
+use style_traits::ParsingMode;
+
+/// A `ParserContext` for parsing author CSS outside of a stylesheet (style
+/// attributes, CSSOM setters, `media` attributes, ...).
+pub(crate) fn author_parser_context(
+    url_data: &UrlExtraData,
+    rule_type: CssRuleType,
+    quirks_mode: QuirksMode,
+) -> ParserContext<'_> {
+    ParserContext::new(
+        Origin::Author,
+        url_data,
+        Some(rule_type),
+        ParsingMode::DEFAULT,
+        quirks_mode,
+        /* namespaces = */ Default::default(),
+        /* error_reporter = */ None,
+        /* use_counters = */ None,
+        /* attr_taint = */ Default::default(),
+    )
+}
