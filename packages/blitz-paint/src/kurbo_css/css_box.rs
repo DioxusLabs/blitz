@@ -79,6 +79,16 @@ impl CssBox {
         }
     }
 
+    /// The border width (in device pixels) of a single edge.
+    pub(crate) fn edge_width(&self, edge: Edge) -> f64 {
+        match edge {
+            Edge::Top => self.border_width.y0,
+            Edge::Bottom => self.border_width.y1,
+            Edge::Left => self.border_width.x0,
+            Edge::Right => self.border_width.x1,
+        }
+    }
+
     pub fn padding_box(&self) -> Rect {
         self.border_box - self.border_width
     }
@@ -206,6 +216,34 @@ impl CssBox {
             Insets::ZERO,
             0.0,
             slice_radii,
+        )
+    }
+
+    /// Represent the outline as a uniform border so it can use the border edge painters.
+    pub(crate) fn outline_as_border(&self, offset: f64) -> Self {
+        let width = self.outline_width;
+        // Even a large negative offset must leave room for both sides of the outline.
+        let dx = offset.max(-self.border_box.width() / 2.0) + width;
+        let dy = offset.max(-self.border_box.height() / 2.0) + width;
+        let outer_radius = |r: Vec2| {
+            if r.x == 0.0 || r.y == 0.0 {
+                Vec2::ZERO
+            } else {
+                Vec2::new((r.x + dx).max(0.0), (r.y + dy).max(0.0))
+            }
+        };
+        let radii = self.border_radii;
+        Self::new(
+            self.border_box.inflate(dx, dy),
+            Insets::uniform(width),
+            Insets::ZERO,
+            0.0,
+            NonUniformRoundedRectRadii {
+                top_left: outer_radius(radii.top_left),
+                top_right: outer_radius(radii.top_right),
+                bottom_right: outer_radius(radii.bottom_right),
+                bottom_left: outer_radius(radii.bottom_left),
+            },
         )
     }
 
