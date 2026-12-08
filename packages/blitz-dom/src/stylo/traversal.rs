@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use crate::StyleThreading;
 use crate::node::Node;
-use style::animation::AnimationState;
+use style::animation::{AnimationSetKey, AnimationState};
 use style::global_style_data::STYLE_THREAD_POOL;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::ComputedValues;
@@ -52,6 +52,11 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
+        let deferred_delta = self
+            .deferred_animation_anchor_time
+            .take()
+            .map(|anchor_time| now - anchor_time);
+
         // Mark actively animating nodes as dirty
         let mut sets = self.animations.sets.write();
         for (key, set) in sets.iter_mut() {
@@ -80,6 +85,12 @@ impl crate::document::BaseDocument {
             }
 
             for animation in set.animations.iter_mut() {
+                if animation.is_new {
+                    if let Some(delta) = deferred_delta {
+                        animation.started_at += delta;
+                    }
+                    continue;
+                }
                 if animation.state == AnimationState::Pending && animation.started_at <= now {
                     animation.state = AnimationState::Running;
                 }
@@ -91,6 +102,12 @@ impl crate::document::BaseDocument {
             }
 
             for transition in set.transitions.iter_mut() {
+                if transition.is_new {
+                    if let Some(delta) = deferred_delta {
+                        transition.start_time += delta;
+                    }
+                    continue;
+                }
                 if transition.state == AnimationState::Pending && transition.start_time <= now {
                     transition.state = AnimationState::Running;
                 }
@@ -185,6 +202,127 @@ impl crate::document::BaseDocument {
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
 
         // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
+        self.stylist.rule_tree().maybe_gc();
+
+        style::thread_state::exit(ThreadState::LAYOUT);
+    }
+
+    /// Resolve styles for a synchronous layout measurement pass without advancing,
+    /// finishing, or promoting CSS animations/transitions.
+    pub(crate) fn resolve_stylist_for_measurement(&mut self) {
+        style::thread_state::enter(ThreadState::LAYOUT);
+
+        let guard = &self.guard;
+        let guards = StylesheetGuards {
+            author: &guard.read(),
+            ua_or_user: &guard.read(),
+        };
+
+        if let Some(root) = self.nodes[self.root_node_id].first_element_child() {
+            self.stylist
+                .flush(&guards)
+                .process_style(BlitzNode(root), Some(&self.snapshots));
+        }
+
+        let anchor_time = *self
+            .deferred_animation_anchor_time
+            .get_or_insert(self.last_animation_time);
+
+        // Preserve `is_new = false` across `Animation::update_from_other`.
+        let pre_existing_animations: Vec<(AnimationSetKey, Atom)> = {
+            let sets = self.animations.sets.read();
+            let mut existing = Vec::new();
+            for (key, set) in sets.iter() {
+                for animation in &set.animations {
+                    if !animation.is_new {
+                        existing.push((key.clone(), animation.name.clone()));
+                    }
+                }
+            }
+            existing
+        };
+
+        let context = SharedStyleContext {
+            traversal_flags: TraversalFlags::empty(),
+            stylist: &self.stylist,
+            options: GLOBAL_STYLE_DATA.options.clone(),
+            guards,
+            visited_styles_enabled: false,
+            animations: self.animations.clone(),
+            current_time_for_animations: anchor_time,
+            snapshot_map: &self.snapshots,
+            registered_speculative_painters: &RegisteredPaintersImpl,
+        };
+
+        let mut nodes_needing_style_image_flush = Vec::new();
+        if let Some(root) = self.try_root_element() {
+            let token = RecalcStyle::pre_traverse(BlitzNode(root), &context);
+
+            if token.should_traverse() {
+                let mut traverser = RecalcStyle::new(context);
+                let parallel = matches!(self.style_threading, StyleThreading::Parallel);
+                let _traversal_lock = parallel.then(|| {
+                    PARALLEL_TRAVERSAL_LOCK
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                });
+                let pool_guard = parallel.then(|| STYLE_THREAD_POOL.pool());
+                let rayon_pool = pool_guard.as_ref().and_then(|g| g.as_ref());
+                style::driver::traverse_dom(&traverser, token, rayon_pool);
+                nodes_needing_style_image_flush =
+                    std::mem::take(traverser.nodes_needing_style_image_flush.get_mut().unwrap());
+                for node_id in traverser.newly_hidden_nodes.into_inner().unwrap() {
+                    self.clear_subtree_hoisted_children(node_id);
+                }
+            }
+        }
+        self.pending_style_image_nodes
+            .extend(nodes_needing_style_image_flush);
+
+        for opaque in self.snapshots.keys() {
+            let id = NodeId::from_u64(opaque.id() as u64);
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.set_has_snapshot(false);
+            }
+        }
+        self.snapshots.clear();
+
+        {
+            let mut sets = self.animations.sets.write();
+            for (key, name) in &pre_existing_animations {
+                if let Some(set) = sets.get_mut(key) {
+                    for animation in set.animations.iter_mut() {
+                        if animation.name == *name {
+                            animation.is_new = false;
+                        }
+                    }
+                }
+            }
+            for set in sets.values_mut() {
+                set.animations
+                    .retain(|a| !(a.is_new && a.state == AnimationState::Canceled));
+                set.transitions
+                    .retain(|t| !(t.is_new && t.state == AnimationState::Canceled));
+            }
+            let mut emptied = Vec::new();
+            sets.retain(|key, state| {
+                let keep = !state.is_empty();
+                if !keep {
+                    emptied.push(key.node);
+                }
+                keep
+            });
+            for node in emptied {
+                if sets.keys().any(|key| key.node == node) {
+                    continue;
+                }
+                let node_id = NodeId::from_u64(node.id() as u64);
+                if let Some(data) = self.nodes.get(node_id).and_then(|node| node.element_data()) {
+                    data.may_have_animations.store(false, Ordering::Relaxed);
+                }
+            }
+        }
+
         self.stylist.rule_tree().maybe_gc();
 
         style::thread_state::exit(ThreadState::LAYOUT);

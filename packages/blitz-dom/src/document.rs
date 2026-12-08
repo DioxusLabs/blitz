@@ -369,6 +369,10 @@ pub struct BaseDocument {
     // TODO: collapse animating state into a bitflags
     /// Whether there are active CSS animations/transitions (so we should re-render every frame)
     pub(crate) has_active_animations: bool,
+    pub(crate) last_animation_time: f64,
+    /// Frozen animation anchor used by [`Self::resolve_layout_for_measurement`]
+    /// until the next real [`Self::resolve`] re-anchors deferred animations.
+    pub(crate) deferred_animation_anchor_time: Option<f64>,
     /// Whether there is a `<canvas>` element in the DOM (so we should re-render every frame)
     pub(crate) has_canvas: bool,
     /// Whether there are subdocuments that are animating (so we should re-render every frame)
@@ -571,6 +575,8 @@ impl BaseDocument {
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
+            last_animation_time: 0.0,
+            deferred_animation_anchor_time: None,
             subdoc_is_animating: false,
             has_canvas: false,
             sub_document_nodes: HashSet::new(),

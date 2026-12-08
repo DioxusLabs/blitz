@@ -2,6 +2,8 @@
 
 use blitz_traits::node_id::NodeId;
 use std::cell::RefCell;
+use std::sync::atomic::Ordering;
+use style::invalidation::element::restyle_hints::RestyleHint;
 
 use debug_timer::debug_timer;
 use kurbo::{Affine, Rect};
@@ -38,6 +40,81 @@ use crate::{
 impl BaseDocument {
     /// Restyle the tree and then relayout it
     pub fn resolve(&mut self, current_time_for_animations: f64) {
+        self.resolve_inner(Some(current_time_for_animations));
+    }
+
+    /// Resolve style and layout for synchronous geometry measurement without
+    /// advancing or starting animations on the frame timeline.
+    ///
+    /// Animations and transitions triggered during measurement remain `is_new`
+    /// and are re-anchored to the real timestamp on the next [`Self::resolve`].
+    pub fn resolve_layout_for_measurement(&mut self) {
+        self.resolve_inner(None);
+    }
+
+    /// Temporarily suspend all CSS animations and transitions stored on `node_id`
+    /// (including pseudo-elements) while running `f`, then restore them afterward.
+    pub fn with_node_animations_suspended<R>(
+        &mut self,
+        node_id: NodeId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(opaque) = self.nodes.get(node_id).map(|node| node.opaque()) else {
+            return f(self);
+        };
+
+        let suspended: Vec<_> = {
+            let mut sets = self.animations.sets.write();
+            let keys: Vec<_> = sets
+                .keys()
+                .filter(|key| key.node == opaque)
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| sets.remove(&key).map(|set| (key, set)))
+                .collect()
+        };
+
+        let prev_may_have_animations = self
+            .nodes
+            .get(node_id)
+            .and_then(|node| node.element_data())
+            .map(|el| el.may_have_animations.swap(false, Ordering::Relaxed))
+            .unwrap_or(false);
+
+        if !suspended.is_empty()
+            && let Some(node) = self.nodes.get_mut(node_id)
+        {
+            node.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+        }
+
+        let result = f(self);
+
+        if !suspended.is_empty() {
+            let mut sets = self.animations.sets.write();
+            sets.retain(|key, _| key.node != opaque);
+            for (key, set) in suspended {
+                sets.insert(key, set);
+            }
+            drop(sets);
+
+            if let Some(node) = self.nodes.get_mut(node_id) {
+                if let Some(el) = node.element_data() {
+                    el.may_have_animations.store(true, Ordering::Relaxed);
+                }
+                node.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+            }
+        } else if prev_may_have_animations
+            && let Some(node) = self.nodes.get(node_id)
+            && let Some(el) = node.element_data()
+        {
+            el.may_have_animations.store(true, Ordering::Relaxed);
+        }
+
+        result
+    }
+
+    fn resolve_inner(&mut self, current_time_for_animations: Option<f64>) {
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
@@ -60,11 +137,10 @@ impl BaseDocument {
             return;
         }
 
-        self.resolve_scroll_animation();
+        if let Some(now) = current_time_for_animations {
+            self.last_animation_time = now;
+            self.resolve_scroll_animation();
 
-        // Drop scrollbar-activity entries whose fade-out has finished (also
-        // sheds entries for removed nodes).
-        {
             use crate::node::scrollbar::{FADE_DELAY, FADE_DURATION};
             self.scrollbar_activity
                 .retain(|_, last| last.elapsed() < FADE_DELAY + FADE_DURATION);
@@ -78,7 +154,11 @@ impl BaseDocument {
         self.flush_pending_device_changes();
 
         // we need to resolve stylist first since it will need to drive our layout bits
-        self.resolve_stylist(current_time_for_animations);
+        if let Some(now) = current_time_for_animations {
+            self.resolve_stylist(now);
+        } else {
+            self.resolve_stylist_for_measurement();
+        }
         timer.record_time("style");
 
         // Non-incremental mode is "every node is damaged every frame": mark the
@@ -109,9 +189,11 @@ impl BaseDocument {
         // Next we resolve layout with the data resolved by stlist
         self.resolve_layout();
         self.clamp_viewport_scroll();
-        self.clamp_scroll_animation();
-        self.queue_scrollend_events();
-        self.check_resize_observers();
+        if current_time_for_animations.is_some() {
+            self.clamp_scroll_animation();
+            self.queue_scrollend_events();
+            self.check_resize_observers();
+        }
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 
@@ -140,7 +222,9 @@ impl BaseDocument {
         // pass (the clearing loop would otherwise wipe them). Any resulting
         // restyle is picked up on the next resolve pass; a redraw is requested
         // if the hovered node actually changes.
-        self.refresh_hover();
+        if current_time_for_animations.is_some() {
+            self.refresh_hover();
+        }
 
         let mut subdoc_is_animating = false;
         for &node_id in &self.sub_document_nodes {
@@ -161,12 +245,17 @@ impl BaseDocument {
                 );
                 drop(sub_viewport);
 
-                sub_doc.resolve(current_time_for_animations);
-
-                subdoc_is_animating |= sub_doc.is_animating();
+                if let Some(now) = current_time_for_animations {
+                    sub_doc.resolve(now);
+                    subdoc_is_animating |= sub_doc.is_animating();
+                } else {
+                    sub_doc.resolve_layout_for_measurement();
+                }
             }
         }
-        self.subdoc_is_animating = subdoc_is_animating;
+        if current_time_for_animations.is_some() {
+            self.subdoc_is_animating = subdoc_is_animating;
+        }
         timer.record_time("subdocs");
 
         timer.print_times(&format!("Resolve({}): ", self.id()));
