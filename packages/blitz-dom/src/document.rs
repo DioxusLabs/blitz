@@ -1488,22 +1488,9 @@ impl BaseDocument {
 
     fn parse_media_list(&self, media: &str) -> MediaList {
         use cssparser::Parser;
-        use style::parser::ParserContext;
         use style::stylesheets::CssRuleType;
-        use style_traits::ParsingMode;
 
-        let url_data = self.url.url_extra_data();
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url_data,
-            Some(CssRuleType::Media),
-            ParsingMode::DEFAULT,
-            self.stylist.quirks_mode(),
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
+        let mut context = self.stylo_parser_context(CssRuleType::Media);
         MediaList::parse(&mut context, &mut Parser::new(media))
     }
 
