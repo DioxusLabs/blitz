@@ -6,7 +6,7 @@ use peniko::{Color, Fill};
 use smallvec::SmallVec;
 use style::{
     computed_values::border_collapse::T as BorderCollapse,
-    values::computed::{BorderStyle, OutlineStyle},
+    values::computed::{BorderStyle, Color as StyloColor, OutlineStyle},
 };
 
 use crate::{
@@ -145,13 +145,39 @@ fn sample_points_along_path(path: &BezPath, spacing: f64, count: usize) -> Vec<P
     points
 }
 
+/// The style and colour of one edge of a border or outline.
+#[derive(Clone, Copy)]
+struct BorderSide {
+    style: BorderStyle,
+    color: Color,
+}
+
 impl ElementCx<'_, '_> {
     /// Draw all borders for a node
     pub(crate) fn draw_border(&self, scene: &mut impl PaintScene) {
-        let style = &*self.style;
-        let border = style.get_border();
-        let current_color = style.clone_color();
+        let border = self.style.get_border();
+        let current_color = self.style.clone_color();
+        let side = |style: BorderStyle, color: &StyloColor| BorderSide {
+            style,
+            color: color.resolve_to_absolute(&current_color).as_srgb_color(),
+        };
+        let sides = [
+            side(border.border_top_style, &border.border_top_color),
+            side(border.border_right_style, &border.border_right_color),
+            side(border.border_bottom_style, &border.border_bottom_color),
+            side(border.border_left_style, &border.border_left_color),
+        ];
+        self.draw_border_frame(scene, &self.frame, sides);
+    }
 
+    /// Draw the border region of `frame`, with `sides` giving the style and colour of
+    /// its top, right, bottom and left edges. Paints both borders and outlines.
+    fn draw_border_frame(
+        &self,
+        scene: &mut impl PaintScene,
+        frame: &CssBox,
+        sides: [BorderSide; 4],
+    ) {
         // Fast path: a uniform-width, single-color solid border whose corners are
         // all circular arcs (equal x and y radius — sharp rectangles, ordinary
         // rounded rectangles and circles all qualify) can be drawn as a single
@@ -163,34 +189,23 @@ impl ElementCx<'_, '_> {
         // A full ellipse (`border-radius: 50%` on a non-square box) has the same
         // seam problem but no rounded-rect representation, so it is stroked as an
         // ellipse.
-        let all_solid = border.border_top_style == BorderStyle::Solid
-            && border.border_right_style == BorderStyle::Solid
-            && border.border_bottom_style == BorderStyle::Solid
-            && border.border_left_style == BorderStyle::Solid;
-        if all_solid {
-            let color = border
-                .border_top_color
-                .resolve_to_absolute(&current_color)
-                .as_srgb_color();
-            let same_color = [
-                &border.border_right_color,
-                &border.border_bottom_color,
-                &border.border_left_color,
-            ]
+        let color = sides[0].color;
+        let uniform_solid = sides
             .iter()
-            .all(|c| c.resolve_to_absolute(&current_color).as_srgb_color() == color);
-            let bw = self.frame.border_width;
+            .all(|side| side.style == BorderStyle::Solid && side.color == color);
+        if uniform_solid {
+            let bw = frame.border_width;
             let uniform_width = bw.x0 == bw.y0 && bw.x0 == bw.x1 && bw.x0 == bw.y1 && bw.x0 > 0.0;
-            if same_color && uniform_width && color.components[3] > 0.0 {
-                let bb = self.frame.border_box;
-                let pb = self.frame.padding_box();
+            if uniform_width && color.components[3] > 0.0 {
+                let bb = frame.border_box;
+                let pb = frame.padding_box();
                 let width = (bb.width() - pb.width()) / 2.0;
                 // Miter join keeps sharp corners square. It has no effect on rounded
                 // corners, whose arcs meet the straight edges tangentially.
                 let stroke = Stroke::new(width).with_join(Join::Miter);
 
-                if self.frame.is_uniform_corner_border() {
-                    let radii = self.frame.border_radii;
+                if frame.is_uniform_corner_border() {
+                    let radii = frame.border_radii;
                     // The stroke matches the CSS border shape only when each corner is
                     // sharp or its radius is at least the border width (outer radius
                     // `r`, inner radius `r - width`, concentric). For 0 < r < width CSS
@@ -223,7 +238,7 @@ impl ElementCx<'_, '_> {
                         );
                         return;
                     }
-                } else if self.frame.is_elliptical_border() {
+                } else if frame.is_elliptical_border() {
                     // Center-line radii, straight from the boxes.
                     let rx = (bb.width() + pb.width()) / 4.0;
                     let ry = (bb.height() + pb.height()) / 4.0;
@@ -249,32 +264,22 @@ impl ElementCx<'_, '_> {
         // and inner halves of a `groove`/`ridge`).
         let mut borders: SmallVec<[(Color, BezPath); 8]> = SmallVec::new();
 
-        for &edge in &[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
-            let (color, edge_style) = match edge {
-                Edge::Top => (&border.border_top_color, border.border_top_style),
-                Edge::Right => (&border.border_right_color, border.border_right_style),
-                Edge::Bottom => (&border.border_bottom_color, border.border_bottom_style),
-                Edge::Left => (&border.border_left_color, border.border_left_style),
-            };
-            let color = color.resolve_to_absolute(&current_color).as_srgb_color();
-
+        let edges = [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left];
+        for (edge, side) in edges.into_iter().zip(sides) {
+            let color = side.color;
             if color.components[3] <= 0.0 {
                 continue;
             }
 
-            match edge_style {
+            match side.style {
                 // `none`/`hidden` produce a zero-width border during layout, but
                 // guard against drawing them anyway.
                 BorderStyle::None | BorderStyle::Hidden => {}
 
                 // Dashed and dotted edges are drawn immediately as their own
                 // (clipped) shapes rather than being batched with the solid edges.
-                BorderStyle::Dotted => {
-                    self.draw_dotted_border_edge(scene, &self.frame, edge, color)
-                }
-                BorderStyle::Dashed => {
-                    self.draw_dashed_border_edge(scene, &self.frame, edge, color)
-                }
+                BorderStyle::Dotted => self.draw_dotted_border_edge(scene, frame, edge, color),
+                BorderStyle::Dashed => self.draw_dashed_border_edge(scene, frame, edge, color),
 
                 // A double border is two solid lines separated by a gap, splitting
                 // the border width into three equal parts (outer line / gap / inner
@@ -284,19 +289,11 @@ impl ElementCx<'_, '_> {
                     // Needs at least 3px (one device pixel per line and per gap) to
                     // render as two lines; thinner borders fall back to a solid
                     // fill, matching browser behaviour.
-                    let path = if self.frame.edge_width(edge) < 3.0 * self.scale {
-                        self.frame.border_edge_shape(edge)
+                    let path = if frame.edge_width(edge) < 3.0 * self.scale {
+                        frame.border_edge_shape(edge)
                     } else {
-                        let mut path = self
-                            .frame
-                            .border_slice(0.0, 1.0 / 3.0)
-                            .border_edge_shape(edge);
-                        path.extend(
-                            &self
-                                .frame
-                                .border_slice(2.0 / 3.0, 1.0)
-                                .border_edge_shape(edge),
-                        );
+                        let mut path = frame.border_slice(0.0, 1.0 / 3.0).border_edge_shape(edge);
+                        path.extend(&frame.border_slice(2.0 / 3.0, 1.0).border_edge_shape(edge));
                         path
                     };
                     borders.push((color, path));
@@ -305,30 +302,24 @@ impl ElementCx<'_, '_> {
                 // `inset`/`outset` are solid, but each edge is shaded lighter or
                 // darker to give a bevelled (3D) appearance.
                 BorderStyle::Inset | BorderStyle::Outset => {
-                    let inset = edge_style == BorderStyle::Inset;
+                    let inset = side.style == BorderStyle::Inset;
                     let shade = beveled_edge_color(color, edge, inset);
-                    borders.push((shade, self.frame.border_edge_shape(edge)));
+                    borders.push((shade, frame.border_edge_shape(edge)));
                 }
 
                 // `groove`/`ridge` split each edge into an outer and an inner half,
                 // each shaded as if it were `inset`/`outset`, producing a carved or
                 // raised ridge.
                 BorderStyle::Groove | BorderStyle::Ridge => {
-                    let ridge = edge_style == BorderStyle::Ridge;
+                    let ridge = side.style == BorderStyle::Ridge;
                     let (outer, inner) = grooved_edge_colors(color, edge, ridge);
-                    borders.push((
-                        outer,
-                        self.frame.border_slice(0.0, 0.5).border_edge_shape(edge),
-                    ));
-                    borders.push((
-                        inner,
-                        self.frame.border_slice(0.5, 1.0).border_edge_shape(edge),
-                    ));
+                    borders.push((outer, frame.border_slice(0.0, 0.5).border_edge_shape(edge)));
+                    borders.push((inner, frame.border_slice(0.5, 1.0).border_edge_shape(edge)));
                 }
 
                 // Solid fills the whole edge region with the border colour.
                 BorderStyle::Solid => {
-                    borders.push((color, self.frame.border_edge_shape(edge)));
+                    borders.push((color, frame.border_edge_shape(edge)));
                 }
             }
         }
@@ -637,61 +628,28 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    /// ✅ dotted - Defines a dotted border
-    /// ✅ dashed - Defines a dashed border
-    /// ✅ solid - Defines a solid border
-    /// ❌ double - Defines a double border
-    /// ❌ groove - Defines a 3D grooved border. The effect depends on the border-color value
-    /// ❌ ridge - Defines a 3D ridged border. The effect depends on the border-color value
-    /// ❌ inset - Defines a 3D inset border. The effect depends on the border-color value
-    /// ❌ outset - Defines a 3D outset border. The effect depends on the border-color value
-    /// ✅ none - Defines no border
-    /// ✅ hidden - Defines a hidden border
+    /// Draw a node's outline as a uniform border around its border box, pushed out by
+    /// `outline-offset`. `outline-style: auto` is not painted.
     pub(crate) fn draw_outline(&self, scene: &mut impl PaintScene) {
         let outline = self.style.get_outline();
+        let OutlineStyle::BorderStyle(style) = outline.outline_style else {
+            return;
+        };
+        if style.none_or_hidden() {
+            return;
+        }
+        let width = outline.outline_width.0.to_f64_px() * self.scale;
+        if width <= 0.0 {
+            return;
+        }
 
         let current_color = self.style.clone_color();
         let color = outline
             .outline_color
             .resolve_to_absolute(&current_color)
             .as_srgb_color();
-
-        let style = match outline.outline_style {
-            OutlineStyle::Auto => return,
-            OutlineStyle::BorderStyle(style) => style,
-        };
-
-        let path = match style {
-            BorderStyle::None | BorderStyle::Hidden => return,
-            BorderStyle::Solid => self.frame.outline(),
-
-            BorderStyle::Dotted | BorderStyle::Dashed => {
-                let offset = outline.outline_offset.to_f64_px() * self.scale;
-                let frame = self.frame.outline_as_border(offset);
-                for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
-                    if style == BorderStyle::Dotted {
-                        self.draw_dotted_border_edge(scene, &frame, edge, color);
-                    } else {
-                        self.draw_dashed_border_edge(scene, &frame, edge, color);
-                    }
-                }
-                return;
-            }
-            // TODO: Implement other border styles
-            BorderStyle::Inset
-            | BorderStyle::Groove
-            | BorderStyle::Outset
-            | BorderStyle::Ridge
-            | BorderStyle::Double => self.frame.outline(),
-        };
-
-        scene.fill(
-            Fill::NonZero,
-            self.transform,
-            color,
-            None,
-            &path,
-            AntiAliasing::Enabled,
-        );
+        let offset = outline.outline_offset.to_f64_px() * self.scale;
+        let frame = self.frame.outline_as_border(width, offset);
+        self.draw_border_frame(scene, &frame, [BorderSide { style, color }; 4]);
     }
 }
