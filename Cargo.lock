@@ -3317,8 +3317,7 @@ dependencies = [
 [[package]]
 name = "fontique"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed8fc5fa81f4bf159a67873d2536575bc7b6e4cc21453aa232573372b19aac6b"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 dependencies = [
  "hashbrown 0.17.2",
  "linebender_resource_handle",
@@ -6236,8 +6235,7 @@ dependencies = [
 [[package]]
 name = "parlance"
 version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 dependencies = [
  "bytemuck",
 ]
@@ -6245,8 +6243,7 @@ dependencies = [
 [[package]]
 name = "parley"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61c998861be0826caf644770d2c2471af7c8167d39094dc863fa02e46de7ae73"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 dependencies = [
  "fontique",
  "hashbrown 0.17.2",
@@ -6276,8 +6273,7 @@ dependencies = [
 [[package]]
 name = "parley_data"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adaec4150e143a9e107cb1d27b79874a05b7ffb451e0dbe26d90a1b5784de6fb"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 dependencies = [
  "icu_collections",
  "icu_properties",
@@ -6286,14 +6282,12 @@ dependencies = [
 [[package]]
 name = "parley_emoji"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bbf00ee69c3c72a0ed82cd1a0f178db7953bbc9fb0e111a9f77e8cc9471f7a1"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 
 [[package]]
 name = "parley_engine"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69dd62a75f25b47df7b5eebb57206a701b92b253b99500169b7aa9c7480d06b9"
+source = "git+https://github.com/linebender/parley?rev=d7ca21374b94fc404d9ea0725dcd311d9a1a7d12#d7ca21374b94fc404d9ea0725dcd311d9a1a7d12"
 dependencies = [
  "harfrust",
  "icu_locale_core",
@@ -8431,7 +8425,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

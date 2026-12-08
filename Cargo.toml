@@ -333,3 +333,11 @@ wgpu_context = { workspace = true }
 # [patch."https://github.com/linebender/parley"]
 # parley = { path = "../parley/parley" }
 # fontique = { path = "../parley/fontique" }
+
+[patch.crates-io]
+parley = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }
+fontique = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }
+parlance = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }
+parley_engine = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }
+parley_data = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }
+parley_emoji = { git = "https://github.com/linebender/parley", rev = "d7ca21374b94fc404d9ea0725dcd311d9a1a7d12" }

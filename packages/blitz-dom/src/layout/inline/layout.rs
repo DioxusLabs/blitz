@@ -579,9 +579,7 @@ impl LayoutPassState<'_> {
                 // baseline splits that space into ascent (`margin.top + baseline`) and descent
                 // (`margin.bottom + height - baseline`), either of which may be negative. A box
                 // without a baseline sits on the baseline and cannot reserve negative space.
-                // Kept finite: huge author lengths can sum to infinity, which is taller than
-                // the line breaker's `f32::MAX` height limit, and it then yields
-                // `MaxHeightExceeded` for this box forever without advancing.
+                // Kept finite: huge author lengths can sum to infinity.
                 let margin_box_height = margin.top + margin.bottom + output.size.height;
                 ibox.height = if ibox.baseline.is_some() {
                     (margin_box_height * scale).min(f32::MAX)
@@ -896,10 +894,6 @@ impl LayoutPassState<'_> {
                         }
 
                         line_start_state = has_active_floats.then(|| breaker.state().clone());
-                        continue;
-                    }
-                    YieldData::MaxHeightExceeded(_data) => {
-                        // TODO
                         continue;
                     }
                     YieldData::FloatedBox(box_break_data) => {
