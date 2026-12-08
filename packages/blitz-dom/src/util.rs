@@ -42,13 +42,7 @@ pub fn decode_font_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
 #[cfg(feature = "svg")]
 use std::sync::{Arc, LazyLock};
 #[cfg(feature = "svg")]
-use usvg::fontdb;
-#[cfg(feature = "svg")]
-pub(crate) static FONT_DB: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
-    let mut db = fontdb::Database::new();
-    db.load_system_fonts();
-    Arc::new(db)
-});
+static FONT_RESOLVER: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
 
 /// Which kind of CSS image layer list (`background-image` or `mask-image`) to
 /// flush from style to dedicated storage on the node.
@@ -173,18 +167,17 @@ pub(crate) fn parse_svg(
         &std::collections::HashMap<String, crate::node::ImageData>,
     )>,
 ) -> Result<crate::node::SvgImageData, usvg::Error> {
-    let options = usvg::Options {
-        fontdb: Arc::clone(&*FONT_DB),
-        image_href_resolver: usvg::ImageHrefResolver {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-            resolve_string: Box::new(move |href, _| {
+            resolve_string: Box::new(move |href, _, _| {
                 let (base_url, image_cache) = images?;
                 svg_image_kind(image_cache.get(base_url.resolve_relative(href)?.as_str())?)
             }),
         },
-        ..Default::default()
+        font: &*FONT_RESOLVER,
     };
-    crate::node::SvgImageData::from_data(source, &options)
+    crate::node::SvgImageData::from_data(source, &usvg::Options::default(), &resolvers)
 }
 
 /// A loaded image as an image usvg can render
