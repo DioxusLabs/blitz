@@ -30,7 +30,7 @@ pub fn main() {
     application.add_window(window);
 
     // Run event loop
-    event_loop.run_app(application).unwrap()
+    event_loop.run_app(Box::new(application)).unwrap()
 }
 
 static HTML: &str = r#"
