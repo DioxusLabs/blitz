@@ -1,10 +1,17 @@
 #![warn(missing_docs)]
 
-//! CSS text processing for Parley's [`StyleRunBuilder`](parley::StyleRunBuilder): `text-transform`,
-//! white space collapsing, and a map between offsets in the source text nodes and offsets in
-//! the laid out text.
+//! CSS text processing for Parley: `text-transform`, white space collapsing, and a map between
+//! offsets in the source text nodes and offsets in the laid out text.
 //!
-//! For each inline formatting context, push its text nodes in order:
+//! [`InlineBuilder`] builds an inline formatting context from a tree of styled spans, in place
+//! of Parley's `TreeBuilder`: push spans with [`InlineBuilder::push_span`], push each text node,
+//! inline box and line break into the current span, and pop spans as their elements end. It
+//! applies each span's [`CaseTransform`], collapses white space as the span's style says, emits
+//! style runs into Parley's [`StyleRunBuilder`](parley::StyleRunBuilder), and records the
+//! [`TextOffsetMap`] as it goes. [`InlineBuilder::build_into`] builds the layout and returns the
+//! layout text and the map.
+//!
+//! The parts it is built from can also be used directly:
 //!
 //! 1. [`TextTransformer::transform`] applies a [`CaseTransform`] to a text node's content and
 //!    reports where the output's length differs from its source as [`TextChange`]s.
@@ -20,10 +27,12 @@
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
 
+mod builder;
 mod collapse;
 mod offset_map;
 mod text_transform;
 
+pub use builder::InlineBuilder;
 pub use collapse::{TextChange, WhiteSpace, WhiteSpaceCollapser};
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_transform::{
