@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
     task::Poll,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 #[cfg(feature = "cache")]
 use http_cache_reqwest::{
@@ -78,6 +78,7 @@ where
 pub struct Provider {
     client: Client,
     waker: Arc<dyn NetWaker>,
+    pending: watch::Sender<usize>,
     per_host_limits: HostLimits,
     #[cfg(feature = "cache")]
     cache_manager: CACacheManager,
@@ -119,6 +120,7 @@ impl Provider {
         Self {
             client,
             waker,
+            pending: watch::Sender::new(0),
             per_host_limits: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(feature = "cache")]
             cache_manager,
@@ -128,10 +130,27 @@ impl Provider {
         Arc::new(Self::new(waker))
     }
     pub fn is_empty(&self) -> bool {
-        Arc::strong_count(&self.waker) == 1
+        self.count() == 0
     }
     pub fn count(&self) -> usize {
-        Arc::strong_count(&self.waker) - 1
+        *self.pending.borrow()
+    }
+
+    /// Wait for resource requests made through [`NetProvider::fetch`] and apply their results.
+    ///
+    /// Pass a closure such as `|| document.resolve_at_time_origin()` to prepare a one-shot render.
+    /// The closure runs when no requests are in flight and runs again if it starts any new
+    /// requests (for example, loading fonts from a freshly applied stylesheet). Failed
+    /// requests also count as finished. Ordinary interactive renders need not wait.
+    pub async fn settle(&self, mut apply: impl FnMut()) {
+        let mut pending = self.pending.subscribe();
+        loop {
+            pending.wait_for(|count| *count == 0).await.unwrap();
+            apply();
+            if !pending.has_changed().unwrap() {
+                break;
+            }
+        }
     }
 
     #[cfg(feature = "cache")]
@@ -285,7 +304,9 @@ impl NetProvider for Provider {
         tracing::info!(url = request.url.as_str(), "Fetching");
 
         let waker = self.waker.clone();
+        let pending = PendingRequest::new(self.pending.clone());
         spawn(async move {
+            let _pending = pending;
             let url = request.url.to_string();
 
             let signal = request.signal.take();
@@ -315,6 +336,21 @@ impl NetProvider for Provider {
             };
             waker.wake(doc_id);
         });
+    }
+}
+
+struct PendingRequest(watch::Sender<usize>);
+
+impl PendingRequest {
+    fn new(pending: watch::Sender<usize>) -> Self {
+        pending.send_modify(|count| *count += 1);
+        Self(pending)
+    }
+}
+
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
     }
 }
 
@@ -527,6 +563,50 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         assert!(fetch(&format!("http://{addr}/missing.css")).is_err());
+    }
+
+    #[test]
+    fn settle_applies_followup_requests_even_when_they_fail() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let waker = Arc::new(DummyNetWaker);
+            let provider = Provider::new(Some(waker.clone()));
+            assert!(provider.is_empty());
+
+            let start = |url: &str| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                provider.fetch(
+                    42,
+                    Request::get(url.parse().unwrap()),
+                    Box::new(Handler {
+                        tx,
+                        completed: Arc::new(AtomicBool::new(false)),
+                    }),
+                );
+                rx
+            };
+            let mut css = Some(start("data:text/css,body%7Bcolor:red%7D"));
+            let mut font = None;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                provider.settle(|| {
+                    if let Some(mut css) = css.take() {
+                        assert_eq!(css.try_recv().unwrap().unwrap(), "body{color:red}");
+                        font = Some(start("unsupported://example.com/font.woff2"));
+                    } else {
+                        assert!(font.take().unwrap().try_recv().unwrap().is_err());
+                    }
+                }),
+            )
+            .await
+            .expect("requests must settle");
+            assert!(font.is_none());
+            assert!(provider.is_empty());
+            drop(waker);
+        });
     }
 
     #[test]
