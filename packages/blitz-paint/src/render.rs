@@ -29,7 +29,7 @@ use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::Point as BlitzPoint;
 
-use style::values::computed::{BorderCornerRadius, ColorOrAuto};
+use style::values::computed::{BorderCornerRadius, ColorOrAuto, OutlineStyle};
 use style::{
     properties::{
         ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
@@ -634,8 +634,8 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         );
 
         let paints_own_box = !node.is_inline_with_only_block_children();
+        let mut outline_painted = false;
 
-        cx.draw_outline(scene);
         if paints_own_box {
             cx.draw_outset_box_shadow(scene);
         }
@@ -684,9 +684,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
                 // Opacity/Filter layer if box has opacity or a filter.
                 // Clipped to border-box as it needs to include the background and borders.
+                let has_effect_layer = has_opacity || filter.is_some() || backdrop_filter.is_some();
                 self.layer_manager.maybe_with_layer(
                     scene,
-                    has_opacity || filter.is_some() || backdrop_filter.is_some(),
+                    has_effect_layer,
                     BlendMode::default(),
                     opacity,
                     cx.transform,
@@ -713,7 +714,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                         };
 
                         // Clip layer if box requires clipping. Opacity set to 1.0
-                        self.layer_manager.maybe_with_layer(
+                        let overflow_layer_pushed = self.layer_manager.maybe_push_layer(
                             scene,
                             should_clip,
                             BlendMode::default(),
@@ -722,27 +723,48 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                             clip,
                             None,
                             None,
-                            |scene| {
-                                // Now that background has been drawn, offset pos and cx in order to draw our contents scrolled
-                                let content_position = Point {
-                                    x: content_position.x - node.scroll_offset().x,
-                                    y: content_position.y - node.scroll_offset().y,
-                                };
-
-                                cx.transform = self.scrolled_transform(node, cx.transform);
-                                cx.draw_image(scene);
-                                #[cfg(feature = "svg")]
-                                cx.draw_svg(scene);
-                                #[cfg(feature = "custom-widget")]
-                                cx.draw_custom_widget(scene);
-                                cx.draw_sub_document(scene);
-                                cx.draw_input(scene);
-                                cx.draw_text_input_text(scene, content_position);
-                                cx.draw_inline_layout(scene, content_position);
-                                cx.draw_marker(scene, content_position);
-                                cx.draw_children(scene, cx.transform, child_clip_rect);
-                            },
                         );
+
+                        let content_position = Point {
+                            x: content_position.x - node.scroll_offset().x,
+                            y: content_position.y - node.scroll_offset().y,
+                        };
+                        let scrolled_transform = self.scrolled_transform(node, cx.transform);
+                        cx.transform = scrolled_transform;
+                        cx.draw_image(scene);
+                        #[cfg(feature = "svg")]
+                        cx.draw_svg(scene);
+                        #[cfg(feature = "custom-widget")]
+                        cx.draw_custom_widget(scene);
+                        cx.draw_sub_document(scene);
+                        cx.draw_input(scene);
+                        cx.draw_text_input_text(scene, content_position);
+                        cx.draw_inline_layout(scene, content_position);
+                        cx.draw_marker(scene, content_position);
+                        cx.transform = unscrolled_transform;
+
+                        // Appendix E step 7: a local paint layer can contain
+                        // positioned descendants of the enclosing stacking context.
+                        let outline_with_box = node.stacking_context.is_none()
+                            && !has_effect_layer
+                            && cx.frame.outline_width > 0.0
+                            && matches!(
+                                styles.get_outline().outline_style,
+                                OutlineStyle::BorderStyle(style) if !style.none_or_hidden()
+                            );
+                        if outline_with_box {
+                            if overflow_layer_pushed {
+                                scene.pop_layer();
+                            }
+                            cx.draw_outline(scene);
+                            outline_painted = true;
+                            if overflow_layer_pushed {
+                                scene.push_clip_layer(Fill::NonZero, unscrolled_transform, clip);
+                            }
+                        }
+                        cx.draw_children(scene, scrolled_transform, child_clip_rect);
+                        self.layer_manager
+                            .maybe_pop_layer(scene, overflow_layer_pushed);
 
                         // Overlay scrollbars, drawn unscrolled above the
                         // clipped content.
@@ -759,6 +781,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 cx.maybe_pop_css_mask_layer(scene, mask_layer_pushed);
             },
         );
+
+        if !outline_painted {
+            cx.draw_outline(scene);
+        }
 
         self.layer_manager
             .maybe_pop_layer(scene, blend_layer_pushed);
