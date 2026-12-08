@@ -1486,7 +1486,7 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
-    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
+    fn parse_media_list(&self, media: &str) -> MediaList {
         use cssparser::Parser;
         use style::parser::ParserContext;
         use style::stylesheets::CssRuleType;
@@ -1504,8 +1504,25 @@ impl BaseDocument {
             None,
             Default::default(),
         );
-        let list = MediaList::parse(&mut context, &mut Parser::new(media));
+        MediaList::parse(&mut context, &mut Parser::new(media))
+    }
+
+    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
+        let list = self.parse_media_list(media);
         *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
+    }
+
+    /// Whether a `media` attribute value matches the current device
+    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
+        use style::stylesheets::CustomMediaEvaluator;
+
+        let list = self.parse_media_list(media);
+        let quirks_mode = self.stylist.quirks_mode();
+        list.evaluate(
+            self.stylist_device(),
+            quirks_mode,
+            &mut CustomMediaEvaluator::none(),
+        )
     }
 
     pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {

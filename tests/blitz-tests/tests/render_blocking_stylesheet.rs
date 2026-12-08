@@ -10,6 +10,7 @@
 use blitz_dom::DocumentConfig;
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+use blitz_traits::shell::{ColorScheme, Viewport};
 use std::sync::{Arc, Mutex};
 use style::properties::generated::longhands::visibility::computed_value::T as Visibility;
 
@@ -148,4 +149,26 @@ fn transition_does_not_start_from_pre_stylesheet_styles() {
 
     // And nothing should be animating.
     assert!(!doc.is_animating());
+}
+
+#[test]
+fn stylesheet_with_non_matching_media_does_not_block_rendering() {
+    for (media, blocks) in [
+        ("print", false),
+        ("(max-width: 1px)", false),
+        ("screen", true),
+    ] {
+        let net = Arc::new(ManualNetProvider::default());
+        let doc = HtmlDocument::from_html(
+            &HTML.replace("<link ", &format!(r#"<link media="{media}" "#)),
+            DocumentConfig {
+                base_url: Some("http://example.com/".to_string()),
+                net_provider: Some(net.clone()),
+                viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(net.requests.lock().unwrap().len(), 1, "{media} is fetched");
+        assert_eq!(doc.has_pending_critical_resources(), blocks, "{media}");
+    }
 }
