@@ -6,7 +6,9 @@ mod queue;
 mod wheel;
 
 use crate::util::Point;
-use blitz_traits::events::{BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent};
+use blitz_traits::events::{
+    BlitzDragOperation, DomEvent, DomEventData, HitResult, PointerCoords, UiEvent,
+};
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::handle_ime_event;
 use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
@@ -130,6 +132,7 @@ fn map_dom_event_to_ui_event(
 pub(crate) fn handle_dom_event(
     doc: &mut BaseDocument,
     event: &mut DomEvent,
+    _hit: Option<HitResult>,
     default_prevented: bool,
 ) {
     // `dragleave` can't be cancelled
@@ -203,6 +206,11 @@ pub(crate) fn handle_dom_event(
 
     // Handle event forwarding for custom widget
     #[cfg(feature = "custom-widget")]
+    let widget_point = _hit.map(|hit| Point {
+        x: hit.x - node.final_layout().border.left - node.final_layout().padding.left,
+        y: hit.y - node.final_layout().border.top - node.final_layout().padding.top,
+    });
+    #[cfg(feature = "custom-widget")]
     if let Some(widget_data) = node
         .element_data_mut()
         .and_then(|el| el.custom_widget_data_mut())
@@ -214,21 +222,38 @@ pub(crate) fn handle_dom_event(
         let viewport_scroll = Point { x: 0.0, y: 0.0 };
         let ui_event = map_dom_event_to_ui_event(event, pos, viewport_scroll);
 
-        // A widget accepts a drop by setting the `dropEffect` of a `DragOver` event
-        if let Some(UiEvent::DragOver(event)) = &ui_event {
-            event
-                .data_transfer_mut()
-                .set_drop_effect(BlitzDragOperation::None);
-        }
+        if let Some(mut ui_event) = ui_event {
+            let pointer_coords = match &mut ui_event {
+                UiEvent::PointerMove(event)
+                | UiEvent::PointerDown(event)
+                | UiEvent::PointerUp(event)
+                | UiEvent::PointerCancel(event)
+                | UiEvent::PointerLeave(event) => Some((&mut event.coords, &mut event.element)),
+                UiEvent::Wheel(event) => Some((&mut event.coords, &mut event.element)),
+                _ => None,
+            };
+            if let Some(((coords, element), local)) = pointer_coords.zip(widget_point) {
+                coords.page_x = local.x;
+                coords.page_y = local.y;
+                coords.client_x = local.x;
+                coords.client_y = local.y;
+                element.x = local.x;
+                element.y = local.y;
+            }
+            // A widget accepts a drop by setting the `dropEffect` of a `DragOver` event
+            if let UiEvent::DragOver(event) = &ui_event {
+                event
+                    .data_transfer_mut()
+                    .set_drop_effect(BlitzDragOperation::None);
+            }
 
-        if let Some(ui_event) = &ui_event {
-            widget_data.widget.handle_event(ui_event);
-        }
+            widget_data.widget.handle_event(&ui_event);
 
-        if let Some(UiEvent::DragOver(event)) = &ui_event {
-            let mut data_transfer = event.data_transfer_mut();
-            let drop_effect = data_transfer.allowed_drop_effect();
-            data_transfer.set_drop_effect(drop_effect);
+            if let UiEvent::DragOver(event) = &ui_event {
+                let mut data_transfer = event.data_transfer_mut();
+                let drop_effect = data_transfer.allowed_drop_effect();
+                data_transfer.set_drop_effect(drop_effect);
+            }
         }
 
         if set_focus {

@@ -1,7 +1,7 @@
 use crate::Document;
 use blitz_traits::events::{
     BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation, BlitzPointerEvent, DomEvent,
-    DomEventData, EventDispatchSource, EventState, Point, PointerCoords, UiEvent,
+    DomEventData, EventDispatchSource, EventState, HitResult, Point, PointerCoords, UiEvent,
 };
 use blitz_traits::node_id::NodeId;
 
@@ -397,7 +397,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                     DomEventData::AppleStandardKeybinding(data),
                     EventDispatchSource::Input,
                 );
-                self.run_default_action(&mut dom_event, false);
+                self.run_default_action(&mut dom_event, None, false);
                 self.flush_pending_events();
             }
             UiEvent::DragOver(data) => self.handle_dom_event(DomEvent::new(
@@ -484,8 +484,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             };
         let target = ptr_event.target;
 
-        let mut event_state = EventState::default();
-        event_state = self.run_handler_event(&mut ptr_event, event_state);
+        let (event_state, hit) = self.run_handler_event(&mut ptr_event, EventState::default());
         let mut default_prevented = is_default_prevented(&ptr_event, &event_state);
 
         // Generate the corresponding compatibility event (mouse events for the
@@ -498,24 +497,24 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 if let Some(make_mouse_data) = make_mouse_data {
                     let mut mouse_event =
                         DomEvent::new(target, make_mouse_data(data), EventDispatchSource::Input);
-                    event_state = self.run_handler_event(&mut mouse_event, event_state);
+                    let (event_state, _) = self.run_handler_event(&mut mouse_event, event_state);
                     default_prevented = is_default_prevented(&mouse_event, &event_state);
                 }
             } else if data.is_finger() || data.is_pen() {
                 let mut touch_event =
                     DomEvent::new(target, make_touch_data(data), EventDispatchSource::Input);
-                event_state = self.run_handler_event(&mut touch_event, event_state);
+                let (event_state, _) = self.run_handler_event(&mut touch_event, event_state);
                 default_prevented = is_default_prevented(&touch_event, &event_state);
             }
         }
 
-        self.run_default_action(&mut ptr_event, default_prevented);
+        self.run_default_action(&mut ptr_event, hit, default_prevented);
     }
 
     fn dispatch_event(&mut self, mut event: DomEvent) {
-        let event_state = self.run_handler_event(&mut event, EventState::default());
+        let (event_state, hit) = self.run_handler_event(&mut event, EventState::default());
         let default_prevented = is_default_prevented(&event, &event_state);
-        self.run_default_action(&mut event, default_prevented);
+        self.run_default_action(&mut event, hit, default_prevented);
     }
 
     /// Dispatch the events queued on the document (see [`BaseDocument::queue_event`]) until
@@ -557,6 +556,25 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         target: NodeId,
         coords: &PointerCoords,
         element: &mut Point<f32>,
+    ) -> Option<HitResult> {
+        let doc = self.doc.inner();
+        let hit = doc
+            .hit(coords.page_x, coords.page_y)
+            .filter(|hit| hit.node_id == target);
+        if let Some(hit) = hit {
+            element.x = hit.x;
+            element.y = hit.y;
+            return Some(hit);
+        }
+        self.adjust_element_coords_from_rect(target, coords, element);
+        None
+    }
+
+    fn adjust_element_coords_from_rect(
+        &self,
+        target: NodeId,
+        coords: &PointerCoords,
+        element: &mut Point<f32>,
     ) {
         if let Some(rect) = self.doc.inner().get_client_bounding_rect(target) {
             element.x = coords.client_x - rect.x as f32;
@@ -568,7 +586,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         &mut self,
         event: &mut DomEvent,
         initial_event_state: EventState,
-    ) -> EventState {
+    ) -> (EventState, Option<HitResult>) {
         let chain = if event.bubbles {
             let doc = self.doc.inner();
             doc.node_chain(event.target)
@@ -576,7 +594,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             vec![event.target]
         };
 
-        match &mut event.data {
+        let hit = match &mut event.data {
             DomEventData::PointerMove(data)
             | DomEventData::PointerDown(data)
             | DomEventData::PointerUp(data)
@@ -608,25 +626,30 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             | DomEventData::DragOver(data)
             | DomEventData::DragLeave(data)
             | DomEventData::Drop(data) => {
-                self.adjust_element_coords(event.target, &data.coords, &mut data.element)
+                self.adjust_element_coords_from_rect(event.target, &data.coords, &mut data.element);
+                None
             }
-            _ => {}
-        }
+            _ => None,
+        };
 
         let mut event_state = initial_event_state;
         self.handler
             .handle_event(&chain, event, self.doc, &mut event_state);
 
-        event_state
+        (event_state, hit)
     }
 
     /// Hand an event to the document once its handlers have run. This happens for every
     /// event, including one whose default action was prevented: the document decides what,
     /// if anything, it still has to do with it.
-    fn run_default_action(&mut self, event: &mut DomEvent, default_prevented: bool) {
-        self.doc
-            .inner_mut()
-            .handle_dom_event(event, default_prevented);
+    fn run_default_action(
+        &mut self,
+        event: &mut DomEvent,
+        hit: Option<HitResult>,
+        default_prevented: bool,
+    ) {
+        let mut doc = self.doc.inner_mut();
+        super::handle_dom_event(&mut doc, event, hit, default_prevented);
     }
 }
 
