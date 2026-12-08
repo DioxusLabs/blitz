@@ -5,6 +5,7 @@
 //! This is slower, yes, but happens fast enough that it's not a huge issue.
 
 use crate::node::{ComputedStyleRef, ImageData, NodeData, SpecialElementData};
+use crate::text::TTextEditor as _;
 use crate::{document::BaseDocument, dom_node_id, node::Node, taffy_node_id};
 use blitz_traits::node_id::NodeId as DomNodeId;
 use markup5ever::{LocalName, local_name};
@@ -360,10 +361,7 @@ impl LayoutPassState<'_> {
                             .and_then(|el| el.text_input_data_mut())
                         {
                             input.set_wrap_width(Some(content_width));
-                            input.editor.refresh_layout(
-                                &mut doc.font_ctx.lock().unwrap(),
-                                &mut doc.layout_ctx,
-                            );
+                            input.editor.refresh(&mut doc.text_ctx);
                         }
                     }
                     return output;

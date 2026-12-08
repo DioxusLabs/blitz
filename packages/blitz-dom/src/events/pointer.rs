@@ -20,6 +20,7 @@ use crate::{
     BaseDocument,
     node::{ScrollbarRef, SpecialElementData},
     scrolling::{FlingState, ScrollAnimationState},
+    text::TTextEditor as _,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -336,6 +337,7 @@ pub(crate) fn handle_pointermove(
             return changed;
         }
 
+        text_input_data.editor.refresh(&mut doc.text_ctx);
         let content_box_offset = taffy::Point {
             x: final_layout.padding.left + final_layout.border.left,
             y: final_layout.padding.top
@@ -351,8 +353,7 @@ pub(crate) fn handle_pointermove(
         };
 
         text_input_data.extend_selection_to_point(
-            &mut doc.font_ctx.lock().unwrap(),
-            &mut doc.layout_ctx,
+            &mut doc.text_ctx,
             taffy::Point {
                 x: hit.x - content_box_offset.x + scroll_x,
                 y: hit.y - content_box_offset.y + scroll_y,
@@ -521,14 +522,7 @@ pub(crate) fn handle_pointerdown(
             let node = &mut doc.nodes[actual_target];
             let el = node.data.downcast_element_mut().unwrap();
             if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
-                let mut font_ctx = doc.font_ctx.lock().unwrap();
-                text_input_data.click_at_point(
-                    &mut font_ctx,
-                    &mut doc.layout_ctx,
-                    point,
-                    click_count,
-                    mods.shift(),
-                );
+                text_input_data.click_at_point(&mut doc.text_ctx, point, click_count, mods.shift());
             }
 
             doc.set_focus_to(hit.node_id);

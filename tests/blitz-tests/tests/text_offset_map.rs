@@ -1,7 +1,7 @@
 //! Blitz's use of the `parley_web` offset map: the parts that depend on Blitz's box tree
 //! and Stylo. The collapsing and mapping themselves are tested in `parley_web`.
 
-use blitz_dom::node::TextLayout;
+use blitz_dom::text::backend;
 use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::node_id::NodeId;
@@ -22,7 +22,7 @@ fn layout_doc(html: &str) -> HtmlDocument {
     doc
 }
 
-fn inline_layout(doc: &HtmlDocument) -> &TextLayout {
+fn inline_layout(doc: &HtmlDocument) -> &backend::TextLayout {
     let root = doc.query_selector("#t").unwrap().unwrap();
     doc.get_node(root)
         .unwrap()
@@ -50,7 +50,7 @@ fn text_nodes(doc: &HtmlDocument) -> Vec<NodeId> {
 }
 
 /// The layout offset of every byte offset of `node`.
-fn layout_offsets(layout: &TextLayout, node: NodeId, len: usize) -> Vec<usize> {
+fn layout_offsets(layout: &backend::TextLayout, node: NodeId, len: usize) -> Vec<usize> {
     (0..=len)
         .map(|source| layout.offset_map.layout_offset(node, source).unwrap())
         .collect()

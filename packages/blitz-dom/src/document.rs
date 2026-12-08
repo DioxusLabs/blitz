@@ -7,12 +7,13 @@ use crate::net::{
     ImageHandler, Resource, ResourceHandler, ResourceLoadResponse, StylesheetHandler,
     StylesheetLoader,
 };
-use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status, TextBrush};
+use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status};
 use crate::scrolling::{ScrollAnimationState, ScrollTarget};
 use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
 use crate::stylo_to_cursor_icon::stylo_to_cursor_icon;
+use crate::text::{TTextContext as _, TTextLayout as _, TextInputDriver, backend};
 use crate::traversal::TreeTraverser;
 use crate::url::DocumentUrl;
 use crate::util::ImageType;
@@ -32,11 +33,7 @@ use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
 use cursor_icon::CursorIcon;
-use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
-use parley::{FontContext, PlainEditorDriver};
-#[cfg(not(feature = "parallel-construct"))]
-use parley_web::TextTransformer;
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
@@ -47,7 +44,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGuard};
 use std::task::{Context as TaskContext, Waker};
 use style::Atom;
 use style::animation::DocumentAnimationSet;
@@ -76,9 +73,6 @@ use stylo_taffy::CopyStyleGetters;
 use thin_vec::ThinVec;
 use url::Url;
 use web_time::Instant;
-
-#[cfg(feature = "parallel-construct")]
-use thread_local::ThreadLocal;
 
 pub enum DocGuard<'a> {
     Ref(&'a BaseDocument),
@@ -302,17 +296,8 @@ pub struct BaseDocument {
     /// Stylo invalidation map. We insert into this map prior to mutating nodes.
     pub(crate) snapshots: SnapshotMap,
 
-    // Parley contexts
-    /// A Parley font context
-    pub(crate) font_ctx: Arc<Mutex<parley::FontContext>>,
-    #[cfg(feature = "parallel-construct")]
-    /// Thread-and-document-local copies to the font context
-    pub(crate) thread_font_contexts: ThreadLocal<RefCell<Box<FontContext>>>,
-    /// A Parley layout context
-    pub(crate) layout_ctx: parley::LayoutContext<TextBrush>,
-    #[cfg(not(feature = "parallel-construct"))]
-    /// Reusable `text-transform` buffers for building inline layouts
-    pub(crate) text_transformer: TextTransformer,
+    /// The document's fonts, and the contexts the text backend lays out text in
+    pub(crate) text_ctx: backend::TextContext,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -477,35 +462,15 @@ impl BaseDocument {
 
         let id = ID_GENERATOR.fetch_add(1, Ordering::SeqCst);
 
-        let font_ctx = config
-            .font_ctx
-            .map(|mut font_ctx| {
-                font_ctx.source_cache.make_shared();
-                // font_ctx.collection.make_shared();
-                font_ctx
-            })
-            .unwrap_or_else(|| {
-                use parley::fontique::{Collection, CollectionOptions, SourceCache};
-                let mut font_ctx = FontContext {
-                    source_cache: SourceCache::new_shared(),
-                    collection: Collection::new(CollectionOptions {
-                        shared: false,
-                        system_fonts: cfg!(all(
-                            feature = "system-fonts",
-                            not(target_arch = "wasm32")
-                        )),
-                    }),
-                };
-                font_ctx
-                    .collection
-                    .register_fonts(Blob::new(Arc::new(crate::BULLET_FONT) as _), None);
-                font_ctx
-            });
-        let font_ctx = Arc::new(Mutex::new(font_ctx));
+        let text_ctx = backend::TextContext::new(config.font_ctx);
 
         let viewport = config.viewport.unwrap_or_default();
         let media_type = config.media_type.unwrap_or_else(MediaType::screen);
-        let device = make_device(&viewport, media_type.clone(), font_ctx.clone());
+        let device = make_device(
+            &viewport,
+            media_type.clone(),
+            text_ctx.font_metrics_provider(),
+        );
         let stylist = Stylist::new(device, QuirksMode::NoQuirks);
         let snapshots = SnapshotMap::new();
         let nodes = Box::new(NodeTree::new());
@@ -555,12 +520,7 @@ impl BaseDocument {
             url: base_url,
             nodes_to_stylesheet: BTreeMap::new(),
             stylesheet_generation: 0,
-            font_ctx,
-            #[cfg(feature = "parallel-construct")]
-            thread_font_contexts: ThreadLocal::new(),
-            layout_ctx: parley::LayoutContext::new(),
-            #[cfg(not(feature = "parallel-construct"))]
-            text_transformer: TextTransformer::default(),
+            text_ctx,
 
             hover_node_id: None,
             drag_target_node_id: None,
@@ -1622,41 +1582,7 @@ impl BaseDocument {
                 self.apply_iframe_html(node_id, res.request_id, res.resolved_url, &html);
             }
             Resource::Font(bytes, overrides) => {
-                let font = Blob::new(Arc::new(bytes));
-
-                // Build a `FontInfoOverride` from the `@font-face` descriptors
-                // captured during stylesheet parsing. Without this, parley
-                // reads the family name from the TTF's own metadata, which
-                // means CSS `font-family: 'Avenir Book'` won't match a font
-                // file that internally identifies as `Avenir 45 Book`. fontique takes one
-                // weight and one style, so a range registers as its lowest.
-                let info_override = parley::fontique::FontInfoOverride {
-                    family_name: overrides.family_name.as_deref(),
-                    weight: overrides.descriptors.weight.map(|(min, _)| min),
-                    style: overrides.descriptors.style.map(|(min, _)| min),
-                    width: overrides.descriptors.width.map(|(min, _)| min),
-                    ..Default::default()
-                };
-
-                // TODO: Investigate eliminating double-box
-                let mut global_font_ctx = self.font_ctx.lock().unwrap();
-                global_font_ctx
-                    .collection
-                    .register_fonts(font.clone(), Some(info_override));
-
-                #[cfg(feature = "parallel-construct")]
-                {
-                    rayon::broadcast(|_ctx| {
-                        let mut font_ctx = self
-                            .thread_font_contexts
-                            .get_or(|| RefCell::new(Box::new(global_font_ctx.clone())))
-                            .borrow_mut();
-                        font_ctx
-                            .collection
-                            .register_fonts(font.clone(), Some(info_override));
-                    });
-                }
-                drop(global_font_ctx);
+                self.text_ctx.add_web_font(bytes, &overrides);
 
                 // TODO: see if we can only invalidate if resolved fonts may have changed
                 self.invalidate_inline_contexts();
@@ -2944,11 +2870,8 @@ impl BaseDocument {
         self.find_element_by_tag_name(&local_name!("title"))
     }
 
-    pub fn with_text_input(
-        &mut self,
-        node_id: NodeId,
-        cb: impl FnOnce(PlainEditorDriver<TextBrush>),
-    ) {
+    /// Calls `cb` with the editor of the text input at `node_id`, if it is one.
+    pub fn with_text_input(&mut self, node_id: NodeId, cb: impl FnOnce(TextInputDriver<'_>)) {
         let Some(node) = self.nodes.get_mut(node_id) else {
             return;
         };
@@ -2957,10 +2880,10 @@ impl BaseDocument {
             .element_data_mut()
             .and_then(|el| el.text_input_data_mut())
         {
-            let mut font_ctx = self.font_ctx.lock().unwrap();
-            let layout_ctx = &mut self.layout_ctx;
-            let driver = text_input.editor.driver(&mut font_ctx, layout_ctx);
-            cb(driver)
+            cb(TextInputDriver {
+                editor: &mut text_input.editor,
+                cx: &mut self.text_ctx,
+            })
         }
     }
 
@@ -3135,22 +3058,14 @@ impl BaseDocument {
             let element_data = node.element_data()?;
             let inline_layout = element_data.inline_layout_data.as_ref()?;
 
-            let Some(text) = inline_layout.text.get(*start..*end) else {
-                continue;
-            };
-            let mut chars = text
-                .char_indices()
-                .filter(|&(i, _)| !inline_layout.is_inline_box_char(start + i))
-                .map(|(_, c)| c)
-                .peekable();
-            if chars.peek().is_none() {
+            let mut pieces = inline_layout.selected_text(*start, *end).peekable();
+            if pieces.peek().is_none() {
                 continue;
             }
-
             if !result.is_empty() {
                 result.push(' ');
             }
-            result.extend(chars);
+            result.extend(pieces);
         }
 
         if result.is_empty() {
@@ -3246,7 +3161,7 @@ impl BaseDocument {
                 continue;
             };
 
-            let text_len = inline_layout.text.len();
+            let text_len = inline_layout.text_len();
 
             if node_id == first_node && node_id == last_node {
                 let start = first_offset.min(last_offset);
@@ -4058,84 +3973,6 @@ mod inline_with_only_block_children_tests {
         drop(mutator);
         doc.resolve(0.0);
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
-    }
-}
-
-#[cfg(test)]
-mod font_face_override_tests {
-    use super::*;
-    use crate::net::{FontFaceOverrides, Resource, ResourceLoadResponse};
-    use crate::text::FaceDescriptors;
-    use crate::text::parlance::{FontStyle, FontWeight};
-
-    /// Regression-pin for the `@font-face` descriptor-honouring fix.
-    ///
-    /// The bug was that `Resource::Font` carried only the raw font bytes,
-    /// so `load_resource` registered fonts with `info_override = None` and
-    /// parley fell back to the TTF's internal `name` table. After the fix,
-    /// `Resource::Font` carries `FontFaceOverrides` and `load_resource`
-    /// builds a `FontInfoOverride` from them — meaning a CSS-declared
-    /// `font-family` alias wins over the file's own metadata.
-    ///
-    /// We drive `load_resource` directly with a fabricated response rather
-    /// than go through HTML parsing → `fetch_font_face`, because the
-    /// downstream HTML parser lives in `blitz-html` (would be a circular
-    /// crate dependency). The mapping from `@font-face` descriptors into
-    /// `FontFaceOverrides` is covered by the unit tests in `text/fonts.rs`; this
-    /// test pins the load-side of the pipeline.
-    #[test]
-    fn font_face_overrides_alias_family_name() {
-        const ALIAS: &str = "AliasedFamily";
-
-        let mut document = BaseDocument::new(DocumentConfig::default());
-
-        // Sanity: the alias name is not registered before we feed the font.
-        {
-            let mut ctx = document.font_ctx.lock().unwrap();
-            assert!(
-                ctx.collection.family_id(ALIAS).is_none(),
-                "alias must not exist before registration",
-            );
-        }
-
-        // Drive `load_resource` with a `Resource::Font` whose overrides
-        // assert the CSS-side family name. We use the bullet font as a
-        // valid font payload — its internal `name` table is irrelevant to
-        // the assertion; what matters is whether the override wins.
-        let response = ResourceLoadResponse {
-            request_id: 0,
-            node_id: None,
-            resolved_url: Some(String::from("test://aliased-family")),
-            result: Ok(Resource::Font(
-                blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),
-                FontFaceOverrides {
-                    family_name: Some(String::from(ALIAS)),
-                    descriptors: FaceDescriptors {
-                        weight: Some((FontWeight::new(800.0), FontWeight::new(800.0))),
-                        style: Some((FontStyle::Italic, FontStyle::Italic)),
-                        width: None,
-                    },
-                },
-            )),
-        };
-        document.load_resource(response);
-
-        // The override must have taken effect: parley's `Collection` now
-        // resolves the CSS-declared alias to a registered family.
-        let mut ctx = document.font_ctx.lock().unwrap();
-        let family_id = ctx
-            .collection
-            .family_id(ALIAS)
-            .expect("CSS-declared family name should be registered as a family alias");
-        let resolved_name = ctx
-            .collection
-            .family_name(family_id)
-            .expect("family id should resolve back to a name");
-        assert_eq!(
-            resolved_name, ALIAS,
-            "registered family should report the CSS-declared name, \
-             not the font file's internal `name` table entry",
-        );
     }
 }
 

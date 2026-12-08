@@ -3,7 +3,9 @@
 //! Self-contained so that it can move into `blitz-dom` later.
 
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::node::{ListItemLayoutPosition, Marker, TextBrush, TextLayout};
+use blitz_dom::node::{InlineContent, ListItemLayoutPosition, Marker};
+use blitz_dom::text::TTextLayout as _;
+use blitz_dom::text::backend;
 use blitz_dom::{Node, NodeId};
 use markup5ever::local_name;
 use style::computed_values::visibility::T as Visibility;
@@ -184,52 +186,51 @@ impl InnerTextCollector {
         }
     }
 
-    fn visit_inline_layout(&mut self, root: &Node, layout: &TextLayout, filter: Option<NodeId>) {
-        let text = layout.text.as_str();
+    fn visit_inline_layout(
+        &mut self,
+        root: &Node,
+        layout: &backend::TextLayout,
+        filter: Option<NodeId>,
+    ) {
+        let text = layout.text();
         let marker_len = inside_marker_len(root, text);
 
-        let mut cached_brush: Option<(NodeId, bool)> = None;
-        let mut include = |brush: &TextBrush| -> bool {
-            if let Some((id, included)) = cached_brush {
-                if id == brush.id {
+        let mut cached_node: Option<(NodeId, bool)> = None;
+        let mut include = |id: NodeId| -> bool {
+            if let Some((cached, included)) = cached_node {
+                if cached == id {
                     return included;
                 }
             }
-            let node = root.with(brush.id);
+            // Text is attributed to a text node or to the element holding it.
+            let mut node = root.with(id);
+            if node.is_text_node() {
+                if let Some(parent) = node.parent {
+                    node = root.with(parent);
+                }
+            }
             let included = !is_generated_pseudo(node)
                 && filter.is_none_or(|target| is_inclusive_descendant_of(node, target))
                 && node
                     .primary_styles()
                     .is_none_or(|s| s.clone_visibility() == Visibility::Visible);
-            cached_brush = Some((brush.id, included));
+            cached_node = Some((id, included));
             included
         };
 
-        let mut boxes = layout.boxes_in_document_order().peekable();
-        let mut runs = Vec::new();
-        for line in layout.layout.lines() {
-            // Runs are stored in visual order: restore logical order for bidi text
-            runs.clear();
-            runs.extend(line.runs());
-            runs.sort_by_key(|run| run.text_range().start);
-
-            for run in &runs {
-                for cluster in run.clusters() {
-                    let range = cluster.text_range();
-                    while let Some((_, id)) = boxes.next_if(|(index, _)| *index <= range.start) {
-                        self.visit_inline_box(root, id, filter);
-                    }
-                    if range.start >= marker_len
-                        && !layout.is_inline_box_char(range.start)
-                        && include(&cluster.style().brush)
-                    {
-                        self.push_str(&text[range]);
+        for content in layout.logical_content() {
+            match content {
+                InlineContent::Box(id) => self.visit_inline_box(root, id, filter),
+                InlineContent::Text { node_id, range } => {
+                    // The inside marker's text is not the element's
+                    let start = range.start.max(marker_len);
+                    if start < range.end && include(node_id) {
+                        if let Some(text) = text.get(start..range.end) {
+                            self.push_str(text);
+                        }
                     }
                 }
             }
-        }
-        for (_, id) in boxes {
-            self.visit_inline_box(root, id, filter);
         }
     }
 

@@ -35,7 +35,7 @@ style = { workspace = true }
 taffy = { workspace = true }
 
 # Linebender + WGPU dependencies
-parley = { workspace = true, features = ["bytemuck"] }
+parlance = { workspace = true, features = ["bytemuck"] }
 skrifa = { workspace = true }
 color = { workspace = true }
 peniko = { workspace = true }

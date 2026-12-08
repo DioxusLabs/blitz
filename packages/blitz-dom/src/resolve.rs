@@ -384,18 +384,21 @@ impl BaseDocument {
 
                     #[cfg(feature = "parallel-construct")]
                     let mut font_ctx = self
+                        .text_ctx
                         .thread_font_contexts
-                        .get_or(|| RefCell::new(Box::new(self.font_ctx.lock().unwrap().clone())))
+                        .get_or(|| {
+                            RefCell::new(Box::new(self.text_ctx.font_ctx.lock().unwrap().clone()))
+                        })
                         .borrow_mut();
                     #[cfg(feature = "parallel-construct")]
                     let font_ctx_mut = &mut *font_ctx;
 
                     #[cfg(not(feature = "parallel-construct"))]
-                    let layout_ctx_mut = &mut self.layout_ctx;
+                    let layout_ctx_mut = &mut self.text_ctx.layout_ctx;
                     #[cfg(not(feature = "parallel-construct"))]
-                    let text_transformer_mut = &mut self.text_transformer;
+                    let text_transformer_mut = &mut self.text_ctx.text_transformer;
                     #[cfg(not(feature = "parallel-construct"))]
-                    let font_ctx_mut = &mut *self.font_ctx.lock().unwrap();
+                    let font_ctx_mut = &mut *self.text_ctx.font_ctx.lock().unwrap();
 
                     layout.content_widths = None;
                     build_inline_layout_into(

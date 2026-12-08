@@ -18,9 +18,9 @@ use crate::{
     layout::replaced::is_inline_box_element,
     node::{
         InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout, ListItemLayoutPosition, Marker,
-        TextBrush, TextLayout,
+        TextBrush,
     },
-    text::parley::stylo_to_parley,
+    text::{backend, parley::stylo_to_parley},
 };
 use parley_web::{CaseTransform, TextTransformer, WhiteSpace, WhiteSpaceCollapser};
 
@@ -29,7 +29,7 @@ pub(crate) fn build_inline_layout_into(
     layout_ctx: &mut LayoutContext<TextBrush>,
     font_ctx: &mut FontContext,
     text_transformer: &mut TextTransformer,
-    text_layout: &mut TextLayout,
+    text_layout: &mut backend::TextLayout,
     scale: f32,
     inline_context_root_node_id: NodeId,
 ) {
