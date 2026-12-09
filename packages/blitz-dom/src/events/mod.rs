@@ -151,7 +151,7 @@ pub(crate) fn handle_dom_event(
             // The pointer has pressed or lifted whether or not the page wanted the default
             // action.
             DomEventData::PointerDown(data) => {
-                record_pointerdown(doc, data.page_x(), data.page_y());
+                record_pointerdown(doc, data, event.timestamp);
             }
             DomEventData::PointerUp(data) => {
                 handle_pointerup(doc, event.target, data, true, event.timestamp);
@@ -255,7 +255,7 @@ pub(crate) fn handle_dom_event(
             // Do nothing (handled in PointerMove)
         }
         DomEventData::PointerDown(event) => {
-            record_pointerdown(doc, event.page_x(), event.page_y());
+            record_pointerdown(doc, event, timestamp);
             handle_pointerdown(doc, target_node_id, event, timestamp);
         }
         DomEventData::MouseDown(_) => {

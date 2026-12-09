@@ -9,9 +9,10 @@ use blitz_traits::{
         MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
+    time::Timestamp,
 };
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
@@ -28,17 +29,19 @@ fn layout_doc(html: &str) -> HtmlDocument {
     doc
 }
 
-/// Drive `resolve` repeatedly (advancing the wall-clock-based scroll animation)
-/// until the document reports it is no longer animating, or a timeout elapses.
+/// Drive `resolve_frame` with synthetic frames (advancing the frame clock by 16ms each) until
+/// the document reports it is no longer animating, or too much virtual time elapses.
+///
+/// The frames are also paced on the wall clock, since the overlay scrollbars' fade-out
+/// (which keeps `is_animating()` true while it runs) is still timed on the wall clock.
 fn drive_until_settled(doc: &mut HtmlDocument) {
-    let start = Instant::now();
+    let mut now = doc.frame_time();
+    let deadline = now + Duration::from_secs(5);
     while doc.is_animating() {
         std::thread::sleep(Duration::from_millis(8));
-        doc.resolve_at_time_origin();
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "scroll animation did not settle within 5s"
-        );
+        now += Duration::from_millis(16);
+        doc.resolve_frame(now);
+        assert!(now < deadline, "scroll animation did not settle within 5s");
     }
 }
 
@@ -328,38 +331,24 @@ fn smooth_scroll_does_not_reverse_after_viewport_resize() {
             </div>"#,
         );
         let scroller = doc.query_selector("#scroller").unwrap().unwrap();
-        let preparation = Instant::now();
-        let before = loop {
-            doc.scroll_to(scroller, 0.0, 0.0, ScrollBehavior::Instant);
-            doc.scroll_to(scroller, 0.0, 900.0, ScrollBehavior::Smooth);
-            std::thread::sleep(Duration::from_millis(180));
-            doc.resolve_at_time_origin();
-            let offset = doc.get_node(scroller).unwrap().scroll_offset().y;
-            if offset > 450.0 && offset < 900.0 {
-                break offset;
-            }
-            assert!(
-                preparation.elapsed() < Duration::from_secs(10),
-                "could not sample an in-progress scroll animation: {offset}"
-            );
-        };
+        doc.scroll_to(scroller, 0.0, 900.0, ScrollBehavior::Smooth);
+        doc.resolve_at_time_origin();
+        doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(180));
+        let before = doc.get_node(scroller).unwrap().scroll_offset().y;
         assert!(before > 450.0 && before < 900.0, "offset: {before}");
 
         doc.set_viewport(Viewport::new(800, viewport_height, 1.0, ColorScheme::Light));
-        doc.resolve_at_time_origin();
+        doc.resolve_at_frame_time();
         let mut previous = doc.get_node(scroller).unwrap().scroll_offset().y;
         assert!(previous >= before.min(expected_max));
-        let start = Instant::now();
-        while doc.is_animating() {
-            std::thread::sleep(Duration::from_millis(8));
-            doc.resolve_at_time_origin();
+        for elapsed in (196..=308).step_by(16) {
+            doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(elapsed));
             let current = doc.get_node(scroller).unwrap().scroll_offset().y;
             assert!(
                 current >= previous,
                 "smooth scroll reversed after resize: {previous} -> {current} (max {expected_max})"
             );
             previous = current;
-            assert!(start.elapsed() < Duration::from_secs(5));
         }
         assert_eq!(previous, expected_max);
     }
@@ -432,8 +421,7 @@ fn wheel_scroll_cancels_smooth_scroll() {
     wheel_at(&mut doc, 5.0, 5.0, 0.0, -20.0);
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 20.0);
 
-    std::thread::sleep(Duration::from_millis(50));
-    doc.resolve_at_time_origin();
+    doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(50));
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 20.0);
 }
 
