@@ -41,15 +41,16 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     pub fn handle_pointer_move(&mut self, event: &BlitzPointerEvent) -> Option<NodeId> {
         let mut doc = self.doc.inner_mut();
 
-        let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_pointer_hover_to(event.id, event.page_x(), event.page_y());
+        let prev_hover_node_id = doc.dispatched_hover_node_id;
+        doc.set_pointer_hover_to(event.id, event.page_x(), event.page_y());
         let hover_node_id = doc.hover_node_id;
 
-        drop(doc);
-
-        if !changed {
-            return prev_hover_node_id;
+        if prev_hover_node_id == hover_node_id {
+            return hover_node_id;
         }
+
+        doc.dispatched_hover_node_id = hover_node_id;
+        drop(doc);
 
         self.dispatch_hover_change(prev_hover_node_id, hover_node_id, event);
 
@@ -60,7 +61,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     /// events to the previously hovered chain
     pub fn handle_pointer_leave(&mut self, event: &BlitzPointerEvent) {
         let mut doc = self.doc.inner_mut();
-        let prev_hover_node_id = doc.hover_node_id;
+        let prev_hover_node_id = doc.dispatched_hover_node_id.take().or(doc.hover_node_id);
         doc.clear_hover();
         drop(doc);
 
@@ -73,7 +74,16 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         hover_node_id: Option<NodeId>,
         event: &BlitzPointerEvent,
     ) {
+        if prev_hover_node_id == hover_node_id {
+            return;
+        }
+
         let doc = self.doc.inner();
+        let prev_hover_node_id = prev_hover_node_id.filter(|id| doc.nodes.contains_key(*id));
+        let hover_node_id = hover_node_id.filter(|id| doc.nodes.contains_key(*id));
+        if prev_hover_node_id == hover_node_id {
+            return;
+        }
         let mut old_chain = prev_hover_node_id
             .map(|id| doc.node_chain(id))
             .unwrap_or_default();
@@ -98,12 +108,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let is_mouse = event.is_mouse();
 
         if let Some(target) = prev_hover_node_id {
-            self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::PointerOut(event.clone()),
-                EventDispatchSource::Input,
-            ));
-            if is_mouse {
+            if self.doc.inner().nodes.contains_key(target) {
+                self.handle_dom_event(DomEvent::new(
+                    target,
+                    DomEventData::PointerOut(event.clone()),
+                    EventDispatchSource::Input,
+                ));
+            }
+            if is_mouse && self.doc.inner().nodes.contains_key(target) {
                 self.handle_dom_event(DomEvent::new(
                     target,
                     DomEventData::MouseOut(event.clone()),
@@ -117,12 +129,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 .unwrap_or(&[])
                 .iter()
             {
+                if !self.doc.inner().nodes.contains_key(*node_id) {
+                    continue;
+                }
                 self.handle_dom_event(DomEvent::new(
                     *node_id,
                     DomEventData::PointerLeave(event.clone()),
                     EventDispatchSource::Input,
                 ));
-                if is_mouse {
+                if is_mouse && self.doc.inner().nodes.contains_key(*node_id) {
                     self.handle_dom_event(DomEvent::new(
                         *node_id,
                         DomEventData::MouseLeave(event.clone()),
@@ -133,13 +148,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         }
 
         if let Some(target) = hover_node_id {
-            self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::PointerOver(event.clone()),
-                EventDispatchSource::Input,
-            ));
+            if self.doc.inner().nodes.contains_key(target) {
+                self.handle_dom_event(DomEvent::new(
+                    target,
+                    DomEventData::PointerOver(event.clone()),
+                    EventDispatchSource::Input,
+                ));
+            }
 
-            if is_mouse {
+            if is_mouse && self.doc.inner().nodes.contains_key(target) {
                 self.handle_dom_event(DomEvent::new(
                     target,
                     DomEventData::MouseOver(event.clone()),
@@ -153,13 +170,16 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 .unwrap_or(&[])
                 .iter()
             {
+                if !self.doc.inner().nodes.contains_key(*node_id) {
+                    continue;
+                }
                 self.handle_dom_event(DomEvent::new(
                     *node_id,
                     DomEventData::PointerEnter(event.clone()),
                     EventDispatchSource::Input,
                 ));
 
-                if is_mouse {
+                if is_mouse && self.doc.inner().nodes.contains_key(*node_id) {
                     self.handle_dom_event(DomEvent::new(
                         *node_id,
                         DomEventData::MouseEnter(event.clone()),
