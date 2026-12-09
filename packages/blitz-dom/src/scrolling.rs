@@ -423,7 +423,7 @@ impl BaseDocument {
 
     /// Write a scroll target's offset (which must already be clamped to its scrollable
     /// range), dispatching a `scroll` event and returning whether the offset changed.
-    pub(crate) fn write_scroll_offset(
+    fn write_scroll_offset(
         &mut self,
         target: ScrollTarget,
         offset: Point<f64>,
@@ -589,6 +589,8 @@ impl BaseDocument {
         })
     }
 
+    /// Scroll by a user-facing delta, chaining unconsumed scroll to ancestors.
+    /// `timestamp` is the time of the input event (or frame) driving the scroll.
     pub(crate) fn scroll_chain_by(
         &mut self,
         anchor_node_id: Option<NodeId>,
