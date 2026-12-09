@@ -9,7 +9,7 @@ use crate::util::Point;
 use blitz_traits::events::{BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent};
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::handle_ime_event;
-use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
+use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event, handle_keyup};
 pub(crate) use pointer::DragMode;
 use pointer::{
     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
@@ -151,6 +151,10 @@ pub(crate) fn handle_dom_event(
             DomEventData::PointerUp(data) => {
                 handle_pointerup(doc, event.target, data, true);
             }
+            // Space was released whether or not the page wanted the click
+            DomEventData::KeyUp(data) => {
+                handle_keyup(doc, event.target, data, true);
+            }
             // Cancelling `dragover` accepts the drop, with the `dropEffect` the event
             // was left with if that is an operation the source allows
             DomEventData::DragOver(data) => {
@@ -277,8 +281,8 @@ pub(crate) fn handle_dom_event(
         DomEventData::KeyPress(_) => {
             // Do nothing (no default action)
         }
-        DomEventData::KeyUp(_) => {
-            // Do nothing (no default action)
+        DomEventData::KeyUp(event) => {
+            handle_keyup(doc, target_node_id, event, false);
         }
         DomEventData::AppleStandardKeybinding(event) => {
             handle_key_or_input_event(

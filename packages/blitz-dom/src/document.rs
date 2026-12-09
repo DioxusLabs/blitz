@@ -343,6 +343,8 @@ pub struct BaseDocument {
     pub(crate) click_count: u16,
     /// Whether we're currently in a text selection drag (moved 2px+ from mousedown)
     pub(crate) drag_mode: DragMode,
+    /// The focused element a Space keydown armed for activation, clicked on the matching keyup
+    pub(crate) space_activation_target: Option<NodeId>,
     /// The scrollbar thumb currently under the pointer, if any
     pub(crate) hovered_scrollbar: Option<crate::node::ScrollbarRef>,
     /// When each scroll container's overlay scrollbars were last shown
@@ -598,6 +600,7 @@ impl BaseDocument {
             mousedown_position: taffy::Point::ZERO,
             click_count: 0,
             drag_mode: DragMode::None,
+            space_activation_target: None,
             pointer_captures: SmallVec::new(),
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
@@ -980,6 +983,21 @@ impl BaseDocument {
         }
     }
 
+    /// The `<details>` element this node is the first `<summary>` of, if any
+    pub(crate) fn summarized_details(&self, summary_id: NodeId) -> Option<NodeId> {
+        let parent_id = self.get_node(summary_id)?.parent?;
+        let parent = &self.nodes[parent_id];
+        let is_first_summary = parent
+            .data
+            .is_element_with_tag_name(&local_name!("details"))
+            && parent.children.iter().copied().find(|&child_id| {
+                self.nodes[child_id]
+                    .data
+                    .is_element_with_tag_name(&local_name!("summary"))
+            }) == Some(summary_id);
+        is_first_summary.then_some(parent_id)
+    }
+
     /// Toggle the `open` attribute of a `<details>` element, expanding or
     /// collapsing it. This is the default action triggered when the element's
     /// first `<summary>` child is activated.
@@ -1214,6 +1232,9 @@ impl BaseDocument {
         }
         if self.mousedown_node_id == Some(node_id) {
             self.mousedown_node_id = None;
+        }
+        if self.space_activation_target == Some(node_id) {
+            self.space_activation_target = None;
         }
         self.pointer_captures
             .retain(|(_, target)| *target != node_id);
@@ -2021,6 +2042,7 @@ impl BaseDocument {
                 });
             }
             self.focus_node_id = None;
+            self.space_activation_target = None;
             self.has_changes = true;
             self.shell_provider.request_redraw();
 
@@ -2051,6 +2073,9 @@ impl BaseDocument {
         tracing::info!("Focussed node {focus_node_id}");
 
         let shell_provider = self.shell_provider.clone();
+
+        // A Space press armed on the old node no longer activates it
+        self.space_activation_target = None;
 
         // Remove focus from the old node
         let old_focus_node_id = self.focus_node_id;
