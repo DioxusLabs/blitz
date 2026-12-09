@@ -20,7 +20,7 @@
 //! test runs in `test_runners::resvg_test`.
 
 use parley::FontContext;
-use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, Script, SourceCache};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -41,6 +41,15 @@ const FONT_FAMILIES: &[(GenericFamily, &str)] = &[
     (GenericFamily::Cursive, "Yellowtail"),
     (GenericFamily::Fantasy, "Sedgwick Ave Display"),
     (GenericFamily::Monospace, "Noto Mono"),
+];
+
+/// Fallback fonts for the scripts resvg's tests use that its generic families
+/// don't cover. usvg's fontdb resolver finds these by scanning every font, but
+/// Fontique only falls back to fonts registered for the script.
+const FALLBACK_FAMILIES: &[(Script, &str)] = &[
+    (Script::from_bytes(*b"Arab"), "Amiri"),
+    (Script::from_bytes(*b"Deva"), "Noto Sans Devanagari"),
+    (Script::from_bytes(*b"Hani"), "Mplus 1p"),
 ];
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -265,6 +274,12 @@ fn font_context(fonts_dir: &Path) -> FontContext {
         font_ctx
             .collection
             .set_generic_families(generic, std::iter::once(id));
+    }
+    for &(script, family) in FALLBACK_FAMILIES {
+        let id = font_ctx.collection.family_id(family).unwrap();
+        font_ctx
+            .collection
+            .append_fallbacks(script, std::iter::once(id));
     }
     font_ctx
 }
