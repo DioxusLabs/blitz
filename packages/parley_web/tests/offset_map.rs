@@ -6,7 +6,8 @@ use parley::{
     TextWrapMode, WhiteSpaceCollapse,
 };
 use parley_web::{
-    Affinity, CaseTransform, InlineBuilder, TextCase, TextOffsetMap, TextTransform, TextTransformer,
+    Affinity, CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap,
+    TextTransform,
 };
 
 /// The computed styles of a text node that the collapser and transformer read.
@@ -84,7 +85,7 @@ impl Laid {
 fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
     let mut font_cx = FontContext::new();
     let mut layout_cx = LayoutContext::new();
-    let mut transformer = TextTransformer::default();
+    let mut scratch = InlineBuilderScratch::default();
     let runs = layout_cx.style_run_builder(&mut font_cx, 1.0, true);
     let root_style = TextStyle {
         white_space_collapse: WhiteSpaceCollapse::Collapse,
@@ -92,7 +93,7 @@ fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
     };
     let mut builder = InlineBuilder::new(
         runs,
-        &mut transformer,
+        &mut scratch,
         root_style,
         CaseTransform::NONE,
         String::new(),

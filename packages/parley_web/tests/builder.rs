@@ -5,7 +5,7 @@ use parley::{
     WhiteSpaceCollapse,
 };
 use parley_web::{
-    CaseTransform, InlineBuilder, TextCase, TextOffsetMap, TextTransform, TextTransformer,
+    CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap, TextTransform,
 };
 
 fn build(
@@ -14,15 +14,10 @@ fn build(
 ) -> (String, Layout<()>, TextOffsetMap<u32>) {
     let mut font_cx = FontContext::new();
     let mut layout_cx = LayoutContext::new();
-    let mut transformer = TextTransformer::default();
+    let mut scratch = InlineBuilderScratch::default();
     let runs = layout_cx.style_run_builder(&mut font_cx, 1.0, true);
-    let mut builder = InlineBuilder::new(
-        runs,
-        &mut transformer,
-        normal(),
-        root_transform,
-        String::new(),
-    );
+    let mut builder =
+        InlineBuilder::new(runs, &mut scratch, normal(), root_transform, String::new());
     f(&mut builder);
     let mut layout = Layout::new();
     let (text, map) = builder.build_into(&mut layout);

@@ -1,7 +1,7 @@
 use blitz_traits::node_id::NodeId;
 use markup5ever::local_name;
 use parley::FontFamily;
-use parley_web::{CaseTransform, InlineBuilder, TextTransformer};
+use parley_web::{CaseTransform, InlineBuilder};
 use style::computed_values::list_style_type::T as ListStyleType;
 use style::{
     computed_values::list_style_position::T as ListStylePosition, counter_style::CounterStyle,
@@ -91,13 +91,12 @@ fn node_list_item_child(
             }
 
             let mut font_ctx = doc.font_ctx.lock().unwrap();
-            let mut transformer = TextTransformer::default();
             let runs = doc
                 .layout_ctx
                 .style_run_builder(&mut font_ctx, doc.viewport.scale(), true);
             let mut builder = InlineBuilder::new(
                 runs,
-                &mut transformer,
+                &mut doc.inline_scratch,
                 parley_style,
                 CaseTransform::NONE,
                 String::new(),

@@ -15,7 +15,7 @@ use rayon::prelude::*;
 thread_local! {
     pub(crate) static LAYOUT_CTX: RefCell<Option<Box<LayoutContext<TextBrush>>>> = const { RefCell::new(None) };
     #[cfg(feature = "parallel-construct")]
-    static TEXT_TRANSFORMER: RefCell<Option<Box<parley_web::TextTransformer>>> = const { RefCell::new(None) };
+    static INLINE_SCRATCH: RefCell<Option<Box<parley_web::InlineBuilderScratch>>> = const { RefCell::new(None) };
 }
 
 use taffy::AvailableSpace;
@@ -378,9 +378,9 @@ impl BaseDocument {
                     #[cfg(feature = "parallel-construct")]
                     let layout_ctx_mut = &mut layout_ctx;
                     #[cfg(feature = "parallel-construct")]
-                    let mut text_transformer = TEXT_TRANSFORMER.take().unwrap_or_default();
+                    let mut inline_scratch = INLINE_SCRATCH.take().unwrap_or_default();
                     #[cfg(feature = "parallel-construct")]
-                    let text_transformer_mut = &mut *text_transformer;
+                    let inline_scratch_mut = &mut *inline_scratch;
 
                     #[cfg(feature = "parallel-construct")]
                     let mut font_ctx = self
@@ -393,7 +393,7 @@ impl BaseDocument {
                     #[cfg(not(feature = "parallel-construct"))]
                     let layout_ctx_mut = &mut self.layout_ctx;
                     #[cfg(not(feature = "parallel-construct"))]
-                    let text_transformer_mut = &mut self.text_transformer;
+                    let inline_scratch_mut = &mut self.inline_scratch;
                     #[cfg(not(feature = "parallel-construct"))]
                     let font_ctx_mut = &mut *self.font_ctx.lock().unwrap();
 
@@ -402,7 +402,7 @@ impl BaseDocument {
                         &self.nodes,
                         layout_ctx_mut,
                         font_ctx_mut,
-                        text_transformer_mut,
+                        inline_scratch_mut,
                         &mut layout,
                         self.viewport.scale(),
                         task.node_id,
@@ -411,7 +411,7 @@ impl BaseDocument {
                     #[cfg(feature = "parallel-construct")]
                     {
                         LAYOUT_CTX.set(Some(layout_ctx));
-                        TEXT_TRANSFORMER.set(Some(text_transformer));
+                        INLINE_SCRATCH.set(Some(inline_scratch));
                     }
 
                     // If layout doesn't contain any inline boxes, then it is safe to populate the content_widths
