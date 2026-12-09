@@ -6,7 +6,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, MouseEventButton,
-        MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
+        MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -65,16 +65,16 @@ fn pointer_event(x: f32, y: f32) -> BlitzPointerEvent {
 
 fn click(doc: &mut HtmlDocument, x: f32, y: f32) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
-    doc.handle_ui_event(UiEvent::PointerUp(event));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(event)));
 }
 
 /// Move the mouse to `(x, y)` (so the wheel targets the hovered element) and scroll by
 /// `(delta_x, delta_y)` pixels. Negative `delta_y` scrolls the content down.
 fn wheel_at(doc: &mut HtmlDocument, x: f32, y: f32, delta_x: f64, delta_y: f64) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerMove(event.clone()));
-    doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(BlitzWheelEvent {
         delta: BlitzWheelDelta::Pixels(delta_x, delta_y),
         phase: Default::default(),
         source: Default::default(),
@@ -82,7 +82,7 @@ fn wheel_at(doc: &mut HtmlDocument, x: f32, y: f32, delta_x: f64, delta_y: f64) 
         buttons: MouseEventButtons::empty(),
         mods: Default::default(),
         element: Point::default(),
-    }));
+    })));
 }
 
 const HTML: &str = r#"<html><body style="margin:0">

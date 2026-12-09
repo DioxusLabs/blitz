@@ -1,6 +1,6 @@
 use anyrender::{AntiAliasing, PaintScene as _};
 use blitz_dom::node::ComputedStyles;
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{UiEvent, UiEventData};
 use color::parse_color;
 use dioxus_native::CustomWidgetAttr;
 use dioxus_native::Widget;
@@ -116,8 +116,8 @@ impl Widget for DemoWidget {
     }
 
     fn handle_event(&mut self, event: &UiEvent) {
-        match event {
-            UiEvent::PointerMove(evt) => {
+        match &event.data {
+            UiEventData::PointerMove(evt) => {
                 self.pos = Some(Point {
                     x: evt.coords.page_x as f64,
                     y: evt.coords.page_y as f64,

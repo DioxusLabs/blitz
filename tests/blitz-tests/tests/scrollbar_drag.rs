@@ -4,7 +4,7 @@ use blitz_dom::{DocumentConfig, EventDriver, NodeId, NoopEventHandler, ScrollBeh
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
-    PointerDetails, UiEvent,
+    PointerDetails, UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 
@@ -33,21 +33,21 @@ fn pointer_event(x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPointerEven
 
 fn drag(doc: &mut HtmlDocument, from: (f32, f32), to: (f32, f32)) {
     let mut driver = EventDriver::new(doc, NoopEventHandler);
-    driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         from.0,
         from.1,
         MouseEventButtons::Primary,
-    )));
-    driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         to.0,
         to.1,
         MouseEventButtons::Primary,
-    )));
-    driver.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         to.0,
         to.1,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 fn scroller_doc() -> HtmlDocument {
@@ -154,11 +154,11 @@ fn pointer_hover_does_not_summon_hidden_scrollbars() {
     // would be must not fade them in.
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = render(&mut doc);
 
@@ -196,11 +196,11 @@ fn thumb_brightens_on_hover_and_drag() {
     // Hover the thumb
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = thumb_pixel(&mut doc);
     assert_ne!(base, hovered, "thumb must change appearance on hover");
@@ -208,11 +208,11 @@ fn thumb_brightens_on_hover_and_drag() {
     // Start dragging the thumb
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::Primary,
-        )));
+        ))));
     }
     let active = thumb_pixel(&mut doc);
     assert_ne!(
@@ -264,11 +264,11 @@ fn white_author_thumb_still_signals_hover_and_drag() {
 
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = thumb_pixel(&mut doc);
     assert_ne!(
@@ -278,11 +278,11 @@ fn white_author_thumb_still_signals_hover_and_drag() {
 
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::Primary,
-        )));
+        ))));
     }
     let active = thumb_pixel(&mut doc);
     assert_ne!(

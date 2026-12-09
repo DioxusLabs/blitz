@@ -11,7 +11,7 @@ use blitz_test_harness::Harness;
 use blitz_traits::events::{
     BlitzDataTransfer, BlitzDataTransferArc, BlitzDragDataStoreMode, BlitzDragEvent,
     BlitzDragOperation, DataTransferItemKind, DomEvent, DomEventData, EventState, PointerCoords,
-    UiEvent,
+    UiEvent, UiEventData,
 };
 use dioxus_core::prelude::*;
 use std::{cell::RefCell, path::Path, rc::Rc};
@@ -121,7 +121,11 @@ fn drag_over(
     // The shell proposes the operation the drag source prefers (none, if it has no
     // preference) before each move
     drag.borrow_mut().set_drop_effect(BlitzDragOperation::None);
-    send(doc, handler, UiEvent::DragOver(drag_event(drag, x, y)));
+    send(
+        doc,
+        handler,
+        UiEvent::untimed(UiEventData::DragOver(drag_event(drag, x, y))),
+    );
     drag.borrow().drop_effect()
 }
 
@@ -169,7 +173,7 @@ fn drag_events_follow_the_node_under_the_drag() {
     send(
         &mut doc,
         &handler,
-        UiEvent::Drop(drag_event(&drag, 50.0, 150.0)),
+        UiEvent::untimed(UiEventData::Drop(drag_event(&drag, 50.0, 150.0))),
     );
     assert_eq!(handler.take(), [("dragleave", other, None)]);
 
@@ -178,7 +182,7 @@ fn drag_events_follow_the_node_under_the_drag() {
     send(
         &mut doc,
         &handler,
-        UiEvent::Drop(drag_event(&drag, 75.0, 75.0)),
+        UiEvent::untimed(UiEventData::Drop(drag_event(&drag, 75.0, 75.0))),
     );
     assert_eq!(handler.take()[2], ("drop", zone, Some("hello".to_string())));
 
@@ -186,7 +190,7 @@ fn drag_events_follow_the_node_under_the_drag() {
     send(
         &mut doc,
         &handler,
-        UiEvent::DragLeave(drag_event(&drag, 75.0, 75.0)),
+        UiEvent::untimed(UiEventData::DragLeave(drag_event(&drag, 75.0, 75.0))),
     );
     assert_eq!(handler.take(), []);
 }
@@ -241,7 +245,7 @@ fn drag_leaving_the_document_fires_dragleave() {
     send(
         &mut doc,
         &handler,
-        UiEvent::DragLeave(drag_event(&drag, 75.0, -1.0)),
+        UiEvent::untimed(UiEventData::DragLeave(drag_event(&drag, 75.0, -1.0))),
     );
     assert_eq!(handler.take(), [("dragleave", zone, None)]);
 }
@@ -280,7 +284,7 @@ struct DropWidget(Option<BlitzDragOperation>);
 
 impl Widget for DropWidget {
     fn handle_event(&mut self, event: &UiEvent) {
-        if let (UiEvent::DragOver(event), Some(drop_effect)) = (event, self.0) {
+        if let (UiEventData::DragOver(event), Some(drop_effect)) = (&event.data, self.0) {
             event.data_transfer_mut().set_drop_effect(drop_effect);
         }
     }
@@ -390,7 +394,7 @@ fn sub_document_accepts_and_leaves_a_drag_over_its_host() {
     send(
         &mut parent,
         &parent_handler,
-        UiEvent::Drop(drag_event(&drag, 100.0, 75.0)),
+        UiEvent::untimed(UiEventData::Drop(drag_event(&drag, 100.0, 75.0))),
     );
     assert_eq!(
         child_handler.take(),
@@ -421,8 +425,12 @@ fn dioxus_drop_handler_reads_dragged_data() {
     let mut harness = Harness::from_component(app);
     let drag = text_drag();
     drag.borrow_mut().add_file("/tmp/example.txt".into());
-    harness.dispatch(UiEvent::DragOver(drag_event(&drag, 50.0, 50.0)));
-    harness.dispatch(UiEvent::Drop(drag_event(&drag, 50.0, 50.0)));
+    harness.dispatch(UiEvent::untimed(UiEventData::DragOver(drag_event(
+        &drag, 50.0, 50.0,
+    ))));
+    harness.dispatch(UiEvent::untimed(UiEventData::Drop(drag_event(
+        &drag, 50.0, 50.0,
+    ))));
     harness.pump();
 
     assert_eq!(harness.text_content("#seen"), "hello example.txt");

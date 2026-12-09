@@ -18,7 +18,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, ShellProvider, Viewport},
 };
@@ -154,11 +154,11 @@ fn active_state_bridges_mid_press_and_clears_on_release() {
     let inner = node_id(&doc, "#inner");
 
     // Press on #inner: the whole ancestor chain becomes :active
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         50.0,
         50.0,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
+    ))));
     assert!(doc.get_node(inner).unwrap().is_active());
     assert!(doc.get_node(container).unwrap().is_active());
 
@@ -175,11 +175,11 @@ fn active_state_bridges_mid_press_and_clears_on_release() {
     // only works because the chain was bridged rather than nulled
     // (`unactive_node` no-ops on a cleared id).
     doc.resolve_at_time_origin();
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         50.0,
         50.0,
         MouseEventButtons::None,
-    )));
+    ))));
     assert!(
         !doc.get_node(container).unwrap().is_active(),
         "stale :active element state left on ancestor after release"

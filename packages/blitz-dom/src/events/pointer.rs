@@ -10,6 +10,7 @@ use blitz_traits::{
         PointerKind,
     },
     navigation::NavigationOptions,
+    time::Timestamp,
 };
 use markup5ever::local_name;
 use style::values::computed::{Overflow, TouchAction, UserSelect};
@@ -205,6 +206,7 @@ pub(crate) fn handle_pointermove(
     doc: &mut BaseDocument,
     target: NodeId,
     event: &BlitzPointerEvent,
+    timestamp: Timestamp,
 ) -> bool {
     let x = event.page_x();
     let y = event.page_y();
@@ -273,7 +275,7 @@ pub(crate) fn handle_pointermove(
         let target = state.target;
         let (dx, dy) = state.update(time_ms, event.screen_x(), event.screen_y());
 
-        let has_changed = doc.scroll_chain_by(Some(target), dx, dy);
+        let has_changed = doc.scroll_chain_by(Some(target), dx, dy, timestamp);
         return has_changed;
     }
 
@@ -293,7 +295,7 @@ pub(crate) fn handle_pointermove(
             AbsoluteAxis::Horizontal => (-delta_px * ratio, 0.0),
             AbsoluteAxis::Vertical => (0.0, -delta_px * ratio),
         };
-        let has_changed = doc.scroll_chain_by(Some(node_id), dx, dy);
+        let has_changed = doc.scroll_chain_by(Some(node_id), dx, dy, timestamp);
         return has_changed;
     }
 
@@ -302,7 +304,11 @@ pub(crate) fn handle_pointermove(
     };
 
     if changed {
-        doc.queue_ua_event(hit.node_id, DomEventData::MouseEnter(event.clone()));
+        doc.queue_ua_event(
+            hit.node_id,
+            DomEventData::MouseEnter(event.clone()),
+            timestamp,
+        );
     }
 
     // `target` is the event's canonicalized target (never a layout-generated
@@ -402,6 +408,7 @@ pub(crate) fn handle_pointerdown(
     doc: &mut BaseDocument,
     target: NodeId,
     event: &BlitzPointerEvent,
+    timestamp: Timestamp,
 ) {
     let (x, y) = (event.page_x(), event.page_y());
     let (button, mods) = (event.button, event.mods);
@@ -413,7 +420,7 @@ pub(crate) fn handle_pointerdown(
         // Clear text selection when clicking outside any element
         doc.clear_text_selection();
         if moves_focus {
-            doc.clear_focus();
+            doc.clear_focus_at(timestamp);
         }
         return;
     };
@@ -501,7 +508,7 @@ pub(crate) fn handle_pointerdown(
             }
 
             if moves_focus {
-                doc.focus_nearest_focussable_ancestor(target);
+                doc.focus_nearest_focussable_ancestor_at(target, timestamp);
             }
         }
         ClickTarget::TextInput {
@@ -531,7 +538,7 @@ pub(crate) fn handle_pointerdown(
                 );
             }
 
-            doc.set_focus_to(hit.node_id);
+            doc.set_focus_to_at(hit.node_id, timestamp);
         }
     }
 }
@@ -544,6 +551,7 @@ pub(crate) fn handle_pointerup(
     target: NodeId,
     event: &BlitzPointerEvent,
     default_prevented: bool,
+    timestamp: Timestamp,
 ) {
     if doc.devtools().highlight_hover {
         let mut node = doc.get_node(target).unwrap();
@@ -590,18 +598,23 @@ pub(crate) fn handle_pointerup(
     // Dispatch a click event
     if do_click && event.button == MouseEventButton::Main {
         if event.is_finger() {
-            doc.focus_nearest_focussable_ancestor(target);
+            doc.focus_nearest_focussable_ancestor_at(target, timestamp);
         }
-        doc.queue_ua_event(target, DomEventData::Click(event.clone()));
+        doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
     }
 
     // Dispatch a context menu event
     if do_click && event.button == MouseEventButton::Secondary {
-        doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()));
+        doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
     }
 }
 
-pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &BlitzPointerEvent) {
+pub(crate) fn handle_click(
+    doc: &mut BaseDocument,
+    target: NodeId,
+    event: &BlitzPointerEvent,
+    timestamp: Timestamp,
+) {
     let double_click_event = event.clone();
 
     let mut maybe_node_id = Some(target);
@@ -636,8 +649,12 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                         node.mark_ancestors_dirty();
                     });
                     let value = is_checked.to_string();
-                    doc.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
-                    doc.set_focus_to(node_id);
+                    doc.queue_ua_event(
+                        node_id,
+                        DomEventData::Input(BlitzInputEvent { value }),
+                        timestamp,
+                    );
+                    doc.set_focus_to_at(node_id, timestamp);
                     break 'matched;
                 }
                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
@@ -654,9 +671,13 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
 
                     // TODO: make input event conditional on value actually changing
                     let value = String::from("true");
-                    doc.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
+                    doc.queue_ua_event(
+                        node_id,
+                        DomEventData::Input(BlitzInputEvent { value }),
+                        timestamp,
+                    );
 
-                    doc.set_focus_to(node_id);
+                    doc.set_focus_to_at(node_id, timestamp);
 
                     break 'matched;
                 }
@@ -676,7 +697,7 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
 
                         if is_first_summary {
                             doc.toggle_details_open(parent_id);
-                            doc.set_focus_to(node_id);
+                            doc.set_focus_to_at(node_id, timestamp);
                             break 'matched;
                         }
                     }
@@ -692,9 +713,9 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
                             .element_data()
                             .is_some_and(|el| el.has_attr(local_name!("disabled")));
                         let syn_event = target_node.synthetic_click_event_data(event.mods);
-                        handle_click(doc, target_node_id, &syn_event);
+                        handle_click(doc, target_node_id, &syn_event, timestamp);
                         if !disabled {
-                            doc.set_focus_to(target_node_id);
+                            doc.set_focus_to_at(target_node_id, timestamp);
                         }
                         break 'matched;
                     }
@@ -778,6 +799,10 @@ pub(crate) fn handle_click(doc: &mut BaseDocument, target: NodeId, event: &Blitz
     // Dispatch double-click event if this is the second click in quick succession
     // (click_count was already computed in handle_mousedown)
     if doc.click_count == 2 {
-        doc.queue_ua_event(target, DomEventData::DoubleClick(double_click_event));
+        doc.queue_ua_event(
+            target,
+            DomEventData::DoubleClick(double_click_event),
+            timestamp,
+        );
     }
 }

@@ -6,7 +6,9 @@ mod queue;
 mod wheel;
 
 use crate::util::Point;
-use blitz_traits::events::{BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent};
+use blitz_traits::events::{
+    BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent, UiEventData,
+};
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::handle_ime_event;
 use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
@@ -38,29 +40,29 @@ fn map_dom_event_to_ui_event(
     viewport_scroll: Point<f64>,
 ) -> Option<UiEvent> {
     // TODO: eliminate clone
-    match event.data.clone() {
+    let data = match event.data.clone() {
         DomEventData::PointerMove(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::PointerMove(event))
+            Some(UiEventData::PointerMove(event))
         }
         DomEventData::PointerDown(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::PointerDown(event))
+            Some(UiEventData::PointerDown(event))
         }
         DomEventData::PointerUp(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::PointerUp(event))
+            Some(UiEventData::PointerUp(event))
         }
         DomEventData::PointerCancel(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::PointerCancel(event))
+            Some(UiEventData::PointerCancel(event))
         }
 
         // The sub-document receives no further move events once the pointer
         // has left it, so the leave must be forwarded for it to end its hover
         DomEventData::PointerLeave(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::PointerLeave(event))
+            Some(UiEventData::PointerLeave(event))
         }
 
         // Enter/over/out events will be recreated by sub-document's event driver
@@ -88,17 +90,19 @@ fn map_dom_event_to_ui_event(
         DomEventData::TouchEnd(_) => None,
         DomEventData::TouchCancel(_) => None,
 
-        DomEventData::KeyDown(data) => Some(UiEvent::KeyDown(data)),
-        DomEventData::KeyUp(data) => Some(UiEvent::KeyUp(data)),
-        DomEventData::Ime(data) => Some(UiEvent::Ime(data)),
-        DomEventData::AppleStandardKeybinding(data) => Some(UiEvent::AppleStandardKeybinding(data)),
+        DomEventData::KeyDown(data) => Some(UiEventData::KeyDown(data)),
+        DomEventData::KeyUp(data) => Some(UiEventData::KeyUp(data)),
+        DomEventData::Ime(data) => Some(UiEventData::Ime(data)),
+        DomEventData::AppleStandardKeybinding(data) => {
+            Some(UiEventData::AppleStandardKeybinding(data))
+        }
 
         DomEventData::KeyPress(_) => None,
         DomEventData::Click(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
         DomEventData::Input(_) => None,
-        DomEventData::Wheel(data) => Some(UiEvent::Wheel(data)),
+        DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
         DomEventData::Resize(_) => None,
@@ -112,19 +116,20 @@ fn map_dom_event_to_ui_event(
         DomEventData::DragEnter(_) => None,
         DomEventData::DragOver(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::DragOver(event))
+            Some(UiEventData::DragOver(event))
         }
         // The sub-document receives no further drag events once the drag has left it,
         // so the leave must be forwarded for it to end the drag
         DomEventData::DragLeave(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::DragLeave(event))
+            Some(UiEventData::DragLeave(event))
         }
         DomEventData::Drop(mut event) => {
             adjust_coords_for_subdocument(&mut event.coords, node_offset, viewport_scroll);
-            Some(UiEvent::Drop(event))
+            Some(UiEventData::Drop(event))
         }
-    }
+    }?;
+    Some(UiEvent::new(data, event.timestamp))
 }
 
 pub(crate) fn handle_dom_event(
@@ -149,7 +154,7 @@ pub(crate) fn handle_dom_event(
                 record_pointerdown(doc, data.page_x(), data.page_y());
             }
             DomEventData::PointerUp(data) => {
-                handle_pointerup(doc, event.target, data, true);
+                handle_pointerup(doc, event.target, data, true, event.timestamp);
             }
             // Cancelling `dragover` accepts the drop, with the `dropEffect` the event
             // was left with if that is an operation the source allows
@@ -195,7 +200,7 @@ pub(crate) fn handle_dom_event(
         }
 
         if set_focus {
-            doc.set_focus_to(target_node_id);
+            doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
         return;
@@ -215,7 +220,7 @@ pub(crate) fn handle_dom_event(
         let ui_event = map_dom_event_to_ui_event(event, pos, viewport_scroll);
 
         // A widget accepts a drop by setting the `dropEffect` of a `DragOver` event
-        if let Some(UiEvent::DragOver(event)) = &ui_event {
+        if let Some(UiEventData::DragOver(event)) = ui_event.as_ref().map(|event| &event.data) {
             event
                 .data_transfer_mut()
                 .set_drop_effect(BlitzDragOperation::None);
@@ -225,22 +230,23 @@ pub(crate) fn handle_dom_event(
             widget_data.widget.handle_event(ui_event);
         }
 
-        if let Some(UiEvent::DragOver(event)) = &ui_event {
+        if let Some(UiEventData::DragOver(event)) = ui_event.as_ref().map(|event| &event.data) {
             let mut data_transfer = event.data_transfer_mut();
             let drop_effect = data_transfer.allowed_drop_effect();
             data_transfer.set_drop_effect(drop_effect);
         }
 
         if set_focus {
-            doc.set_focus_to(target_node_id);
+            doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
         return;
     }
 
+    let timestamp = event.timestamp;
     match &event.data {
         DomEventData::PointerMove(event) => {
-            let changed = handle_pointermove(doc, target_node_id, event);
+            let changed = handle_pointermove(doc, target_node_id, event, timestamp);
             if changed {
                 doc.shell_provider.request_redraw();
             }
@@ -250,13 +256,13 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::PointerDown(event) => {
             record_pointerdown(doc, event.page_x(), event.page_y());
-            handle_pointerdown(doc, target_node_id, event);
+            handle_pointerdown(doc, target_node_id, event, timestamp);
         }
         DomEventData::MouseDown(_) => {
             // Do nothing (handled in PointerDown)
         }
         DomEventData::PointerUp(event) => {
-            handle_pointerup(doc, target_node_id, event, false);
+            handle_pointerup(doc, target_node_id, event, false, timestamp);
         }
         DomEventData::MouseUp(_) => {
             // Do nothing (handled in PointerUp)
@@ -265,13 +271,14 @@ pub(crate) fn handle_dom_event(
             // Do nothing (active state is reset in the event driver)
         }
         DomEventData::Click(event) => {
-            handle_click(doc, target_node_id, event);
+            handle_click(doc, target_node_id, event, timestamp);
         }
         DomEventData::KeyDown(event) => {
             handle_key_or_input_event(
                 doc,
                 target_node_id,
                 KeyboardOrTextInputEvent::KeyPress(event.clone()),
+                timestamp,
             );
         }
         DomEventData::KeyPress(_) => {
@@ -285,10 +292,11 @@ pub(crate) fn handle_dom_event(
                 doc,
                 target_node_id,
                 KeyboardOrTextInputEvent::AppleStandardKeyBinding(event.clone()),
+                timestamp,
             );
         }
         DomEventData::Ime(event) => {
-            handle_ime_event(doc, event.clone());
+            handle_ime_event(doc, event.clone(), timestamp);
         }
         DomEventData::Input(_) => {
             // Do nothing (no default action)
@@ -345,7 +353,7 @@ pub(crate) fn handle_dom_event(
             // Do nothing (no default action)
         }
         DomEventData::Wheel(event) => {
-            handle_wheel(doc, target_node_id, event.clone());
+            handle_wheel(doc, target_node_id, event.clone(), timestamp);
         }
         DomEventData::Focus(_) => {
             // Do nothing (no default action)

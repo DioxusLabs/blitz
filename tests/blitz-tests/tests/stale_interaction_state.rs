@@ -18,7 +18,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -138,11 +138,11 @@ fn mousedown_state_survives_mousedown_pseudo_element_being_dropped() {
 
     // Press the mouse on the pseudo-element. The stored mousedown target must
     // be the originating element.
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         5.0,
         5.0,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
+    ))));
     assert_eq!(doc.get_mousedown_node_id(), Some(target_id));
 
     remove_pseudo(&mut doc);
@@ -150,16 +150,16 @@ fn mousedown_state_survives_mousedown_pseudo_element_being_dropped() {
 
     // Drag with the button held (starts a selection drag from the mousedown
     // node). Must not panic with "invalid SlotMap key used".
-    doc.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         20.0,
         20.0,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         20.0,
         20.0,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 #[test]

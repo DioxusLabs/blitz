@@ -6,7 +6,7 @@ use boa_engine::object::JsObject;
 use boa_engine::{Context, JsError, JsResult, JsString, JsValue, js_string};
 
 use super::ScriptRuntime;
-use crate::dom::event::{EventRef, create_event, create_event_for_dom_event};
+use crate::dom::event::{EventRef, create_event, create_event_at, create_event_for_dom_event};
 use crate::dom::{dom_ctx, js_str, node_wrapper};
 use crate::state::{DomCtx, Listener};
 
@@ -155,17 +155,7 @@ impl ScriptRuntime {
             chain,
             &name,
             event.bubbles,
-            |ctx, target, context| {
-                create_event_for_dom_event(
-                    ctx,
-                    &event.data,
-                    event.bubbles,
-                    event.cancelable,
-                    event.is_trusted(),
-                    target,
-                    context,
-                )
-            },
+            |ctx, target, context| create_event_for_dom_event(ctx, event, target, context),
             event_state,
         );
 
@@ -180,7 +170,9 @@ impl ScriptRuntime {
                 chain,
                 "change",
                 true,
-                |ctx, target, context| create_event(ctx, "change", true, false, target, context),
+                |ctx, target, context| {
+                    create_event_at(ctx, "change", true, false, target, event.timestamp, context)
+                },
                 &mut change_state,
             );
             if change_state.redraw_is_requested() {

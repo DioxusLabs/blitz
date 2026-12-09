@@ -7,7 +7,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -63,8 +63,8 @@ fn pointer_event(x: f32, y: f32) -> BlitzPointerEvent {
 
 fn click(doc: &mut HtmlDocument, x: f32, y: f32) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
-    doc.handle_ui_event(UiEvent::PointerUp(event));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(event)));
     doc.resolve_at_time_origin();
 }
 

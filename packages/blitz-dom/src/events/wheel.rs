@@ -1,6 +1,7 @@
 use blitz_traits::{
     events::{BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource},
     node_id::NodeId,
+    time::Timestamp,
 };
 
 use crate::BaseDocument;
@@ -89,7 +90,12 @@ impl WheelGesture {
 /// How far (in CSS pixels) a wheel event scrolls for each line of its delta.
 const WHEEL_LINE_PX: f64 = 20.0;
 
-pub(crate) fn handle_wheel(doc: &mut BaseDocument, _: NodeId, event: BlitzWheelEvent) {
+pub(crate) fn handle_wheel(
+    doc: &mut BaseDocument,
+    _: NodeId,
+    event: BlitzWheelEvent,
+    timestamp: Timestamp,
+) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
     let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event) {
         WheelAxes::Both => (scroll_x, scroll_y),
@@ -97,7 +103,7 @@ pub(crate) fn handle_wheel(doc: &mut BaseDocument, _: NodeId, event: BlitzWheelE
         WheelAxes::Vertical => (0.0, scroll_y),
     };
 
-    let has_changed = doc.scroll_chain_by(doc.get_hover_node_id(), scroll_x, scroll_y);
+    let has_changed = doc.scroll_chain_by(doc.get_hover_node_id(), scroll_x, scroll_y, timestamp);
     if has_changed {
         doc.shell_provider.request_redraw();
     }

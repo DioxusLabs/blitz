@@ -14,7 +14,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -126,11 +126,11 @@ fn mousedown_over_anonymous_block_survives_box_tree_reconstruction() {
     assert_hit_is_anonymous(&doc);
     let container_id = node_id(&doc, "#container");
 
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         ANON_POS.0,
         ANON_POS.1,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
+    ))));
     assert_eq!(doc.get_mousedown_node_id(), Some(container_id));
 
     // Reconstruct while the button is held.
@@ -139,16 +139,16 @@ fn mousedown_over_anonymous_block_survives_box_tree_reconstruction() {
     assert_eq!(doc.get_mousedown_node_id(), Some(container_id));
 
     // Continuing the drag must not panic on a stale id.
-    doc.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         ANON_POS.0 - 30.0,
         ANON_POS.1,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         ANON_POS.0 - 30.0,
         ANON_POS.1,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 #[test]

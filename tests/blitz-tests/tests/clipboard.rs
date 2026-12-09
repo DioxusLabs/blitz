@@ -1,5 +1,5 @@
 use blitz_test_harness::{Harness, key_event};
-use blitz_traits::events::{KeyState, UiEvent};
+use blitz_traits::events::{KeyState, UiEvent, UiEventData};
 use keyboard_types::{Key, Modifiers};
 
 #[cfg(target_os = "macos")]
@@ -10,16 +10,16 @@ const ACTION: Modifiers = Modifiers::CONTROL;
 /// A shortcut's key down and key up.
 fn shortcut(key: &str) -> [UiEvent; 2] {
     [
-        UiEvent::KeyDown(key_event(
+        UiEvent::untimed(UiEventData::KeyDown(key_event(
             Key::Character(key.into()),
             KeyState::Pressed,
             ACTION,
-        )),
-        UiEvent::KeyUp(key_event(
+        ))),
+        UiEvent::untimed(UiEventData::KeyUp(key_event(
             Key::Character(key.into()),
             KeyState::Released,
             ACTION,
-        )),
+        ))),
     ]
 }
 
@@ -46,7 +46,9 @@ fn value(harness: &Harness) -> String {
 fn paste_dispatches_input_only_with_focused_text_input() {
     let mut harness = Harness::from_html("<html><body><input autofocus></body></html>");
     let input = harness.focused().unwrap();
-    let events = harness.dispatch_recorded([UiEvent::Paste("from clipboard".into())]);
+    let events = harness.dispatch_recorded([UiEvent::untimed(UiEventData::Paste(
+        "from clipboard".into(),
+    ))]);
     assert_eq!(events, ["input"]);
     assert_eq!(
         harness
@@ -64,7 +66,7 @@ fn paste_dispatches_input_only_with_focused_text_input() {
     let mut harness = Harness::from_html("<html><body><input></body></html>");
     assert!(
         harness
-            .dispatch_recorded([UiEvent::Paste("ignored".into())])
+            .dispatch_recorded([UiEvent::untimed(UiEventData::Paste("ignored".into()))])
             .is_empty()
     );
     let mut harness =
@@ -72,7 +74,7 @@ fn paste_dispatches_input_only_with_focused_text_input() {
     assert_eq!(harness.focused(), Some(harness.node("button")));
     assert!(
         harness
-            .dispatch_recorded([UiEvent::Paste("ignored".into())])
+            .dispatch_recorded([UiEvent::untimed(UiEventData::Paste("ignored".into()))])
             .is_empty()
     );
 }

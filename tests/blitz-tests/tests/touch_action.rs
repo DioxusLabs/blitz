@@ -7,7 +7,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -54,12 +54,21 @@ fn finger_event(x: f32, y: f32) -> BlitzPointerEvent {
 /// delta is not applied), and the following moves produce the actual scroll delta.
 fn pan(doc: &mut HtmlDocument, dx: f32, dy: f32) -> (f64, f64) {
     let (x0, y0) = (100.0f32, 100.0f32);
-    doc.handle_ui_event(UiEvent::PointerDown(finger_event(x0, y0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(finger_event(
+        x0, y0,
+    ))));
     // Cross the 2px threshold to begin panning (this move applies no scroll delta).
-    doc.handle_ui_event(UiEvent::PointerMove(finger_event(x0 + dx, y0 + dy)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger_event(
+        x0 + dx,
+        y0 + dy,
+    ))));
     // Move back to the origin, producing a scroll delta of (dx, dy).
-    doc.handle_ui_event(UiEvent::PointerMove(finger_event(x0, y0)));
-    doc.handle_ui_event(UiEvent::PointerUp(finger_event(x0, y0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger_event(
+        x0, y0,
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(finger_event(
+        x0, y0,
+    ))));
 
     let scroller = doc.query_selector("#scroller").unwrap().expect("#scroller");
     let offset = doc.get_node(scroller).unwrap().scroll_offset();
