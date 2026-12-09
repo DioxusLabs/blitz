@@ -15,7 +15,7 @@ use web_time::Instant;
 
 use crate::event_handler::ScriptEventHandler;
 use crate::fetch::{DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load};
-use crate::runtime::ScriptRuntime;
+use crate::runtime::{FRAME_INTERVAL, ScriptRuntime};
 
 /// A `<script>` element found in the document
 struct PendingScript {
@@ -290,6 +290,30 @@ impl ScriptDocument {
     /// [`poll`](Document::poll) to run due timers.
     pub fn next_timer_deadline(&self) -> Option<Timestamp> {
         self.runtime.next_timer_deadline()
+    }
+
+    /// When the document next needs a frame (a [`poll`](Document::poll) and a style
+    /// resolve) for something other than a timer, if it does: now if it has queued events
+    /// to dispatch, and a frame interval from now if it is animating.
+    pub fn next_frame_deadline(&self) -> Option<Timestamp> {
+        let inner = self.inner.borrow();
+        if inner.has_pending_events() {
+            Some(self.clock_now())
+        } else if inner.is_animating() {
+            Some(self.clock_now() + FRAME_INTERVAL)
+        } else {
+            None
+        }
+    }
+
+    /// When the document next has work to do: the sooner of
+    /// [`next_timer_deadline`](Self::next_timer_deadline) and
+    /// [`next_frame_deadline`](Self::next_frame_deadline).
+    pub fn next_deadline(&self) -> Option<Timestamp> {
+        match (self.next_timer_deadline(), self.next_frame_deadline()) {
+            (Some(timer), Some(frame)) => Some(timer.min(frame)),
+            (timer, frame) => timer.or(frame),
+        }
     }
 
     /// Dispatch a synthetic DOM event (e.g. a click created with

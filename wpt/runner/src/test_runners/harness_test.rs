@@ -136,7 +136,7 @@ pub fn process_harness_test(
     // completed so far and completes the harness. So they don't end the run on
     // their own; they only decide the outcome if the harness never reports.
     let mut js_errors = Vec::new();
-    let outcome = pump_timers_and_frames(&mut document, HARNESS_TIMEOUT, true, |document| {
+    let outcome = pump_timers_and_frames(&mut document, HARNESS_TIMEOUT, |document| {
         let now = document.clock_now();
         document.inner_mut().resolve_frame(now);
         let messages = document.take_messages();

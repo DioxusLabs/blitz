@@ -6,6 +6,7 @@ use std::{fs, sync::Arc, time::Instant};
 use blitz_dom::traversal::TreeTraverser;
 use blitz_dom::{BaseDocument, Document as _, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use log::{debug, warn};
 use regex::Regex;
@@ -145,21 +146,24 @@ pub fn pump_timers<T>(
     budget: Duration,
     check: impl FnMut(&mut ScriptDocument) -> Option<T>,
 ) -> Option<T> {
-    pump_timers_and_frames(document, budget, false, check)
+    pump(document, budget, ScriptDocument::next_timer_deadline, check)
 }
 
-/// The interval between the frames produced by [`pump_timers_and_frames`]
-const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-
-/// Like [`pump_timers`], but if `frames` is set then `check` is expected to resolve a frame
-/// of the document, and the pump also keeps going while that leaves work behind: events
-/// queued by the frame (e.g. `animationstart`) are dispatched straight away, and a document
-/// with running animations gets a new frame every [`FRAME_INTERVAL`] of virtual time even if
-/// it has no timers.
+/// Like [`pump_timers`], but `check` is expected to resolve a frame of the document, and the
+/// pump also keeps going while the document needs frames (see
+/// [`ScriptDocument::next_frame_deadline`]) even if it has no timers.
 pub fn pump_timers_and_frames<T>(
     document: &mut ScriptDocument,
     budget: Duration,
-    frames: bool,
+    check: impl FnMut(&mut ScriptDocument) -> Option<T>,
+) -> Option<T> {
+    pump(document, budget, ScriptDocument::next_deadline, check)
+}
+
+fn pump<T>(
+    document: &mut ScriptDocument,
+    budget: Duration,
+    next_deadline: impl Fn(&ScriptDocument) -> Option<Timestamp>,
     mut check: impl FnMut(&mut ScriptDocument) -> Option<T>,
 ) -> Option<T> {
     let real_deadline = Instant::now() + budget;
@@ -168,30 +172,12 @@ pub fn pump_timers_and_frames<T>(
         if let Some(result) = check(document) {
             return Some(result);
         }
-        let mut deadline = document.next_timer_deadline();
-        if frames {
-            let now = document.clock_now();
-            let inner = document.inner();
-            let frame_deadline = if inner.has_pending_events() {
-                Some(now)
-            } else if inner.is_animating() {
-                Some(now + FRAME_INTERVAL)
-            } else {
-                None
-            };
-            deadline = match (deadline, frame_deadline) {
-                (Some(timer), Some(frame)) => Some(timer.min(frame)),
-                (timer, frame) => timer.or(frame),
-            };
-        }
-        match deadline {
-            Some(timer_deadline)
-                if timer_deadline <= virtual_deadline && Instant::now() < real_deadline =>
-            {
-                document.advance_clock_to(timer_deadline);
+        match next_deadline(document) {
+            Some(deadline) if deadline <= virtual_deadline && Instant::now() < real_deadline => {
+                document.advance_clock_to(deadline);
                 document.poll(None);
             }
-            // Timer budget expired, or no pending timers
+            // Budget expired, or nothing pending
             _ => return None,
         }
     }
