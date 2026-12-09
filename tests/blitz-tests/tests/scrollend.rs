@@ -8,6 +8,7 @@ use blitz_traits::events::{
     BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, DomEvent, EventState,
     MouseEventButtons, PointerCoords, UiEvent, UiEventData,
 };
+use blitz_traits::time::Timestamp;
 use keyboard_types::Modifiers;
 use std::{cell::RefCell, rc::Rc};
 
@@ -103,6 +104,11 @@ fn wheel(
     }))
 }
 
+/// The frame time `seconds` after the clock's origin
+fn at(seconds: f64) -> Timestamp {
+    Timestamp::from_duration(std::time::Duration::from_secs_f64(seconds))
+}
+
 /// Dispatch `events` (then flush the queue), returning the names of the events dispatched
 fn dispatch(
     harness: &mut Harness<blitz_html::HtmlDocument>,
@@ -148,7 +154,7 @@ fn trackpad_scrollend_waits_for_momentum_to_start() {
     // Momentum may follow the fingers lifting
     let events = dispatch(&mut harness, [wheel(x, y, 0.0, Ended, Finger)]);
     assert!(!events.contains(&"scrollend"));
-    assert!(harness.base().needs_wakeup_in().is_some());
+    assert!(harness.base().needs_wakeup_at().is_some());
 
     let events = dispatch(
         &mut harness,
@@ -173,9 +179,11 @@ fn trackpad_scrollend_fires_after_lift_without_momentum() {
             wheel(x, y, 0.0, Ended, Finger),
         ],
     );
-    assert!(harness.base().needs_wakeup_in().is_some());
+    assert!(harness.base().needs_wakeup_at().is_some());
+    harness.base_mut().resolve_frame(at(0.0));
+    harness.base_mut().resolve_frame(at(0.05));
     assert!(dispatch(&mut harness, []).is_empty());
-    harness.base_mut().wakeup();
+    harness.base_mut().resolve_frame(at(0.1));
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
 }
 
@@ -195,8 +203,11 @@ fn unphased_wheel_scrollend_fires_after_a_delay() {
     );
     assert!(events.contains(&"scroll") && !events.contains(&"scrollend"));
 
-    assert!(harness.base().needs_wakeup_in().is_some());
-    harness.base_mut().wakeup();
+    harness.base_mut().resolve_frame(at(0.0));
+    assert_eq!(harness.base().needs_wakeup_at(), Some(at(0.5)));
+    harness.base_mut().resolve_frame(at(0.4));
+    assert!(dispatch(&mut harness, []).is_empty());
+    harness.base_mut().resolve_frame(at(0.5));
     assert_eq!(dispatch(&mut harness, []), ["scrollend"]);
 }
 

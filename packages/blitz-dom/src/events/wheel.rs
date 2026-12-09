@@ -3,7 +3,6 @@ use blitz_traits::{
     node_id::NodeId,
     time::Timestamp,
 };
-
 use std::time::Duration;
 
 use crate::BaseDocument;
@@ -34,10 +33,13 @@ pub(crate) enum WheelGesture {
     Active { recent: (f64, f64) },
     /// The fingers have lifted from a gesture. Momentum scrolling that follows directly
     /// carries on from its recent movement.
-    Lifted { recent: (f64, f64) },
+    Lifted {
+        recent: (f64, f64),
+        ends_at: Option<Timestamp>,
+    },
     /// A wheel which reports no gesture start or end has scrolled, and may scroll again
     /// until [`UNPHASED_WHEEL_END_DELAY`] passes with no further events.
-    Unphased,
+    Unphased { ends_at: Option<Timestamp> },
 }
 
 impl WheelGesture {
@@ -46,8 +48,36 @@ impl WheelGesture {
     pub(crate) fn end_delay(&self) -> Option<Duration> {
         match self {
             Self::Lifted { .. } => Some(MOMENTUM_START_DELAY),
-            Self::Unphased => Some(UNPHASED_WHEEL_END_DELAY),
+            Self::Unphased { .. } => Some(UNPHASED_WHEEL_END_DELAY),
             Self::Idle | Self::Active { .. } => None,
+        }
+    }
+
+    /// End the gesture once the frame time `now` reaches its [`end_delay`](Self::end_delay).
+    ///
+    /// `ends_at` is `None` until the first resolve after the gesture's last event, which
+    /// sets it from that frame's time.
+    pub(crate) fn resolve_end(&mut self, now: Timestamp) {
+        let Some(delay) = self.end_delay() else {
+            return;
+        };
+        let (Self::Lifted { ends_at, .. } | Self::Unphased { ends_at }) = self else {
+            return;
+        };
+        if now >= *ends_at.get_or_insert(now + delay) {
+            *self = Self::Idle;
+        }
+    }
+
+    /// When the gesture is taken to have ended, when no event will report its end. Before
+    /// the first resolve after its last event, this counts from `frame_time`.
+    pub(crate) fn ends_at(&self, frame_time: Timestamp) -> Option<Timestamp> {
+        match *self {
+            Self::Lifted {
+                ends_at: Some(at), ..
+            }
+            | Self::Unphased { ends_at: Some(at) } => Some(at),
+            _ => self.end_delay().map(|delay| frame_time + delay),
         }
     }
 
@@ -64,7 +94,7 @@ impl WheelGesture {
     pub(crate) fn track(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
         if event.source == BlitzWheelSource::Wheel {
             *self = match event.phase {
-                BlitzWheelPhase::Moved => Self::Unphased,
+                BlitzWheelPhase::Moved => Self::Unphased { ends_at: None },
                 _ => Self::Idle,
             };
             return WheelAxes::Both;
@@ -72,14 +102,16 @@ impl WheelGesture {
 
         let started = event.phase == BlitzWheelPhase::Started;
         let recent = match *self {
-            Self::Lifted { recent } if started && event.source == BlitzWheelSource::Momentum => {
+            Self::Lifted { recent, .. }
+                if started && event.source == BlitzWheelSource::Momentum =>
+            {
                 recent
             }
             _ if started => (0.0, 0.0),
             Self::Active { recent } => recent,
-            Self::Idle | Self::Lifted { .. } | Self::Unphased => {
+            Self::Idle | Self::Lifted { .. } | Self::Unphased { .. } => {
                 *self = match event.phase {
-                    BlitzWheelPhase::Moved => Self::Unphased,
+                    BlitzWheelPhase::Moved => Self::Unphased { ends_at: None },
                     _ => Self::Idle,
                 };
                 return WheelAxes::Both;
@@ -98,9 +130,10 @@ impl WheelGesture {
         };
 
         *self = match event.phase {
-            BlitzWheelPhase::Ended if event.source == BlitzWheelSource::Finger => {
-                Self::Lifted { recent: (x, y) }
-            }
+            BlitzWheelPhase::Ended if event.source == BlitzWheelSource::Finger => Self::Lifted {
+                recent: (x, y),
+                ends_at: None,
+            },
             BlitzWheelPhase::Ended | BlitzWheelPhase::Cancelled => Self::Idle,
             BlitzWheelPhase::Started | BlitzWheelPhase::Moved => Self::Active { recent: (x, y) },
         };

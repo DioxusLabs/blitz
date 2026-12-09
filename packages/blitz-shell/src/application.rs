@@ -270,7 +270,7 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
             }
         }
 
-        // Wake each document when it asks to be (see `needs_wakeup_in`)
+        // Redraw each document when it asks to be (see `needs_wakeup_at`)
         let now = Instant::now();
         let mut next_deadline: Option<Instant> = None;
         for view in self.windows.values_mut() {
@@ -279,7 +279,6 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
             };
             if deadline <= now {
                 view.wakeup_deadline = None;
-                view.doc.inner_mut().wakeup();
                 view.window.request_redraw();
             } else {
                 next_deadline = Some(next_deadline.map_or(deadline, |next| next.min(deadline)));
