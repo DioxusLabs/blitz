@@ -9,6 +9,15 @@ use parley::{
 use crate::collapse::{Collapser, SpanStyle, WhiteSpace};
 use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 
+/// Buffers an [`InlineBuilder`] reuses between inline formatting contexts. Keep one around and
+/// pass it to each [`InlineBuilder::new`] to avoid reallocating them for every context.
+#[derive(Default)]
+pub struct InlineScratch {
+    transformer: TextTransformer,
+    /// The open spans, innermost last.
+    spans: Vec<Span>,
+}
+
 /// Builds the text and style runs of an inline formatting context from a tree of styled spans,
 /// collapsing white space and applying `text-transform` the way CSS does, and records a
 /// [`TextOffsetMap`] between offsets in the source text nodes (identified by `Id`) and offsets
@@ -19,10 +28,8 @@ use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 /// methods. Then call [`build_into`](Self::build_into).
 pub struct InlineBuilder<'a, B: Brush, Id> {
     runs: StyleRunBuilder<'a, B>,
-    transformer: &'a mut TextTransformer,
+    scratch: &'a mut InlineScratch,
     collapser: Collapser<Id>,
-    /// The open spans, innermost last.
-    spans: Vec<Span>,
 }
 
 struct Span {
@@ -41,31 +48,32 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// The layout text is built in `text`'s allocation, after clearing it.
     pub fn new(
         mut runs: StyleRunBuilder<'a, B>,
-        transformer: &'a mut TextTransformer,
+        scratch: &'a mut InlineScratch,
         root_style: TextStyle<'_, '_, B>,
         root_transform: CaseTransform,
         text: String,
     ) -> Self {
-        transformer.word_break(0);
+        scratch.transformer.word_break(0);
         let white_space = WhiteSpace::from_style(&root_style);
         let style = runs.push_style(root_style, None);
+        scratch.spans.clear();
+        scratch.spans.push(Span {
+            style,
+            parent_style: None,
+            white_space,
+            transform: root_transform,
+        });
         Self {
             runs,
-            transformer,
+            scratch,
             collapser: Collapser::with_text(text),
-            spans: vec![Span {
-                style,
-                parent_style: None,
-                white_space,
-                transform: root_transform,
-            }],
         }
     }
 
     /// Opens a span nested in the current span, styled `style` and transformed with
     /// `transform`. Its [`TextStyle::vertical_align`] resolves against the current span.
     pub fn push_span(&mut self, style: TextStyle<'_, '_, B>, transform: CaseTransform) {
-        let parent = self.spans.last().unwrap();
+        let parent = self.scratch.spans.last().unwrap();
         let white_space = WhiteSpace::from_style(&style);
         let parent_style = Some(parent.style);
         let style = self.runs.push_style(style, parent_style);
@@ -80,7 +88,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         properties: impl IntoIterator<Item = StyleProperty<'p, B>>,
         transform: CaseTransform,
     ) {
-        let parent = self.spans.last().unwrap();
+        let parent = self.scratch.spans.last().unwrap();
         let mut white_space = parent.white_space;
         let parent_style = parent.parent_style;
         let style = self.runs.push_modified_style(
@@ -100,7 +108,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         white_space: WhiteSpace,
         transform: CaseTransform,
     ) {
-        self.spans.push(Span {
+        self.scratch.spans.push(Span {
             style,
             parent_style,
             white_space,
@@ -115,15 +123,15 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// Panics if the current span is the root span.
     pub fn pop_span(&mut self) {
         assert!(
-            self.spans.len() > 1,
+            self.scratch.spans.len() > 1,
             "InlineBuilder::pop_span called without an open span"
         );
-        self.spans.pop();
+        self.scratch.spans.pop();
     }
 
     #[inline]
     fn current_style(&self) -> SpanStyle {
-        let span = self.spans.last().unwrap();
+        let span = self.scratch.spans.last().unwrap();
         SpanStyle {
             style: span.style,
             parent: span.parent_style,
@@ -135,9 +143,9 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     #[inline]
     pub fn push_text(&mut self, node: Id, source: &str) {
         let style = self.current_style();
-        let span = self.spans.last().unwrap();
+        let span = self.scratch.spans.last().unwrap();
         let white_space = span.white_space;
-        let (text, changes) = self.transformer.transform(
+        let (text, changes) = self.scratch.transformer.transform(
             source,
             &span.transform,
             self.collapser.text(),
@@ -157,7 +165,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// Pushes text generated for `node` (e.g. a list marker), which has no source offsets and
     /// isn't transformed.
     pub fn push_generated_text(&mut self, node: Id, text: &str) {
-        let white_space = self.spans.last().unwrap().white_space;
+        let white_space = self.scratch.spans.last().unwrap().white_space;
         let style = self.current_style();
         self.collapser
             .push_generated(&mut self.runs, style, node, text, white_space);
@@ -200,7 +208,9 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Forces a word boundary for `text-transform: capitalize` at the end of the text so far.
     pub fn push_word_boundary(&mut self) {
-        self.transformer.word_break(self.collapser.text().len());
+        self.scratch
+            .transformer
+            .word_break(self.collapser.text().len());
     }
 
     /// Starts a new shaping segment at the end of the text so far (before any pending
