@@ -602,6 +602,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             | DomEventData::TouchMove(data)
             | DomEventData::TouchCancel(data)
             | DomEventData::Click(data)
+            | DomEventData::AuxClick(data)
             | DomEventData::ContextMenu(data)
             | DomEventData::DoubleClick(data) => {
                 self.adjust_element_coords(event.target, &data.coords, &mut data.element)

@@ -12,6 +12,7 @@ mod anonymous_block_percentage_height;
 mod anonymous_block_restyle;
 mod anonymous_block_transform;
 mod autofocus_attribute;
+mod auxclick;
 mod background_size;
 mod br_trailing_line;
 mod button_alignment;

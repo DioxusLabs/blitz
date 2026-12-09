@@ -596,17 +596,22 @@ pub(crate) fn handle_pointerup(
         doc.shell_provider.request_redraw();
     }
 
-    // Dispatch a click event
-    if do_click && event.button == MouseEventButton::Main {
-        if event.is_finger() {
-            doc.focus_nearest_focussable_ancestor_at(target, timestamp);
+    if do_click {
+        match event.button {
+            MouseEventButton::Main => {
+                if event.is_finger() {
+                    doc.focus_nearest_focussable_ancestor_at(target, timestamp);
+                }
+                doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
+            }
+            MouseEventButton::Secondary => {
+                doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
+                doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
+            }
+            MouseEventButton::Auxiliary | MouseEventButton::Fourth | MouseEventButton::Fifth => {
+                doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
+            }
         }
-        doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
-    }
-
-    // Dispatch a context menu event
-    if do_click && event.button == MouseEventButton::Secondary {
-        doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
     }
 }
 
