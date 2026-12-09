@@ -98,6 +98,7 @@ button {
 
 textarea {
     font-family: monospace;
+    white-space: pre-wrap;
 }
 
 /* https://html.spec.whatwg.org/multipage/rendering.html#form-controls */

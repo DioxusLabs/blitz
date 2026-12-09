@@ -962,9 +962,13 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     styles.insert(StyleProperty::WordBreak(parley_style.word_break));
     styles.insert(StyleProperty::OverflowWrap(parley_style.overflow_wrap));
     styles.insert(StyleProperty::TextWrapMode(parley_style.text_wrap_mode));
-    styles.insert(StyleProperty::WhiteSpaceCollapse(
-        parley_style.white_space_collapse,
-    ));
+    // A single-line input's text is laid out as `white-space: pre`, like browsers' inner editor,
+    // so trailing spaces aren't removed at the line end.
+    styles.insert(StyleProperty::WhiteSpaceCollapse(if is_multiline {
+        parley_style.white_space_collapse
+    } else {
+        parley::WhiteSpaceCollapse::Preserve
+    }));
     styles.insert(StyleProperty::Brush(parley_style.brush));
     editor.set_alignment(alignment);
     editor.set_base_direction(base_direction);
