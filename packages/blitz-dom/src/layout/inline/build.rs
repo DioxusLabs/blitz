@@ -112,13 +112,14 @@ pub(crate) fn build_inline_layout_into(
         nodes: &crate::NodeTree,
         node: &crate::Node,
     ) {
-        let children = node
-            .before()
-            .into_iter()
-            .chain(node.children.iter().copied())
-            .chain(node.after());
-        for child_id in children {
+        if let Some(before_id) = node.before() {
+            build_inline_layout_recursive(builder, boxes, nodes, before_id);
+        }
+        for &child_id in node.children.iter() {
             build_inline_layout_recursive(builder, boxes, nodes, child_id);
+        }
+        if let Some(after_id) = node.after() {
+            build_inline_layout_recursive(builder, boxes, nodes, after_id);
         }
     }
 
