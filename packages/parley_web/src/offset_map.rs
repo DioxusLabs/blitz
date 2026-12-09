@@ -75,7 +75,7 @@ impl Unit {
 /// Maps offsets in the source nodes of an inline formatting context, identified by `Id`, to
 /// byte offsets in the text that was laid out, and back.
 ///
-/// It is recorded by [`WhiteSpaceCollapser`](super::WhiteSpaceCollapser) as it builds the
+/// It is recorded by [`InlineBuilder`](crate::InlineBuilder) as it builds the
 /// layout text, as each node's text is transformed and its white space collapsed, so nothing is
 /// inferred afterwards.
 ///
