@@ -8,7 +8,6 @@ use parley::{FontContext, LayoutContext};
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
 
-// TODO: support keypress events
 pub enum GeneratedTextInputEvent {
     Input,
     Select,
@@ -232,7 +231,32 @@ impl TextInputData {
         delta - consumed
     }
 
+    /// Apply the default action of a `keypress` event: insert the character the key produces
     pub(crate) fn apply_keypress_event(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        event: BlitzKeyEvent,
+    ) -> Option<GeneratedTextInputEvent> {
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        match event.key {
+            Key::Named(NamedKey::Enter) if self.is_multiline => {
+                driver.insert_or_replace_selection("\n")
+            }
+            Key::Character(c) if c == "\n" && self.is_multiline => {
+                driver.insert_or_replace_selection("\n")
+            }
+            Key::Named(NamedKey::Enter) => return Some(GeneratedTextInputEvent::Submit),
+            Key::Character(c) if c == "\n" => return Some(GeneratedTextInputEvent::Submit),
+            Key::Character(c) => driver.insert_or_replace_selection(&c),
+            _ => return None,
+        }
+        Some(GeneratedTextInputEvent::Input)
+    }
+
+    /// Apply the default action of a `keydown` event that does not generate a `keypress`
+    /// event: navigation, deletion and clipboard shortcuts
+    pub(crate) fn apply_keydown_event(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
@@ -248,7 +272,6 @@ impl TextInputData {
         let shift = mods.contains(Modifiers::SHIFT);
         let action_mod = mods.contains(ACTION_MOD);
 
-        let is_multiline = self.is_multiline;
         let editor = &mut self.editor;
         let mut driver = editor.driver(font_ctx, layout_ctx);
         match event.key {
@@ -376,28 +399,6 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Input);
             }
 
-            Key::Character(c) if c == "\n" => {
-                if is_multiline {
-                    driver.insert_or_replace_selection("\n");
-                    return Some(GeneratedTextInputEvent::Input);
-                } else {
-                    return Some(GeneratedTextInputEvent::Submit);
-                }
-            }
-            Key::Named(NamedKey::Enter) => {
-                if is_multiline {
-                    driver.insert_or_replace_selection("\n");
-                    return Some(GeneratedTextInputEvent::Input);
-                } else {
-                    return Some(GeneratedTextInputEvent::Submit);
-                }
-            }
-            Key::Character(s)
-                if !mods.contains(Modifiers::CONTROL) && !mods.contains(Modifiers::META) =>
-            {
-                driver.insert_or_replace_selection(&s);
-                return Some(GeneratedTextInputEvent::Input);
-            }
             _ => {}
         };
 

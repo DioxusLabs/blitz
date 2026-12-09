@@ -176,6 +176,7 @@ pub(crate) fn handle_dom_event(
     // in which case we need to update the input's scroll offset afterwards.
     let may_move_text_input_caret = match &event.data {
         DomEventData::KeyDown(_)
+        | DomEventData::KeyPress(_)
         | DomEventData::AppleStandardKeybinding(_)
         | DomEventData::Ime(_)
         | DomEventData::Click(_) => true,
@@ -277,12 +278,17 @@ pub(crate) fn handle_dom_event(
             handle_key_or_input_event(
                 doc,
                 target_node_id,
-                KeyboardOrTextInputEvent::KeyPress(event.clone()),
+                KeyboardOrTextInputEvent::KeyDown(event.clone()),
                 timestamp,
             );
         }
-        DomEventData::KeyPress(_) => {
-            // Do nothing (no default action)
+        DomEventData::KeyPress(event) => {
+            handle_key_or_input_event(
+                doc,
+                target_node_id,
+                KeyboardOrTextInputEvent::KeyPress(event.clone()),
+                timestamp,
+            );
         }
         DomEventData::KeyUp(_) => {
             // Do nothing (no default action)

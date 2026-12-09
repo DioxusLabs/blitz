@@ -224,7 +224,22 @@ fn add_pointer_fields(event: &JsObject, data: &BlitzPointerEvent, context: &mut 
     add_modifiers(event, data.mods, context);
 }
 
-fn add_key_fields(event: &JsObject, data: &BlitzKeyEvent, context: &mut Context) {
+fn add_key_fields(
+    event: &JsObject,
+    data: &BlitzKeyEvent,
+    is_keypress: bool,
+    context: &mut Context,
+) {
+    // Legacy fields: `keypress` reports the character, `keydown`/`keyup` the key
+    let char_code = if is_keypress { data.char_code() } else { 0 };
+    let key_code = if is_keypress {
+        char_code
+    } else {
+        data.key_code()
+    };
+    define_value(event, "charCode", JsValue::from(char_code), context);
+    define_value(event, "keyCode", JsValue::from(key_code), context);
+    define_value(event, "which", JsValue::from(key_code), context);
     define_value(event, "key", js_str(&data.key.to_string()), context);
     define_value(event, "code", js_str(&data.code.to_string()), context);
     define_value(
@@ -295,8 +310,11 @@ pub(crate) fn create_event_for_dom_event(
             add_pointer_fields(&event, pointer, context);
         }
 
-        DomEventData::KeyPress(key) | DomEventData::KeyDown(key) | DomEventData::KeyUp(key) => {
-            add_key_fields(&event, key, context);
+        DomEventData::KeyPress(key) => {
+            add_key_fields(&event, key, true, context);
+        }
+        DomEventData::KeyDown(key) | DomEventData::KeyUp(key) => {
+            add_key_fields(&event, key, false, context);
         }
 
         DomEventData::Wheel(wheel) => {
