@@ -9,17 +9,9 @@
 //! collapses white space as the span's style says, and records the [`TextOffsetMap`] as it goes.
 //! [`InlineBuilder::build_into`] builds the layout and returns the layout text and the map.
 //!
-//! The parts it is built from can also be used directly:
-//!
-//! 1. [`TextTransformer::transform`] applies a [`CaseTransform`] to a text node's content and
-//!    reports where the output's length differs from its source as [`TextChange`]s.
-//! 2. [`WhiteSpaceCollapser::push_text`] collapses the transformed text's white space, pushes
-//!    style runs to the `StyleRunBuilder` and records where each part of the source ended up.
-//!    Inline boxes, `<br>`s and generated text (e.g. list markers) have their own `push_*`
-//!    methods.
-//! 3. [`WhiteSpaceCollapser::finish`] returns the collapsed text (to pass to
-//!    [`StyleRunBuilder::build_into`](parley::StyleRunBuilder::build_into)) and the
-//!    [`TextOffsetMap`], which maps source offsets to layout offsets and back.
+//! [`TextTransformer::transform`] can also be used on its own: it applies a [`CaseTransform`]
+//! to a text node's content and reports where the output's length differs from its source as
+//! [`TextChange`]s.
 //!
 //! Text nodes are identified by a generic `Id`, so this works with any document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
@@ -31,7 +23,7 @@ mod offset_map;
 mod text_transform;
 
 pub use builder::InlineBuilder;
-pub use collapse::{TextChange, WhiteSpace, WhiteSpaceCollapser};
+pub use collapse::TextChange;
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_transform::{
     CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,

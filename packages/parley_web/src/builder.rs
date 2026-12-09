@@ -8,8 +8,8 @@ use parley::{
     StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
 };
 
-use crate::collapse::{Collapser, StyleRuns};
-use crate::{CaseTransform, TextOffsetMap, TextTransformer, WhiteSpace};
+use crate::collapse::{Collapser, WhiteSpace};
+use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 
 /// Builds the text and style runs of an inline formatting context from a tree of styled spans,
 /// collapsing white space and applying `text-transform` the way CSS does, and records a
@@ -22,7 +22,7 @@ use crate::{CaseTransform, TextOffsetMap, TextTransformer, WhiteSpace};
 pub struct InlineBuilder<'a, B: Brush, Id> {
     runs: StyleRunBuilder<'a, B>,
     transformer: &'a mut TextTransformer,
-    collapser: Collapser<Id, usize>,
+    collapser: Collapser<Id>,
     /// Every span pushed so far, kept after it is popped because pending white space that
     /// started in it can be flushed later.
     spans: Vec<Span>,
@@ -261,22 +261,23 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     }
 }
 
-/// [`StyleRuns`] for styles identified by their span.
-struct SpanRuns<'r, 'a, B: Brush> {
+/// Where the collapser sends style runs and inline boxes, with styles identified by their span.
+pub(crate) struct SpanRuns<'r, 'a, B: Brush> {
     runs: &'r mut StyleRunBuilder<'a, B>,
     spans: &'r mut [Span],
 }
 
-impl<B: Brush> StyleRuns for SpanRuns<'_, '_, B> {
-    type Style = usize;
-
+impl<B: Brush> SpanRuns<'_, '_, B> {
+    /// Pushes a style run for `range` of the layout text.
     #[inline]
-    fn push_run(&mut self, span: usize, range: Range<usize>) {
+    pub(crate) fn push_run(&mut self, span: usize, range: Range<usize>) {
         self.runs.push_style_run(self.spans[span].style, range);
     }
 
+    /// Pushes a style run for a kept space that started in a `nowrap` span but has white space
+    /// from a wrapping span, so it needs a wrapping copy of the span's style.
     #[inline]
-    fn push_wrappable_run(&mut self, span: usize, range: Range<usize>) {
+    pub(crate) fn push_wrappable_run(&mut self, span: usize, range: Range<usize>) {
         let span = &mut self.spans[span];
         let style = *span.wrappable_style.get_or_insert_with(|| {
             self.runs.push_modified_style(
@@ -289,7 +290,7 @@ impl<B: Brush> StyleRuns for SpanRuns<'_, '_, B> {
     }
 
     #[inline]
-    fn push_inline_box(&mut self, inline_box: InlineBox) {
+    pub(crate) fn push_inline_box(&mut self, inline_box: InlineBox) {
         self.runs.push_inline_box(inline_box);
     }
 }

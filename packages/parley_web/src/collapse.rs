@@ -1,18 +1,18 @@
 //! White space collapsing for an inline formatting context.
 //!
 //! White space is collapsed here (CSS Text §4.1.1) while recording a [`TextOffsetMap`], and the
-//! final collapsed text and style runs are fed directly to Parley's [`StyleRunBuilder`] without
+//! final collapsed text and style runs are fed directly to Parley's `StyleRunBuilder` without
 //! Parley rescanning the text.
 
 use std::ops::Range;
 
 use parley::{
-    Brush, CollapsedSpace, InlineBox, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
-    WhiteSpaceCollapse,
+    Brush, CollapsedSpace, InlineBox, StyleProperty, TextStyle, TextWrapMode, WhiteSpaceCollapse,
 };
 
 use super::INLINE_BOX_CHAR;
 use super::offset_map::{TextOffsetMap, TextOffsetMapBuilder, UnitKind};
+use crate::builder::SpanRuns;
 
 /// Whether `c` is a segment break (CSS Text §4.1.1).
 pub fn is_segment_break(c: char) -> bool {
@@ -30,13 +30,13 @@ pub(crate) fn is_collapsible(mode: WhiteSpaceCollapse, c: char) -> bool {
 
 /// The white space handling of the span a text node is in.
 #[derive(Debug, Clone, Copy)]
-pub struct WhiteSpace {
+pub(crate) struct WhiteSpace {
     /// `white-space-collapse`.
-    pub collapse: WhiteSpaceCollapse,
+    pub(crate) collapse: WhiteSpaceCollapse,
     /// The space a collapsible run collapses to: U+3000 under `text-transform: full-width`.
-    pub collapsed_space: &'static str,
+    pub(crate) collapsed_space: &'static str,
     /// Whether `text-wrap-mode` is `wrap`.
-    pub wrap: bool,
+    pub(crate) wrap: bool,
 }
 
 impl WhiteSpace {
@@ -67,50 +67,12 @@ fn collapsed_space(space: CollapsedSpace) -> &'static str {
     }
 }
 
-/// Where the collapser sends style runs and inline boxes, with styles identified by `Style`.
-pub(crate) trait StyleRuns {
-    type Style: Copy;
-
-    /// Pushes a style run for `range` of the layout text.
-    fn push_run(&mut self, style: Self::Style, range: Range<usize>);
-
-    /// Pushes a style run for a kept space that started in a `nowrap` span but has white space
-    /// from a wrapping span, so it needs a wrapping copy of `style`.
-    fn push_wrappable_run(&mut self, style: Self::Style, range: Range<usize>);
-
-    fn push_inline_box(&mut self, inline_box: InlineBox);
-}
-
-/// [`StyleRuns`] for styles identified by their `StyleRunBuilder` index and its parent.
-struct Indexed<'r, 'b, B: Brush>(&'r mut StyleRunBuilder<'b, B>);
-
-impl<B: Brush> StyleRuns for Indexed<'_, '_, B> {
-    type Style = (u16, Option<u16>);
-
-    fn push_run(&mut self, (style, _): Self::Style, range: Range<usize>) {
-        self.0.push_style_run(style, range);
-    }
-
-    fn push_wrappable_run(&mut self, (style, parent): Self::Style, range: Range<usize>) {
-        let style = self.0.push_modified_style(
-            style,
-            parent,
-            [StyleProperty::TextWrapMode(TextWrapMode::Wrap)],
-        );
-        self.0.push_style_run(style, range);
-    }
-
-    fn push_inline_box(&mut self, inline_box: InlineBox) {
-        self.0.push_inline_box(inline_box);
-    }
-}
-
 /// A collapsible run that will collapse to one space if content follows it.
-struct Pending<S> {
+struct Pending {
     /// The unit of the run's first character, which becomes the kept space.
     kept_unit: usize,
     /// The style of the span where the collapsible run started.
-    style: S,
+    style: usize,
     space: &'static str,
     /// Whether the span where the run started allows wrapping.
     start_wrap: bool,
@@ -129,136 +91,21 @@ pub struct TextChange {
     pub text: Range<usize>,
 }
 
-/// Collapses the white space of an inline formatting context's text and records where each
-/// part of each source node (identified by `Id`) ended up in the layout text, pushing style
-/// runs and inline boxes to a Parley [`StyleRunBuilder`].
-pub struct WhiteSpaceCollapser<Id>(Collapser<Id, (u16, Option<u16>)>);
-
-impl<Id> Default for WhiteSpaceCollapser<Id> {
-    fn default() -> Self {
-        Self(Collapser::default())
-    }
-}
-
-impl<Id: Copy + Ord> WhiteSpaceCollapser<Id> {
-    /// Creates a collapser that clears and reuses `text`'s allocation for the collapsed output.
-    pub fn with_text(text: String) -> Self {
-        Self(Collapser::with_text(text))
-    }
-
-    /// The collapsed text committed so far (not including pending collapsible white space).
-    pub fn text(&self) -> &str {
-        self.0.text()
-    }
-
-    /// Whether the text so far is followed by pending collapsible white space.
-    pub fn has_pending_whitespace(&self) -> bool {
-        self.0.has_pending_whitespace()
-    }
-
-    /// Collapses and pushes the content of the text node `node` under `style_index` (whose parent
-    /// in `builder` is `parent_style_index`, or `None` for the root). `text` is `source` after
-    /// `text-transform`, which reports where their lengths differ as `changes`, in order.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_text<B: Brush>(
-        &mut self,
-        builder: &mut StyleRunBuilder<'_, B>,
-        style_index: u16,
-        parent_style_index: Option<u16>,
-        node: Id,
-        source: &str,
-        text: &str,
-        changes: &[TextChange],
-        white_space: WhiteSpace,
-    ) {
-        self.0.push_text(
-            &mut Indexed(builder),
-            (style_index, parent_style_index),
-            node,
-            source,
-            text,
-            changes,
-            white_space,
-        );
-    }
-
-    /// Pushes text generated for `node` (e.g. a list marker), which has no source offsets.
-    pub fn push_generated<B: Brush>(
-        &mut self,
-        builder: &mut StyleRunBuilder<'_, B>,
-        style_index: u16,
-        parent_style_index: Option<u16>,
-        node: Id,
-        text: &str,
-        white_space: WhiteSpace,
-    ) {
-        self.0.push_generated(
-            &mut Indexed(builder),
-            (style_index, parent_style_index),
-            node,
-            text,
-            white_space,
-        );
-    }
-
-    /// Pushes a forced line break element (`<br>`) under `style_index`.
-    pub fn push_line_break<B: Brush>(
-        &mut self,
-        builder: &mut StyleRunBuilder<'_, B>,
-        style_index: u16,
-        node: Id,
-    ) {
-        self.0
-            .push_line_break(&mut Indexed(builder), (style_index, None), node);
-    }
-
-    /// Pushes an in-flow inline box under `style_index`.
-    ///
-    /// Flushes any pending collapsible white space, appends U+FFFC to the text, pushes the
-    /// box to `builder` with its `index` set to that character's byte offset, and returns that
-    /// byte offset.
-    pub fn push_inline_box<B: Brush>(
-        &mut self,
-        builder: &mut StyleRunBuilder<'_, B>,
-        style_index: u16,
-        node: Id,
-        inline_box: InlineBox,
-    ) -> usize {
-        self.0
-            .push_inline_box(&mut Indexed(builder), (style_index, None), node, inline_box)
-    }
-
-    /// Records the position of an out-of-flow box (e.g. floated or absolutely positioned), which
-    /// takes up no character in the text and does not end a collapsible run.
-    ///
-    /// An out-of-flow box is recorded after any collapsible space before it, in document order,
-    /// though Parley anchors it before that space (see [`TextOffsetMap::layout_range`]).
-    ///
-    /// Returns its byte offset in the text committed so far.
-    pub fn push_out_of_flow_box(&mut self, node: Id) -> usize {
-        self.0.push_out_of_flow_box(node)
-    }
-
-    /// Finishes the formatting context, dropping any white space at its end, and returns the
-    /// collapsed layout text and its offset map.
-    pub fn finish(self) -> (String, TextOffsetMap<Id>) {
-        self.0.finish()
-    }
-}
-
-/// The collapser behind [`WhiteSpaceCollapser`] and [`InlineBuilder`](crate::InlineBuilder),
-/// with the style of each piece of text identified by `S`.
-pub(crate) struct Collapser<Id, S> {
+/// Collapses the white space of an inline formatting context's text for
+/// [`InlineBuilder`](crate::InlineBuilder) and records where each part of each source node
+/// (identified by `Id`) ended up in the layout text. Each piece of text's style is identified by
+/// the index of its span.
+pub(crate) struct Collapser<Id> {
     map: TextOffsetMapBuilder<Id>,
     /// The collapsed text committed so far (pending white space isn't).
     text: String,
     ends_with_break: bool,
-    pending: Option<Pending<S>>,
+    pending: Option<Pending>,
     /// The first of the current text node's changes not yet committed.
     next_change: usize,
 }
 
-impl<Id, S> Default for Collapser<Id, S> {
+impl<Id> Default for Collapser<Id> {
     fn default() -> Self {
         Self {
             map: TextOffsetMapBuilder::default(),
@@ -270,7 +117,7 @@ impl<Id, S> Default for Collapser<Id, S> {
     }
 }
 
-impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
+impl<Id: Copy + Ord> Collapser<Id> {
     pub(crate) fn with_text(mut text: String) -> Self {
         text.clear();
         Self {
@@ -290,8 +137,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_text(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         node: Id,
         source: &str,
         text: &str,
@@ -308,8 +155,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
 
     pub(crate) fn push_generated(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         node: Id,
         text: &str,
         white_space: WhiteSpace,
@@ -323,8 +170,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
 
     pub(crate) fn push_line_break(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         node: Id,
     ) {
         self.map.begin_node(node);
@@ -339,8 +186,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
 
     pub(crate) fn push_inline_box(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         node: Id,
         inline_box: InlineBox,
     ) -> usize {
@@ -373,8 +220,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
 
     fn collapse(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         text: &str,
         changes: &[TextChange],
         white_space: WhiteSpace,
@@ -450,7 +297,7 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
         pos: usize,
         first_len: usize,
         run_len: usize,
-        style: S,
+        style: usize,
         white_space: WhiteSpace,
     ) {
         let source = source_at(changes, pos);
@@ -475,7 +322,7 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
 
     /// Resolves a pending run: it collapses to one space unless it is at the start of the
     /// formatting context or follows a preserved segment break, in which case it is removed.
-    fn flush(&mut self, runs: &mut impl StyleRuns<Style = S>) {
+    fn flush(&mut self, runs: &mut SpanRuns<'_, '_, impl Brush>) {
         let Some(pending) = self.pending.take() else {
             return;
         };
@@ -497,8 +344,8 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
     /// Commits `text[range]` unchanged, mapping the parts outside `changes` as `exact`.
     fn commit(
         &mut self,
-        runs: &mut impl StyleRuns<Style = S>,
-        style: S,
+        runs: &mut SpanRuns<'_, '_, impl Brush>,
+        style: usize,
         text: &str,
         changes: &[TextChange],
         range: Range<usize>,
@@ -555,7 +402,7 @@ impl<Id: Copy + Ord, S: Copy> Collapser<Id, S> {
         self.push_out(runs, style, &text[range]);
     }
 
-    fn push_out(&mut self, runs: &mut impl StyleRuns<Style = S>, style: S, text: &str) {
+    fn push_out(&mut self, runs: &mut SpanRuns<'_, '_, impl Brush>, style: usize, text: &str) {
         let start = self.text.len();
         self.text.push_str(text);
         runs.push_run(style, start..self.text.len());
