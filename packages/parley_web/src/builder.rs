@@ -1,5 +1,5 @@
 //! A builder for an inline formatting context that does CSS white space collapsing and
-//! `text-transform` as it goes, in place of Parley's `TreeBuilder`.
+//! `text-transform` as it goes.
 
 use std::ops::Range;
 
@@ -16,10 +16,9 @@ use crate::{CaseTransform, TextOffsetMap, TextTransformer, WhiteSpace};
 /// [`TextOffsetMap`] between offsets in the source text nodes (identified by `Id`) and offsets
 /// in the layout text.
 ///
-/// It takes the place of Parley's `TreeBuilder` and emits into a [`StyleRunBuilder`]. Open
-/// spans with [`push_span`](Self::push_span) and close them with [`pop_span`](Self::pop_span),
-/// and push content into the current span with the other `push_*` methods. Then call
-/// [`build_into`](Self::build_into).
+/// Open spans with [`push_span`](Self::push_span) and close them with
+/// [`pop_span`](Self::pop_span), and push content into the current span with the other `push_*`
+/// methods. Then call [`build_into`](Self::build_into).
 pub struct InlineBuilder<'a, B: Brush, Id> {
     runs: StyleRunBuilder<'a, B>,
     transformer: &'a mut TextTransformer,

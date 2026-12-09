@@ -3,13 +3,11 @@
 //! CSS text processing for Parley: `text-transform`, white space collapsing, and a map between
 //! offsets in the source text nodes and offsets in the laid out text.
 //!
-//! [`InlineBuilder`] builds an inline formatting context from a tree of styled spans, in place
-//! of Parley's `TreeBuilder`: push spans with [`InlineBuilder::push_span`], push each text node,
-//! inline box and line break into the current span, and pop spans as their elements end. It
-//! applies each span's [`CaseTransform`], collapses white space as the span's style says, emits
-//! style runs into Parley's [`StyleRunBuilder`](parley::StyleRunBuilder), and records the
-//! [`TextOffsetMap`] as it goes. [`InlineBuilder::build_into`] builds the layout and returns the
-//! layout text and the map.
+//! [`InlineBuilder`] builds an inline formatting context from a tree of styled spans: push spans
+//! with [`InlineBuilder::push_span`], push each text node, inline box and line break into the
+//! current span, and pop spans as their elements end. It applies each span's [`CaseTransform`],
+//! collapses white space as the span's style says, and records the [`TextOffsetMap`] as it goes.
+//! [`InlineBuilder::build_into`] builds the layout and returns the layout text and the map.
 //!
 //! The parts it is built from can also be used directly:
 //!
