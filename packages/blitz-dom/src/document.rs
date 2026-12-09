@@ -35,7 +35,7 @@ use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
 use parley::{FontContext, PlainEditorDriver};
-use parley_web::InlineScratch;
+use parley_web::InlineBuilderScratch;
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
@@ -310,7 +310,7 @@ pub struct BaseDocument {
     /// A Parley layout context
     pub(crate) layout_ctx: parley::LayoutContext<TextBrush>,
     /// Reusable buffers for building inline layouts (and list markers)
-    pub(crate) inline_scratch: InlineScratch,
+    pub(crate) inline_scratch: InlineBuilderScratch,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -557,7 +557,7 @@ impl BaseDocument {
             #[cfg(feature = "parallel-construct")]
             thread_font_contexts: ThreadLocal::new(),
             layout_ctx: parley::LayoutContext::new(),
-            inline_scratch: InlineScratch::default(),
+            inline_scratch: InlineBuilderScratch::default(),
 
             hover_node_id: None,
             drag_target_node_id: None,

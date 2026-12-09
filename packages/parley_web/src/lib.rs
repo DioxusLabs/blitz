@@ -22,7 +22,7 @@ mod collapse;
 mod offset_map;
 mod text_transform;
 
-pub use builder::{InlineBuilder, InlineScratch};
+pub use builder::{InlineBuilder, InlineBuilderScratch};
 pub use collapse::TextChange;
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_transform::{

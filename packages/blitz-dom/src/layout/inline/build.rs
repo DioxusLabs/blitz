@@ -20,7 +20,7 @@ use crate::{
     },
     text::parley::stylo_to_parley,
 };
-use parley_web::{CaseTransform, InlineBuilder, InlineScratch};
+use parley_web::{CaseTransform, InlineBuilder, InlineBuilderScratch};
 
 type Builder<'a> = InlineBuilder<'a, TextBrush, NodeId>;
 
@@ -28,7 +28,7 @@ pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
     layout_ctx: &mut LayoutContext<TextBrush>,
     font_ctx: &mut FontContext,
-    inline_scratch: &mut InlineScratch,
+    inline_scratch: &mut InlineBuilderScratch,
     text_layout: &mut TextLayout,
     scale: f32,
     inline_context_root_node_id: NodeId,

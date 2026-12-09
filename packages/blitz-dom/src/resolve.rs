@@ -15,7 +15,7 @@ use rayon::prelude::*;
 thread_local! {
     pub(crate) static LAYOUT_CTX: RefCell<Option<Box<LayoutContext<TextBrush>>>> = const { RefCell::new(None) };
     #[cfg(feature = "parallel-construct")]
-    static INLINE_SCRATCH: RefCell<Option<Box<parley_web::InlineScratch>>> = const { RefCell::new(None) };
+    static INLINE_SCRATCH: RefCell<Option<Box<parley_web::InlineBuilderScratch>>> = const { RefCell::new(None) };
 }
 
 use taffy::AvailableSpace;

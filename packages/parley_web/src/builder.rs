@@ -12,7 +12,7 @@ use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 /// Buffers an [`InlineBuilder`] reuses between inline formatting contexts. Keep one around and
 /// pass it to each [`InlineBuilder::new`] to avoid reallocating them for every context.
 #[derive(Default)]
-pub struct InlineScratch {
+pub struct InlineBuilderScratch {
     transformer: TextTransformer,
     /// The open spans, innermost last.
     spans: Vec<Span>,
@@ -28,7 +28,7 @@ pub struct InlineScratch {
 /// methods. Then call [`build_into`](Self::build_into).
 pub struct InlineBuilder<'a, B: Brush, Id> {
     runs: StyleRunBuilder<'a, B>,
-    scratch: &'a mut InlineScratch,
+    scratch: &'a mut InlineBuilderScratch,
     collapser: Collapser<Id>,
 }
 
@@ -48,7 +48,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// The layout text is built in `text`'s allocation, after clearing it.
     pub fn new(
         mut runs: StyleRunBuilder<'a, B>,
-        scratch: &'a mut InlineScratch,
+        scratch: &'a mut InlineBuilderScratch,
         root_style: TextStyle<'_, '_, B>,
         root_transform: CaseTransform,
         text: String,
