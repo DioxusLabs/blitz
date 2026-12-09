@@ -1,9 +1,9 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
-    NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData, NativeWheelData,
-    NodeHandle,
+    BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData, NativeFocusData,
+    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData,
+    NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -342,6 +342,18 @@ impl EventHandler for DioxusEventHandler<'_> {
 
             DomEventData::Scroll(sevent) | DomEventData::ScrollEnd(sevent) => {
                 Some(wrap_event_data(NativeScrollData(sevent.clone())))
+            }
+            DomEventData::AnimationStart(aevent)
+            | DomEventData::AnimationIteration(aevent)
+            | DomEventData::AnimationEnd(aevent)
+            | DomEventData::AnimationCancel(aevent) => {
+                Some(wrap_event_data(NativeAnimationData(aevent.clone())))
+            }
+            DomEventData::TransitionRun(tevent)
+            | DomEventData::TransitionStart(tevent)
+            | DomEventData::TransitionEnd(tevent)
+            | DomEventData::TransitionCancel(tevent) => {
+                Some(wrap_event_data(NativeTransitionData(tevent.clone())))
             }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),

@@ -1,12 +1,14 @@
 //! Running Stylo's style traversal over a document.
 
+use blitz_traits::events::{DomEvent, DomEventData, EventDispatchSource};
 use blitz_traits::node_id::NodeId;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
 use crate::StyleThreading;
 use crate::node::Node;
-use style::animation::AnimationState;
+use std::collections::HashMap;
+use style::animation::{AnimationSetKey, AnimationState};
 use style::global_style_data::STYLE_THREAD_POOL;
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::ComputedValues;
@@ -27,6 +29,7 @@ use style::{
     traversal_flags::TraversalFlags,
 };
 
+use super::animation_events::*;
 use super::dom::BlitzNode;
 
 /// Serialises `Parallel` style traversals across documents. Stylo's per-worker
@@ -52,10 +55,19 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
-        // Mark actively animating nodes as dirty
+        // Mark actively animating nodes as dirty, and advance the state of their animations
+        // and transitions, collecting the events for the changes.
+        let mut events: Vec<(NodeId, u8, DomEventData)> = Vec::new();
+        // Those of removed elements, which have no tree order
+        let mut removed_events: Vec<(NodeId, u8, DomEventData)> = Vec::new();
+        // The number of animations each set has before the traversal. Stylo marks animations
+        // it updates as new, so those it adds are told apart by coming after these.
+        let mut animation_counts: HashMap<AnimationSetKey, usize> = HashMap::new();
         let mut sets = self.animations.sets.write();
         for (key, set) in sets.iter_mut() {
             let node_id = NodeId::from_u64(key.node.id() as u64);
+            let pseudo = pseudo_element_name(key);
+            let order = pseudo_element_order(key);
 
             // Drop animations belonging to nodes that are no longer in the
             // document. A removed element is never restyled, so it would never
@@ -68,6 +80,27 @@ impl crate::document::BaseDocument {
                 .get(node_id)
                 .is_some_and(|node| node.flags.is_in_document());
             if !in_document {
+                // Removing an element cancels its animations and transitions
+                for animation in &set.animations {
+                    if !matches!(
+                        animation.state,
+                        AnimationState::Finished | AnimationState::Canceled
+                    ) {
+                        let data = animation_cancel_event(animation, &pseudo, now);
+                        removed_events.push((node_id, order, DomEventData::AnimationCancel(data)));
+                    }
+                }
+                for transition in &set.transitions {
+                    if !transition.is_new
+                        && !matches!(
+                            transition.state,
+                            AnimationState::Finished | AnimationState::Canceled
+                        )
+                    {
+                        let data = transition_cancel_event(transition, &pseudo, now);
+                        removed_events.push((node_id, order, DomEventData::TransitionCancel(data)));
+                    }
+                }
                 set.animations.clear();
                 set.transitions.clear();
                 continue;
@@ -79,23 +112,50 @@ impl crate::document::BaseDocument {
                 self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
             }
 
+            if !set.animations.is_empty() {
+                animation_counts.insert(key.clone(), set.animations.len());
+            }
+
             for animation in set.animations.iter_mut() {
+                // Stylo doesn't use the start time of a paused animation. Keep it at what it
+                // would be if the animation was running, so that it is still meaningful if
+                // the animation is canceled (which loses how far through it was paused).
+                if let AnimationState::Paused(progress) = animation.state {
+                    animation.started_at = now - progress * animation.duration;
+                }
+
                 if animation.state == AnimationState::Pending && animation.started_at <= now {
                     animation.state = AnimationState::Running;
+                    let data = animation_start_event(animation, &pseudo);
+                    events.push((node_id, order, DomEventData::AnimationStart(data)));
                 }
-                animation.iterate_if_necessary(now);
+
+                // More than one iteration may have passed since the last frame
+                let mut iterated = false;
+                while animation.iterate_if_necessary(now) {
+                    iterated = true;
+                }
 
                 if animation.state == AnimationState::Running && animation.has_ended(now) {
                     animation.state = AnimationState::Finished;
+                    let data = animation_end_event(animation, &pseudo);
+                    events.push((node_id, order, DomEventData::AnimationEnd(data)));
+                } else if iterated {
+                    let data = animation_iteration_event(animation, &pseudo);
+                    events.push((node_id, order, DomEventData::AnimationIteration(data)));
                 }
             }
 
             for transition in set.transitions.iter_mut() {
                 if transition.state == AnimationState::Pending && transition.start_time <= now {
                     transition.state = AnimationState::Running;
+                    let data = transition_start_event(transition, &pseudo);
+                    events.push((node_id, order, DomEventData::TransitionStart(data)));
                 }
                 if transition.state == AnimationState::Running && transition.has_ended(now) {
                     transition.state = AnimationState::Finished;
+                    let data = transition_end_event(transition, &pseudo);
+                    events.push((node_id, order, DomEventData::TransitionEnd(data)));
                 }
             }
         }
@@ -153,15 +213,60 @@ impl crate::document::BaseDocument {
         }
         self.snapshots.clear();
 
+        // Collect the events for the animations and transitions which the traversal
+        // canceled or created. Those created with no delay start in this same frame.
         let mut sets = self.animations.sets.write();
-        for set in sets.values_mut() {
-            set.clear_canceled_animations();
-            for animation in set.animations.iter_mut() {
+        for (key, set) in sets.iter_mut() {
+            let node_id = NodeId::from_u64(key.node.id() as u64);
+            let pseudo = pseudo_element_name(key);
+            let order = pseudo_element_order(key);
+
+            let old_animation_count = animation_counts.get(key).copied().unwrap_or(0);
+            for (idx, animation) in set.animations.iter_mut().enumerate() {
+                match animation.state {
+                    AnimationState::Canceled => {
+                        if !animation_had_finished(animation, now) {
+                            let data = animation_cancel_event(animation, &pseudo, now);
+                            events.push((node_id, order, DomEventData::AnimationCancel(data)));
+                        }
+                    }
+                    AnimationState::Pending if animation.is_new && animation.started_at <= now => {
+                        animation.state = AnimationState::Running;
+                        let data = animation_start_event(animation, &pseudo);
+                        events.push((node_id, order, DomEventData::AnimationStart(data)));
+                    }
+                    // An animation which is created paused never becomes pending, and one
+                    // unpaused after its delay goes straight to running
+                    AnimationState::Paused(progress)
+                        if idx >= old_animation_count && progress >= 0.0 =>
+                    {
+                        let data = animation_start_event(animation, &pseudo);
+                        events.push((node_id, order, DomEventData::AnimationStart(data)));
+                    }
+                    _ => {}
+                }
                 animation.is_new = false;
             }
+
             for transition in set.transitions.iter_mut() {
+                if transition.state == AnimationState::Canceled {
+                    if !transition.is_new && !transition.has_ended(now) {
+                        let data = transition_cancel_event(transition, &pseudo, now);
+                        events.push((node_id, order, DomEventData::TransitionCancel(data)));
+                    }
+                } else if transition.is_new {
+                    let data = transition_run_event(transition, &pseudo);
+                    events.push((node_id, order, DomEventData::TransitionRun(data)));
+                    if transition.state == AnimationState::Pending && transition.start_time <= now {
+                        transition.state = AnimationState::Running;
+                        let data = transition_start_event(transition, &pseudo);
+                        events.push((node_id, order, DomEventData::TransitionStart(data)));
+                    }
+                }
                 transition.is_new = false;
             }
+
+            set.clear_canceled_animations();
         }
         let mut finished = Vec::new();
         sets.retain(|key, state| {
@@ -183,6 +288,24 @@ impl crate::document::BaseDocument {
             }
         }
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+        drop(sets);
+
+        // Events are dispatched in the tree order of their targets, with those of an element
+        // before those of its pseudo-elements. The sort keeps each animation's own events in
+        // the order they happened.
+        if events.len() > 1 {
+            events.sort_by(|(node_a, order_a, _), (node_b, order_b, _)| {
+                self.compare_document_order(*node_a, *node_b)
+                    .then(order_a.cmp(order_b))
+            });
+        }
+
+        let timestamp = self.frame_time();
+        for (node_id, _, data) in removed_events.into_iter().chain(events) {
+            let source = EventDispatchSource::UserAgent;
+            self.pending_events
+                .push(DomEvent::new(node_id, data, source, timestamp));
+        }
 
         // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
         self.stylist.rule_tree().maybe_gc();

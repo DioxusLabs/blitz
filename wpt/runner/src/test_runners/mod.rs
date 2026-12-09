@@ -143,6 +143,23 @@ pub fn run_document_scripts(ctx: &ThreadCtx, document: BaseDocument) -> ScriptDo
 pub fn pump_timers<T>(
     document: &mut ScriptDocument,
     budget: Duration,
+    check: impl FnMut(&mut ScriptDocument) -> Option<T>,
+) -> Option<T> {
+    pump_timers_and_frames(document, budget, false, check)
+}
+
+/// The interval between the frames produced by [`pump_timers_and_frames`]
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Like [`pump_timers`], but if `frames` is set then `check` is expected to resolve a frame
+/// of the document, and the pump also keeps going while that leaves work behind: events
+/// queued by the frame (e.g. `animationstart`) are dispatched straight away, and a document
+/// with running animations gets a new frame every [`FRAME_INTERVAL`] of virtual time even if
+/// it has no timers.
+pub fn pump_timers_and_frames<T>(
+    document: &mut ScriptDocument,
+    budget: Duration,
+    frames: bool,
     mut check: impl FnMut(&mut ScriptDocument) -> Option<T>,
 ) -> Option<T> {
     let real_deadline = Instant::now() + budget;
@@ -151,7 +168,23 @@ pub fn pump_timers<T>(
         if let Some(result) = check(document) {
             return Some(result);
         }
-        match document.next_timer_deadline() {
+        let mut deadline = document.next_timer_deadline();
+        if frames {
+            let now = document.clock_now();
+            let inner = document.inner();
+            let frame_deadline = if inner.has_pending_events() {
+                Some(now)
+            } else if inner.is_animating() {
+                Some(now + FRAME_INTERVAL)
+            } else {
+                None
+            };
+            deadline = match (deadline, frame_deadline) {
+                (Some(timer), Some(frame)) => Some(timer.min(frame)),
+                (timer, frame) => timer.or(frame),
+            };
+        }
+        match deadline {
             Some(timer_deadline)
                 if timer_deadline <= virtual_deadline && Instant::now() < real_deadline =>
             {

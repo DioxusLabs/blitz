@@ -1,6 +1,7 @@
 //! Enable the dom to participate in styling by servo
 //!
 
+mod animation_events;
 mod device;
 mod dom;
 mod prefs;

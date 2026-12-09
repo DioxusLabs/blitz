@@ -231,6 +231,16 @@ pub enum DomEventKind {
     DragLeave,
     Drop,
 
+    AnimationStart,
+    AnimationIteration,
+    AnimationEnd,
+    AnimationCancel,
+
+    TransitionRun,
+    TransitionStart,
+    TransitionEnd,
+    TransitionCancel,
+
     AppleStandardKeybinding,
 }
 impl DomEventKind {
@@ -289,6 +299,16 @@ impl FromStr for DomEventKind {
             "dragover" => Ok(Self::DragOver),
             "dragleave" => Ok(Self::DragLeave),
             "drop" => Ok(Self::Drop),
+
+            "animationstart" => Ok(Self::AnimationStart),
+            "animationiteration" => Ok(Self::AnimationIteration),
+            "animationend" => Ok(Self::AnimationEnd),
+            "animationcancel" => Ok(Self::AnimationCancel),
+
+            "transitionrun" => Ok(Self::TransitionRun),
+            "transitionstart" => Ok(Self::TransitionStart),
+            "transitionend" => Ok(Self::TransitionEnd),
+            "transitioncancel" => Ok(Self::TransitionCancel),
             _ => Err(()),
         }
     }
@@ -347,6 +367,16 @@ pub enum DomEventData {
     DragOver(BlitzDragEvent),
     DragLeave(BlitzDragEvent),
     Drop(BlitzDragEvent),
+
+    AnimationStart(BlitzAnimationEvent),
+    AnimationIteration(BlitzAnimationEvent),
+    AnimationEnd(BlitzAnimationEvent),
+    AnimationCancel(BlitzAnimationEvent),
+
+    TransitionRun(BlitzTransitionEvent),
+    TransitionStart(BlitzTransitionEvent),
+    TransitionEnd(BlitzTransitionEvent),
+    TransitionCancel(BlitzTransitionEvent),
 
     AppleStandardKeybinding(SmolStr),
 }
@@ -412,6 +442,16 @@ impl DomEventData {
             Self::DragLeave { .. } => "dragleave",
             Self::Drop { .. } => "drop",
 
+            Self::AnimationStart { .. } => "animationstart",
+            Self::AnimationIteration { .. } => "animationiteration",
+            Self::AnimationEnd { .. } => "animationend",
+            Self::AnimationCancel { .. } => "animationcancel",
+
+            Self::TransitionRun { .. } => "transitionrun",
+            Self::TransitionStart { .. } => "transitionstart",
+            Self::TransitionEnd { .. } => "transitionend",
+            Self::TransitionCancel { .. } => "transitioncancel",
+
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
     }
@@ -466,6 +506,16 @@ impl DomEventData {
             Self::DragOver { .. } => DomEventKind::DragOver,
             Self::DragLeave { .. } => DomEventKind::DragLeave,
             Self::Drop { .. } => DomEventKind::Drop,
+
+            Self::AnimationStart { .. } => DomEventKind::AnimationStart,
+            Self::AnimationIteration { .. } => DomEventKind::AnimationIteration,
+            Self::AnimationEnd { .. } => DomEventKind::AnimationEnd,
+            Self::AnimationCancel { .. } => DomEventKind::AnimationCancel,
+
+            Self::TransitionRun { .. } => DomEventKind::TransitionRun,
+            Self::TransitionStart { .. } => DomEventKind::TransitionStart,
+            Self::TransitionEnd { .. } => DomEventKind::TransitionEnd,
+            Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -522,6 +572,16 @@ impl DomEventData {
             Self::DragLeave { .. } => false,
             Self::Drop { .. } => true,
 
+            Self::AnimationStart { .. } => false,
+            Self::AnimationIteration { .. } => false,
+            Self::AnimationEnd { .. } => false,
+            Self::AnimationCancel { .. } => false,
+
+            Self::TransitionRun { .. } => false,
+            Self::TransitionStart { .. } => false,
+            Self::TransitionEnd { .. } => false,
+            Self::TransitionCancel { .. } => false,
+
             Self::AppleStandardKeybinding { .. } => true,
         }
     }
@@ -576,6 +636,16 @@ impl DomEventData {
             Self::DragOver { .. } => true,
             Self::DragLeave { .. } => true,
             Self::Drop { .. } => true,
+
+            Self::AnimationStart { .. } => true,
+            Self::AnimationIteration { .. } => true,
+            Self::AnimationEnd { .. } => true,
+            Self::AnimationCancel { .. } => true,
+
+            Self::TransitionRun { .. } => true,
+            Self::TransitionStart { .. } => true,
+            Self::TransitionEnd { .. } => true,
+            Self::TransitionCancel { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => false,
         }
@@ -939,6 +1009,31 @@ impl BlitzWheelEvent {
     pub fn element_y(&self) -> f32 {
         self.element.y
     }
+}
+
+/// Data for the events of a CSS animation (`animationstart`, `animationend`, etc)
+#[derive(Clone, Debug)]
+pub struct BlitzAnimationEvent {
+    /// The `animation-name` of the animation
+    pub animation_name: String,
+    /// How long the animation had been running when the event fired, in seconds,
+    /// excluding time spent paused
+    pub elapsed_time: f32,
+    /// The pseudo-element the animation runs on (e.g. `::before`), or an empty string
+    /// if it runs on the element itself
+    pub pseudo_element: String,
+}
+
+/// Data for the events of a CSS transition (`transitionrun`, `transitionend`, etc)
+#[derive(Clone, Debug)]
+pub struct BlitzTransitionEvent {
+    /// The name of the CSS property which is transitioning
+    pub property_name: String,
+    /// How long the transition had been running when the event fired, in seconds
+    pub elapsed_time: f32,
+    /// The pseudo-element the transition runs on (e.g. `::before`), or an empty string
+    /// if it runs on the element itself
+    pub pseudo_element: String,
 }
 
 #[derive(Clone, Debug)]

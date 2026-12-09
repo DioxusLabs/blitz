@@ -145,6 +145,26 @@ pub(crate) fn create_event_at(
     event
 }
 
+/// Make `event` an instance of the interface `name` (a global defined by the bootstrap
+/// script), which is made to inherit from `Event`.
+fn set_event_interface(ctx: &DomCtx, event: &JsObject, name: &str, context: &mut Context) {
+    let global = context.global_object();
+    let Ok(interface) = global.get(boa_engine::JsString::from(name), context) else {
+        return;
+    };
+    let Some(interface) = interface.as_object() else {
+        return;
+    };
+    let Ok(proto) = interface.get(boa_engine::js_string!("prototype"), context) else {
+        return;
+    };
+    let Some(proto) = proto.as_object() else {
+        return;
+    };
+    proto.set_prototype(Some(ctx.state.borrow().protos().event.clone()));
+    event.set_prototype(Some(proto.clone()));
+}
+
 fn add_modifiers(event: &JsObject, mods: Modifiers, context: &mut Context) {
     define_value(
         event,
@@ -309,6 +329,32 @@ pub(crate) fn create_event_for_dom_event(
             define_value(&event, "deltaZ", JsValue::from(0.0), context);
             define_value(&event, "deltaMode", JsValue::from(delta_mode), context);
             add_modifiers(&event, wheel.mods, context);
+        }
+
+        DomEventData::AnimationStart(animation)
+        | DomEventData::AnimationIteration(animation)
+        | DomEventData::AnimationEnd(animation)
+        | DomEventData::AnimationCancel(animation) => {
+            let name = js_str(&animation.animation_name);
+            define_value(&event, "animationName", name, context);
+            let elapsed = JsValue::from(animation.elapsed_time);
+            define_value(&event, "elapsedTime", elapsed, context);
+            let pseudo = js_str(&animation.pseudo_element);
+            define_value(&event, "pseudoElement", pseudo, context);
+            set_event_interface(ctx, &event, "AnimationEvent", context);
+        }
+
+        DomEventData::TransitionRun(transition)
+        | DomEventData::TransitionStart(transition)
+        | DomEventData::TransitionEnd(transition)
+        | DomEventData::TransitionCancel(transition) => {
+            let name = js_str(&transition.property_name);
+            define_value(&event, "propertyName", name, context);
+            let elapsed = JsValue::from(transition.elapsed_time);
+            define_value(&event, "elapsedTime", elapsed, context);
+            let pseudo = js_str(&transition.pseudo_element);
+            define_value(&event, "pseudoElement", pseudo, context);
+            set_event_interface(ctx, &event, "TransitionEvent", context);
         }
 
         DomEventData::Input(input) => {
