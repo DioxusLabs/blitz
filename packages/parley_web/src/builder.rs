@@ -165,7 +165,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Pushes text generated for `node` (e.g. a list marker), which has no source offsets and
     /// isn't transformed.
-    pub fn push_generated(&mut self, node: Id, text: &str) {
+    pub fn push_generated_text(&mut self, node: Id, text: &str) {
         let white_space = self.spans[self.current].white_space;
         let mut runs = SpanRuns {
             runs: &mut self.runs,
