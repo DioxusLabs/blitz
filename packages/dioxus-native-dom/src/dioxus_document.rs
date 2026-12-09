@@ -328,6 +328,7 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::MouseOver(mevent)
             | DomEventData::MouseOut(mevent)
             | DomEventData::Click(mevent)
+            | DomEventData::AuxClick(mevent)
             | DomEventData::ContextMenu(mevent)
             | DomEventData::DoubleClick(mevent) => {
                 Some(wrap_event_data(NativePointerData(mevent.clone())))

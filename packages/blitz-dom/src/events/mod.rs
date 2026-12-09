@@ -99,6 +99,7 @@ fn map_dom_event_to_ui_event(
 
         DomEventData::KeyPress(_) => None,
         DomEventData::Click(_) => None,
+        DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
         DomEventData::Input(_) => None,
@@ -304,7 +305,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::ContextMenu(_) => {
             // TODO: Open context menu
         }
-        DomEventData::DoubleClick(_) => {
+        DomEventData::AuxClick(_) | DomEventData::DoubleClick(_) => {
             // Do nothing (no default action)
         }
         DomEventData::GotPointerCapture(_) | DomEventData::LostPointerCapture(_) => {

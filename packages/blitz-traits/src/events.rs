@@ -212,6 +212,7 @@ pub enum DomEventKind {
     Resize,
 
     Click,
+    AuxClick,
     ContextMenu,
     DoubleClick,
 
@@ -272,6 +273,7 @@ impl FromStr for DomEventKind {
             "resize" => Ok(Self::Resize),
 
             "click" => Ok(Self::Click),
+            "auxclick" => Ok(Self::AuxClick),
             "contextmenu" => Ok(Self::ContextMenu),
             "dblclick" => Ok(Self::DoubleClick),
 
@@ -329,6 +331,8 @@ pub enum DomEventData {
     Resize(BlitzResizeEvent),
 
     Click(BlitzPointerEvent),
+    /// A click with a button other than the main one
+    AuxClick(BlitzPointerEvent),
     ContextMenu(BlitzPointerEvent),
     DoubleClick(BlitzPointerEvent),
 
@@ -393,6 +397,7 @@ impl DomEventData {
             Self::Resize { .. } => "resize",
 
             Self::Click { .. } => "click",
+            Self::AuxClick { .. } => "auxclick",
             Self::ContextMenu { .. } => "contextmenu",
             Self::DoubleClick { .. } => "dblclick",
 
@@ -448,6 +453,7 @@ impl DomEventData {
             Self::Resize { .. } => DomEventKind::Resize,
 
             Self::Click { .. } => DomEventKind::Click,
+            Self::AuxClick { .. } => DomEventKind::AuxClick,
             Self::ContextMenu { .. } => DomEventKind::ContextMenu,
             Self::DoubleClick { .. } => DomEventKind::DoubleClick,
 
@@ -503,6 +509,7 @@ impl DomEventData {
             Self::Resize { .. } => false,
 
             Self::Click { .. } => true,
+            Self::AuxClick { .. } => true,
             Self::ContextMenu { .. } => true,
             Self::DoubleClick { .. } => true,
 
@@ -558,6 +565,7 @@ impl DomEventData {
             Self::Resize { .. } => false,
 
             Self::Click { .. } => true,
+            Self::AuxClick { .. } => true,
             Self::ContextMenu { .. } => true,
             Self::DoubleClick { .. } => true,
 

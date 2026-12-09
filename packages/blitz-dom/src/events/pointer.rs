@@ -604,6 +604,11 @@ pub(crate) fn handle_pointerup(
         doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
     }
 
+    // Dispatch an auxclick event for any other button
+    if do_click && event.button != MouseEventButton::Main {
+        doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
+    }
+
     // Dispatch a context menu event
     if do_click && event.button == MouseEventButton::Secondary {
         doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);

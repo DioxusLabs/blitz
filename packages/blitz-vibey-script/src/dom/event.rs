@@ -290,6 +290,7 @@ pub(crate) fn create_event_for_dom_event(
         | DomEventData::TouchEnd(pointer)
         | DomEventData::TouchCancel(pointer)
         | DomEventData::Click(pointer)
+        | DomEventData::AuxClick(pointer)
         | DomEventData::ContextMenu(pointer)
         | DomEventData::DoubleClick(pointer) => {
             add_pointer_fields(&event, pointer, context);
