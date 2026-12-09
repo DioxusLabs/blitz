@@ -33,51 +33,29 @@ pub(crate) enum WheelGesture {
     Active { recent: (f64, f64) },
     /// The fingers have lifted from a gesture. Momentum scrolling that follows directly
     /// carries on from its recent movement.
+    /// Unless momentum starts, the gesture ends at `ends_at`.
     Lifted {
         recent: (f64, f64),
-        ends_at: Option<Timestamp>,
+        ends_at: Timestamp,
     },
     /// A wheel which reports no gesture start or end has scrolled, and may scroll again
-    /// until [`UNPHASED_WHEEL_END_DELAY`] passes with no further events.
-    Unphased { ends_at: Option<Timestamp> },
+    /// until `ends_at`, [`UNPHASED_WHEEL_END_DELAY`] after its last event.
+    Unphased { ends_at: Timestamp },
 }
 
 impl WheelGesture {
-    /// How long after the last event the gesture is taken to have ended, when no event
-    /// will report its end
-    pub(crate) fn end_delay(&self) -> Option<Duration> {
-        match self {
-            Self::Lifted { .. } => Some(MOMENTUM_START_DELAY),
-            Self::Unphased { .. } => Some(UNPHASED_WHEEL_END_DELAY),
-            Self::Idle | Self::Active { .. } => None,
-        }
-    }
-
-    /// End the gesture once the frame time `now` reaches its [`end_delay`](Self::end_delay).
-    ///
-    /// `ends_at` is `None` until the first resolve after the gesture's last event, which
-    /// sets it from that frame's time.
+    /// End the gesture once the frame time `now` reaches its `ends_at`.
     pub(crate) fn resolve_end(&mut self, now: Timestamp) {
-        let Some(delay) = self.end_delay() else {
-            return;
-        };
-        let (Self::Lifted { ends_at, .. } | Self::Unphased { ends_at }) = self else {
-            return;
-        };
-        if now >= *ends_at.get_or_insert(now + delay) {
+        if self.ends_at().is_some_and(|ends_at| now >= ends_at) {
             *self = Self::Idle;
         }
     }
 
-    /// When the gesture is taken to have ended, when no event will report its end. Before
-    /// the first resolve after its last event, this counts from `frame_time`.
-    pub(crate) fn ends_at(&self, frame_time: Timestamp) -> Option<Timestamp> {
+    /// When the gesture is taken to have ended, when no event will report its end.
+    pub(crate) fn ends_at(&self) -> Option<Timestamp> {
         match *self {
-            Self::Lifted {
-                ends_at: Some(at), ..
-            }
-            | Self::Unphased { ends_at: Some(at) } => Some(at),
-            _ => self.end_delay().map(|delay| frame_time + delay),
+            Self::Lifted { ends_at, .. } | Self::Unphased { ends_at } => Some(ends_at),
+            Self::Idle | Self::Active { .. } => None,
         }
     }
 
@@ -91,10 +69,13 @@ impl WheelGesture {
     ///
     /// Every wheel event must pass through here exactly once, including those whose default
     /// scroll is prevented, or the gesture loses track of where it starts and ends.
-    pub(crate) fn track(&mut self, event: &BlitzWheelEvent) -> WheelAxes {
+    pub(crate) fn track(&mut self, event: &BlitzWheelEvent, timestamp: Timestamp) -> WheelAxes {
+        let unphased = Self::Unphased {
+            ends_at: timestamp + UNPHASED_WHEEL_END_DELAY,
+        };
         if event.source == BlitzWheelSource::Wheel {
             *self = match event.phase {
-                BlitzWheelPhase::Moved => Self::Unphased { ends_at: None },
+                BlitzWheelPhase::Moved => unphased,
                 _ => Self::Idle,
             };
             return WheelAxes::Both;
@@ -111,7 +92,7 @@ impl WheelGesture {
             Self::Active { recent } => recent,
             Self::Idle | Self::Lifted { .. } | Self::Unphased { .. } => {
                 *self = match event.phase {
-                    BlitzWheelPhase::Moved => Self::Unphased { ends_at: None },
+                    BlitzWheelPhase::Moved => unphased,
                     _ => Self::Idle,
                 };
                 return WheelAxes::Both;
@@ -132,7 +113,7 @@ impl WheelGesture {
         *self = match event.phase {
             BlitzWheelPhase::Ended if event.source == BlitzWheelSource::Finger => Self::Lifted {
                 recent: (x, y),
-                ends_at: None,
+                ends_at: timestamp + MOMENTUM_START_DELAY,
             },
             BlitzWheelPhase::Ended | BlitzWheelPhase::Cancelled => Self::Idle,
             BlitzWheelPhase::Started | BlitzWheelPhase::Moved => Self::Active { recent: (x, y) },
@@ -156,7 +137,7 @@ pub(crate) fn handle_wheel(
     timestamp: Timestamp,
 ) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
-    let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event) {
+    let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event, timestamp) {
         WheelAxes::Both => (scroll_x, scroll_y),
         WheelAxes::Horizontal => (scroll_x, 0.0),
         WheelAxes::Vertical => (0.0, scroll_y),

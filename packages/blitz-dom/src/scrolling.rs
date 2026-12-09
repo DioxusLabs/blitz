@@ -500,7 +500,7 @@ impl BaseDocument {
     /// embedder should schedule a frame for then, checking this after handling input and
     /// after each resolve.
     pub fn needs_wakeup_at(&self) -> Option<Timestamp> {
-        self.wheel_gesture.ends_at(self.frame_time)
+        self.wheel_gesture.ends_at()
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles
