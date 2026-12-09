@@ -205,6 +205,10 @@ icu_properties = { version = "2.3", default-features = false, features = ["compi
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 writeable = { version = "0.6", default-features = false }
 
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
 [profile.profile]
 inherits = "release"
 debug = true
