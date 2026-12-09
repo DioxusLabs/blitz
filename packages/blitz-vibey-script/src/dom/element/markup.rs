@@ -13,7 +13,7 @@ pub(super) fn get_inner_text(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.reresolve_within_frame();
+    doc.resolve_at_frame_time();
     let text = doc
         .get_node(node_id)
         .map(crate::inner_text::inner_text)

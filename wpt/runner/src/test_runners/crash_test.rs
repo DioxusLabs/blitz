@@ -36,7 +36,7 @@ pub fn process_crash_test(
         let _ = script_document.take_js_errors();
 
         let mut doc = script_document.inner_mut();
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_to_buffer(ctx, &mut doc);
     } else {

@@ -198,7 +198,7 @@ pub trait Document: Any + 'static {
 
             has_pending_events = {
                 let mut inner = self.inner_mut();
-                inner.reresolve_within_frame();
+                inner.resolve_at_frame_time();
                 inner.has_pending_events()
             };
             settle_passes += 1;
@@ -2584,9 +2584,21 @@ impl BaseDocument {
             .and_then(|el| el.sub_doc_data_mut())
     }
 
-    /// The time of the current frame, as set by [`resolve_frame`](Self::resolve_frame)
+    /// The time of the current frame, as set by [`set_frame_time`](Self::set_frame_time)
     pub fn frame_time(&self) -> Timestamp {
         self.frame_time
+    }
+
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)) without resolving. Followed by
+    /// [`resolve_at_frame_time`](Self::resolve_at_frame_time), this is equivalent to
+    /// [`resolve_frame`](Self::resolve_frame).
+    pub fn set_frame_time(&mut self, now: Timestamp) {
+        debug_assert!(
+            now >= self.frame_time,
+            "set_frame_time called with a time before the current frame"
+        );
+        self.frame_time = now;
     }
 
     /// The time the document was created, on the embedder's clock
@@ -3427,7 +3439,7 @@ mod zoom_tests {
             shell_provider: Some(shell_provider.clone() as _),
             ..Default::default()
         });
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
 
         let base = shell_provider.redraw_count.load(Ordering::SeqCst);
         doc.zoom_by(0.5);
@@ -3474,7 +3486,7 @@ mod hover_state_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         (doc, container)
     }
 
@@ -3577,7 +3589,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         (doc, div, span)
     }
 
@@ -3608,7 +3620,7 @@ mod hover_invalidation_tests {
         // Hover the div
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let hovered_bg = bg_color(&doc, div);
         let hovered_color = text_color(&doc, span);
         assert_ne!(initial_bg, hovered_bg, "hover should change div background");
@@ -3620,7 +3632,7 @@ mod hover_invalidation_tests {
         // Move the pointer off the div (below it, over the body)
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             bg_color(&doc, div),
             initial_bg,
@@ -3682,12 +3694,12 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let initial_color = text_color(&doc, span);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[a].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let hovered_color = text_color(&doc, span);
         assert_ne!(
             initial_color, hovered_color,
@@ -3696,7 +3708,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[a].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, span),
             initial_color,
@@ -3739,7 +3751,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let initial_input_color = text_color(&doc, input);
         let initial_label_color = text_color(&doc, label);
 
@@ -3750,7 +3762,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_ne!(
             text_color(&doc, input),
             initial_input_color,
@@ -3769,7 +3781,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, input),
             initial_input_color,
@@ -3816,13 +3828,13 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let before = doc.nodes[div].before().expect("::before node should exist");
         let initial_color = text_color(&doc, before);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_ne!(
             text_color(&doc, before),
             initial_color,
@@ -3831,7 +3843,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, before),
             initial_color,
@@ -3879,7 +3891,7 @@ mod hover_invalidation_tests {
                 .map(|img| img.url.as_str().to_string())
         };
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3888,7 +3900,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/b.png"),
@@ -3897,7 +3909,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3931,7 +3943,7 @@ mod picture_display_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         let display = doc.nodes[picture]
             .primary_styles()
             .expect("picture should be styled")
@@ -4022,7 +4034,7 @@ mod inline_with_only_block_children_tests {
         mutator.append_children(block_with_block, &[nested_block]);
         drop(mutator);
 
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[inline_with_block].is_inline_with_only_block_children());
         assert!(doc.nodes[inline_with_whitespace_and_block].is_inline_with_only_block_children());
         assert!(!doc.nodes[inline_with_text_and_block].is_inline_with_only_block_children());
@@ -4058,20 +4070,20 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.remove_and_drop_node(text);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let inline_child = mutator.create_element(qual_name!("span"), vec![]);
         mutator.append_children(span, &[inline_child]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -4097,13 +4109,13 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.append_text_to_node(whitespace, "x").unwrap();
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -4131,14 +4143,14 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let text = mutator.create_text_node("text");
         mutator.append_children(contents, &[text]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 }
@@ -4242,7 +4254,7 @@ mod change_tracking_tests {
         mutator.append_children(html, &[body]);
         mutator.append_children(root_id, &[html]);
         drop(mutator);
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         assert!(doc.has_changes());
 
         doc.clear_changes();

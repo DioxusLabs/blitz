@@ -43,8 +43,8 @@ impl BaseDocument {
     ///
     /// Embedders should call this once per frame, before painting it.
     pub fn resolve_frame(&mut self, now: Timestamp) {
-        self.frame_time = now;
-        self.reresolve_within_frame();
+        self.set_frame_time(now);
+        self.resolve_at_frame_time();
     }
 
     /// Resolve the document's first frame, at its [`time_origin`](Self::time_origin).
@@ -60,10 +60,10 @@ impl BaseDocument {
     }
 
     /// Restyle and relayout the tree without advancing time: animations are sampled at the
-    /// time of the current frame (as set by [`resolve_frame`](Self::resolve_frame)), so that
+    /// time of the current frame (as set by [`set_frame_time`](Self::set_frame_time)), so that
     /// style and layout queries made between frames see the same animation state as the
     /// frame's paint.
-    pub fn reresolve_within_frame(&mut self) {
+    pub fn resolve_at_frame_time(&mut self) {
         let current_time_for_animations = self.animation_time();
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]

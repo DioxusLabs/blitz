@@ -230,7 +230,7 @@ fn render_html_to_buffer(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.reresolve_within_frame();
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut doc);
     } else {
