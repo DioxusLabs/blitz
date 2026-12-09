@@ -41,7 +41,7 @@ pub struct WhiteSpace {
 
 impl WhiteSpace {
     /// The white space handling of `style`.
-    pub(crate) fn of_style<B: Brush>(style: &TextStyle<'_, '_, B>) -> Self {
+    pub(crate) fn from_style<B: Brush>(style: &TextStyle<'_, '_, B>) -> Self {
         Self {
             collapse: style.white_space_collapse,
             collapsed_space: collapsed_space(style.collapsed_space),

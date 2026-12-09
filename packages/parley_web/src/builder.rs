@@ -58,7 +58,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         text: String,
     ) -> Self {
         transformer.word_break(0);
-        let white_space = WhiteSpace::of_style(&root_style);
+        let white_space = WhiteSpace::from_style(&root_style);
         let style = runs.push_style(root_style, None);
         Self {
             runs,
@@ -80,7 +80,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// `transform`. Its [`TextStyle::vertical_align`] resolves against the current span.
     pub fn push_span(&mut self, style: TextStyle<'_, '_, B>, transform: CaseTransform) {
         let parent = &self.spans[self.current];
-        let white_space = WhiteSpace::of_style(&style);
+        let white_space = WhiteSpace::from_style(&style);
         let parent_style = Some(parent.style);
         let style = self.runs.push_style(style, parent_style);
         self.open(style, parent_style, white_space, transform);
