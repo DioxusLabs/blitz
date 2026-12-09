@@ -7,12 +7,12 @@
 use std::ops::Range;
 
 use parley::{
-    Brush, CollapsedSpace, InlineBox, StyleProperty, TextStyle, TextWrapMode, WhiteSpaceCollapse,
+    Brush, CollapsedSpace, InlineBox, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
+    WhiteSpaceCollapse,
 };
 
 use super::INLINE_BOX_CHAR;
 use super::offset_map::{TextOffsetMap, TextOffsetMapBuilder, UnitKind};
-use crate::builder::SpanRuns;
 
 /// Whether `c` is a segment break (CSS Text §4.1.1).
 pub fn is_segment_break(c: char) -> bool {
@@ -67,12 +67,19 @@ fn collapsed_space(space: CollapsedSpace) -> &'static str {
     }
 }
 
+/// The style of a span: its entry in the `StyleRunBuilder`'s style table and its parent's.
+#[derive(Clone, Copy)]
+pub(crate) struct SpanStyle {
+    pub(crate) style: u16,
+    pub(crate) parent: Option<u16>,
+}
+
 /// A collapsible run that will collapse to one space if content follows it.
 struct PendingWhiteSpace {
     /// The unit of the run's first character, which becomes the kept space.
     kept_unit: usize,
     /// The style of the span where the collapsible run started.
-    style: usize,
+    style: SpanStyle,
     space: &'static str,
     /// Whether the span where the run started allows wrapping.
     start_wrap: bool,
@@ -94,7 +101,7 @@ pub struct TextChange {
 /// Collapses the white space of an inline formatting context's text for
 /// [`InlineBuilder`](crate::InlineBuilder) and records where each part of each source node
 /// (identified by `Id`) ended up in the layout text. Each piece of text's style is identified by
-/// the index of its span.
+/// its [`SpanStyle`].
 pub(crate) struct Collapser<Id> {
     map: TextOffsetMapBuilder<Id>,
     /// The collapsed text committed so far (pending white space isn't).
@@ -103,6 +110,8 @@ pub(crate) struct Collapser<Id> {
     pending: Option<PendingWhiteSpace>,
     /// The first of the current text node's changes not yet committed.
     next_change: usize,
+    /// The last style given a wrapping copy by [`Self::wrappable_style`], and that copy.
+    wrappable_style: Option<(u16, u16)>,
 }
 
 impl<Id> Default for Collapser<Id> {
@@ -113,6 +122,7 @@ impl<Id> Default for Collapser<Id> {
             ends_with_break: false,
             pending: None,
             next_change: 0,
+            wrappable_style: None,
         }
     }
 }
@@ -134,16 +144,11 @@ impl<Id: Copy + Ord> Collapser<Id> {
         self.pending.is_some()
     }
 
-    /// The style of the span where pending white space started.
-    pub(crate) fn pending_style_mut(&mut self) -> Option<&mut usize> {
-        self.pending.as_mut().map(|pending| &mut pending.style)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_text(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         node: Id,
         source: &str,
         text: &str,
@@ -160,8 +165,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
 
     pub(crate) fn push_generated(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         node: Id,
         text: &str,
         white_space: WhiteSpace,
@@ -175,8 +180,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
 
     pub(crate) fn push_line_break(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         node: Id,
     ) {
         self.map.begin_node(node);
@@ -184,15 +189,15 @@ impl<Id: Copy + Ord> Collapser<Id> {
         let start = self.text.len();
         self.map.push(UnitKind::Identity, 0, start);
         self.text.push('\n');
-        runs.push_run(style, start..self.text.len());
+        runs.push_style_run(style.style, start..self.text.len());
         self.ends_with_break = true;
         self.map.end_node(1, self.text.len());
     }
 
     pub(crate) fn push_inline_box(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         node: Id,
         inline_box: InlineBox,
     ) -> usize {
@@ -201,7 +206,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         let index = self.text.len();
         self.map.push(UnitKind::Variable, 0, index);
         self.text.push(INLINE_BOX_CHAR);
-        runs.push_run(style, index..self.text.len());
+        runs.push_style_run(style.style, index..self.text.len());
         runs.push_inline_box(InlineBox {
             index,
             ..inline_box
@@ -225,8 +230,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
 
     fn collapse(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         text: &str,
         changes: &[TextChange],
         white_space: WhiteSpace,
@@ -302,7 +307,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         pos: usize,
         first_len: usize,
         run_len: usize,
-        style: usize,
+        style: SpanStyle,
         white_space: WhiteSpace,
     ) {
         let source = source_at(changes, pos);
@@ -325,9 +330,30 @@ impl<Id: Copy + Ord> Collapser<Id> {
         }
     }
 
+    /// A copy of `style` with `text-wrap-mode: wrap`, as a sibling of `style`, for a kept space
+    /// that starts in a `nowrap` span but has white space from a wrapping span.
+    fn wrappable_style(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+    ) -> u16 {
+        if let Some((base, wrappable)) = self.wrappable_style
+            && base == style.style
+        {
+            return wrappable;
+        }
+        let wrappable = runs.push_modified_style(
+            style.style,
+            style.parent,
+            [StyleProperty::TextWrapMode(TextWrapMode::Wrap)],
+        );
+        self.wrappable_style = Some((style.style, wrappable));
+        wrappable
+    }
+
     /// Resolves a pending run: it collapses to one space unless it is at the start of the
     /// formatting context or follows a preserved segment break, in which case it is removed.
-    fn flush(&mut self, runs: &mut SpanRuns<'_, '_, impl Brush>) {
+    fn flush(&mut self, runs: &mut StyleRunBuilder<'_, impl Brush>) {
         let Some(pending) = self.pending.take() else {
             return;
         };
@@ -337,11 +363,12 @@ impl<Id: Copy + Ord> Collapser<Id> {
         let start = self.text.len();
         self.text.push_str(pending.space);
         let range = start..self.text.len();
-        if pending.wrap && !pending.start_wrap {
-            runs.push_wrappable_run(pending.style, range);
+        let style = if pending.wrap && !pending.start_wrap {
+            self.wrappable_style(runs, pending.style)
         } else {
-            runs.push_run(pending.style, range);
-        }
+            pending.style.style
+        };
+        runs.push_style_run(style, range);
         self.map.shift(pending.kept_unit + 1, pending.space.len());
         self.ends_with_break = false;
     }
@@ -349,8 +376,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
     /// Commits `text[range]` unchanged, mapping the parts outside `changes` as `exact`.
     fn commit(
         &mut self,
-        runs: &mut SpanRuns<'_, '_, impl Brush>,
-        style: usize,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
         text: &str,
         changes: &[TextChange],
         range: Range<usize>,
@@ -407,10 +434,15 @@ impl<Id: Copy + Ord> Collapser<Id> {
         self.push_out(runs, style, &text[range]);
     }
 
-    fn push_out(&mut self, runs: &mut SpanRuns<'_, '_, impl Brush>, style: usize, text: &str) {
+    fn push_out(
+        &mut self,
+        runs: &mut StyleRunBuilder<'_, impl Brush>,
+        style: SpanStyle,
+        text: &str,
+    ) {
         let start = self.text.len();
         self.text.push_str(text);
-        runs.push_run(style, start..self.text.len());
+        runs.push_style_run(style.style, start..self.text.len());
         self.ends_with_break = text.ends_with(is_segment_break);
     }
 }

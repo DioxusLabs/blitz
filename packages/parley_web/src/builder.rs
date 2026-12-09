@@ -1,14 +1,12 @@
 //! A builder for an inline formatting context that does CSS white space collapsing and
 //! `text-transform` as it goes.
 
-use std::ops::Range;
-
 use parley::{
     BaseDirection, Brush, DictionaryProvider, FloatedBox, InlineBox, Layout, LineBreakOverrideFn,
-    StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
+    StyleProperty, StyleRunBuilder, TextStyle,
 };
 
-use crate::collapse::{Collapser, WhiteSpace};
+use crate::collapse::{Collapser, SpanStyle, WhiteSpace};
 use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 
 /// Builds the text and style runs of an inline formatting context from a tree of styled spans,
@@ -23,32 +21,8 @@ pub struct InlineBuilder<'a, B: Brush, Id> {
     runs: StyleRunBuilder<'a, B>,
     transformer: &'a mut TextTransformer,
     collapser: Collapser<Id>,
-    spans: SpanStack,
-}
-
-/// The open spans, innermost last, plus the last popped span that pending white space started
-/// in, which is flushed with that span's style.
-struct SpanStack {
-    open: Vec<Span>,
-    popped: Option<Span>,
-}
-
-impl SpanStack {
-    /// The index in pending white space of a span that has been popped.
-    const POPPED: usize = usize::MAX;
-
-    #[inline]
-    fn current(&self) -> usize {
-        self.open.len() - 1
-    }
-
-    #[inline]
-    fn get_mut(&mut self, index: usize) -> &mut Span {
-        match index {
-            Self::POPPED => self.popped.as_mut().unwrap(),
-            index => &mut self.open[index],
-        }
-    }
+    /// The open spans, innermost last.
+    spans: Vec<Span>,
 }
 
 struct Span {
@@ -58,10 +32,6 @@ struct Span {
     parent_style: Option<u16>,
     white_space: WhiteSpace,
     transform: CaseTransform,
-    /// A copy of `style` with `text-wrap-mode: wrap`, as a sibling of `style`, for a collapsed
-    /// space that starts in this span while it is `nowrap` but is followed by a wrapping span's
-    /// white space. Created the first time it is needed.
-    wrappable_style: Option<u16>,
 }
 
 impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
@@ -83,23 +53,19 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
             runs,
             transformer,
             collapser: Collapser::with_text(text),
-            spans: SpanStack {
-                open: vec![Span {
-                    style,
-                    parent_style: None,
-                    white_space,
-                    transform: root_transform,
-                    wrappable_style: None,
-                }],
-                popped: None,
-            },
+            spans: vec![Span {
+                style,
+                parent_style: None,
+                white_space,
+                transform: root_transform,
+            }],
         }
     }
 
     /// Opens a span nested in the current span, styled `style` and transformed with
     /// `transform`. Its [`TextStyle::vertical_align`] resolves against the current span.
     pub fn push_span(&mut self, style: TextStyle<'_, '_, B>, transform: CaseTransform) {
-        let parent = self.spans.open.last().unwrap();
+        let parent = self.spans.last().unwrap();
         let white_space = WhiteSpace::from_style(&style);
         let parent_style = Some(parent.style);
         let style = self.runs.push_style(style, parent_style);
@@ -114,7 +80,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         properties: impl IntoIterator<Item = StyleProperty<'p, B>>,
         transform: CaseTransform,
     ) {
-        let parent = self.spans.open.last().unwrap();
+        let parent = self.spans.last().unwrap();
         let mut white_space = parent.white_space;
         let parent_style = parent.parent_style;
         let style = self.runs.push_modified_style(
@@ -134,12 +100,11 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         white_space: WhiteSpace,
         transform: CaseTransform,
     ) {
-        self.spans.open.push(Span {
+        self.spans.push(Span {
             style,
             parent_style,
             white_space,
             transform,
-            wrappable_style: None,
         });
     }
 
@@ -149,17 +114,19 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     ///
     /// Panics if the current span is the root span.
     pub fn pop_span(&mut self) {
-        let index = self.spans.current();
         assert!(
-            index > 0,
+            self.spans.len() > 1,
             "InlineBuilder::pop_span called without an open span"
         );
-        let span = self.spans.open.pop().unwrap();
-        if let Some(style) = self.collapser.pending_style_mut()
-            && *style == index
-        {
-            *style = SpanStack::POPPED;
-            self.spans.popped = Some(span);
+        self.spans.pop();
+    }
+
+    #[inline]
+    fn current_style(&self) -> SpanStyle {
+        let span = self.spans.last().unwrap();
+        SpanStyle {
+            style: span.style,
+            parent: span.parent_style,
         }
     }
 
@@ -167,7 +134,8 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// space collapsed as the current span's style says.
     #[inline]
     pub fn push_text(&mut self, node: Id, source: &str) {
-        let span = self.spans.open.last().unwrap();
+        let style = self.current_style();
+        let span = self.spans.last().unwrap();
         let white_space = span.white_space;
         let (text, changes) = self.transformer.transform(
             source,
@@ -175,50 +143,40 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
             self.collapser.text(),
             self.collapser.has_pending_whitespace(),
         );
-        let current = self.spans.current();
-        let mut runs = SpanRuns {
-            runs: &mut self.runs,
-            spans: &mut self.spans,
-        };
-        self.collapser
-            .push_text(&mut runs, current, node, source, text, changes, white_space);
+        self.collapser.push_text(
+            &mut self.runs,
+            style,
+            node,
+            source,
+            text,
+            changes,
+            white_space,
+        );
     }
 
     /// Pushes text generated for `node` (e.g. a list marker), which has no source offsets and
     /// isn't transformed.
     pub fn push_generated_text(&mut self, node: Id, text: &str) {
-        let white_space = self.spans.open.last().unwrap().white_space;
-        let current = self.spans.current();
-        let mut runs = SpanRuns {
-            runs: &mut self.runs,
-            spans: &mut self.spans,
-        };
+        let white_space = self.spans.last().unwrap().white_space;
+        let style = self.current_style();
         self.collapser
-            .push_generated(&mut runs, current, node, text, white_space);
+            .push_generated(&mut self.runs, style, node, text, white_space);
     }
 
     /// Pushes a forced line break (e.g. `<br>`) for `node`.
     pub fn push_line_break(&mut self, node: Id) {
-        let current = self.spans.current();
-        let mut runs = SpanRuns {
-            runs: &mut self.runs,
-            spans: &mut self.spans,
-        };
-        self.collapser.push_line_break(&mut runs, current, node);
+        let style = self.current_style();
+        self.collapser.push_line_break(&mut self.runs, style, node);
         self.push_word_boundary();
     }
 
     /// Pushes an in-flow inline box for `node`, with its `index` set to the byte offset of its
     /// U+FFFC in the layout text, and returns that offset.
     pub fn push_inline_box(&mut self, node: Id, inline_box: InlineBox) -> usize {
-        let current = self.spans.current();
-        let mut runs = SpanRuns {
-            runs: &mut self.runs,
-            spans: &mut self.spans,
-        };
+        let style = self.current_style();
         let index = self
             .collapser
-            .push_inline_box(&mut runs, current, node, inline_box);
+            .push_inline_box(&mut self.runs, style, node, inline_box);
         self.push_word_boundary();
         index
     }
@@ -282,40 +240,5 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
         let (text, map) = self.collapser.finish();
         self.runs.build_into(layout, &text);
         (text, map)
-    }
-}
-
-/// Where the collapser sends style runs and inline boxes, with styles identified by their span.
-pub(crate) struct SpanRuns<'r, 'a, B: Brush> {
-    runs: &'r mut StyleRunBuilder<'a, B>,
-    spans: &'r mut SpanStack,
-}
-
-impl<B: Brush> SpanRuns<'_, '_, B> {
-    /// Pushes a style run for `range` of the layout text.
-    #[inline]
-    pub(crate) fn push_run(&mut self, span: usize, range: Range<usize>) {
-        self.runs
-            .push_style_run(self.spans.get_mut(span).style, range);
-    }
-
-    /// Pushes a style run for a kept space that started in a `nowrap` span but has white space
-    /// from a wrapping span, so it needs a wrapping copy of the span's style.
-    #[inline]
-    pub(crate) fn push_wrappable_run(&mut self, span: usize, range: Range<usize>) {
-        let span = self.spans.get_mut(span);
-        let style = *span.wrappable_style.get_or_insert_with(|| {
-            self.runs.push_modified_style(
-                span.style,
-                span.parent_style,
-                [StyleProperty::TextWrapMode(TextWrapMode::Wrap)],
-            )
-        });
-        self.runs.push_style_run(style, range);
-    }
-
-    #[inline]
-    pub(crate) fn push_inline_box(&mut self, inline_box: InlineBox) {
-        self.runs.push_inline_box(inline_box);
     }
 }
