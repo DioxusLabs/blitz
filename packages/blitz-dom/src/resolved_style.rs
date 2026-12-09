@@ -318,7 +318,7 @@ impl BaseDocument {
     /// for nodes without styles.
     ///
     /// Layout-dependent properties (`width`/`height`, margins, padding, insets,
-    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so [`resolve`](Self::resolve) should be called
+    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so [`resolve`](Self::resolve_frame) should be called
     /// before this method to ensure layout is up to date.
     pub fn resolved_style_value(&self, node_id: NodeId, property_name: &str) -> String {
         let Some(node) = self.get_node(node_id) else {

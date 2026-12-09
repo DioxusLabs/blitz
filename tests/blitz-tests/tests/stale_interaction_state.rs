@@ -64,7 +64,7 @@ fn make_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -100,7 +100,7 @@ fn remove_pseudo(doc: &mut HtmlDocument) {
     let target_id = doc.query_selector("#target").unwrap().unwrap();
     let class_name = QualName::new(None, ns!(), local_name!("class"));
     doc.mutate().clear_attribute(target_id, class_name);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn hover_state_is_reresolved_when_hovered_element_is_removed() {
     let hover_id = hover_pseudo_region(&mut doc);
 
     doc.mutate().remove_and_drop_node(hover_id);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(doc.get_node(hover_id).is_none());
 
     // The stale id must be gone, and hover must have been re-resolved against
@@ -189,7 +189,7 @@ fn focus_state_is_cleared_when_focused_node_is_dropped() {
     let target_id = doc.query_selector("#target").unwrap().unwrap();
     doc.set_focus_to(target_id);
     doc.mutate().remove_and_drop_node(target_id);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     // Must not panic with "invalid SlotMap key used"
     doc.clear_focus();

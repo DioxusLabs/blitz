@@ -39,7 +39,7 @@ fn resize_viewport(doc: &mut blitz_dom::BaseDocument, width: u32, height: u32) {
         viewport.hidpi_scale,
         viewport.color_scheme,
     ));
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn observe_resize_reports_initial_and_changed_sizes_with_refcounting() {
         let mut doc = harness.base_mut();
         doc.observe_resize(box_id);
         doc.observe_resize(box_id);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let events = drain_resizes(&mut doc);
         assert_eq!(
             events,
@@ -73,7 +73,7 @@ fn observe_resize_reports_initial_and_changed_sizes_with_refcounting() {
         );
 
         // Re-resolving without a size change queues nothing
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert!(!doc.has_pending_events());
     }
 
@@ -116,7 +116,7 @@ fn observe_resize_handles_display_none_and_node_removal() {
     {
         let mut doc = harness.base_mut();
         doc.observe_resize(box_id);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let events = drain_resizes(&mut doc);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.border_box_width, 120.0);
@@ -128,7 +128,7 @@ fn observe_resize_handles_display_none_and_node_removal() {
             markup5ever::QualName::new(None, markup5ever::ns!(), markup5ever::local_name!("style")),
             "display: none;",
         );
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let events = drain_resizes(&mut doc);
         assert_eq!(
             events,
@@ -148,19 +148,19 @@ fn observe_resize_handles_display_none_and_node_removal() {
         let style =
             markup5ever::QualName::new(None, markup5ever::ns!(), markup5ever::local_name!("style"));
         doc.mutate().remove_node(box_id);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert!(!doc.has_pending_events());
         doc.mutate()
             .set_attribute(box_id, style, "width: 200px; height: 80px;");
         doc.mutate().append_children(body_id, &[box_id]);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let events = drain_resizes(&mut doc);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1.border_box_width, 200.0);
 
         // Dropping the node stops observing it
         doc.mutate().remove_and_drop_node(box_id);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert!(!doc.has_pending_events());
     }
 }

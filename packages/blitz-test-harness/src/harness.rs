@@ -1,10 +1,12 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use blitz_dom::{DocGuard, DocGuardMut, Document, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::UiEvent;
 use blitz_traits::net::NetProvider;
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use dioxus_native_dom::DioxusDocument;
 use dioxus_vdom::{Element, VirtualDom};
 
@@ -114,7 +116,8 @@ impl<D: Document> Harness<D> {
     /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
         self.doc.poll(None);
-        self.doc.resolve_and_settle(self.time, None);
+        let now = Timestamp::from_duration(Duration::from_secs_f64(self.time));
+        self.doc.resolve_and_settle(now, None);
     }
 
     /// Advance the animation clock by `dt_seconds` and [`pump`](Self::pump)

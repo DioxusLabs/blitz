@@ -38,11 +38,11 @@ fn focus_within_matches_the_ancestors_and_clears_on_blur() {
         "<html><body><div id=wrapper><input id=input></div>\
          <div id=other><input id=other_input></div></body></html>",
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let focus_target = node_id(&doc, "#input");
     doc.set_focus_to(focus_target);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     for selector in [
         "#input:focus-within",
         "#wrapper:focus-within",
@@ -55,12 +55,12 @@ fn focus_within_matches_the_ancestors_and_clears_on_blur() {
     // Refocus moves the state over to the other branch
     let focus_target = node_id(&doc, "#other_input");
     doc.set_focus_to(focus_target);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(!matches(&doc, "#wrapper:focus-within"));
     assert!(matches(&doc, "#other:focus-within"));
 
     doc.clear_focus();
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(!matches(&doc, "#other:focus-within"));
     assert!(!matches(&doc, "body:focus-within"));
 }
@@ -71,11 +71,11 @@ fn focus_within_matches_a_display_contents_ancestor() {
         "<html><body><div id=wrapper style=\"display: contents\">\
          <input id=input></div></body></html>",
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let focus_target = node_id(&doc, "#input");
     doc.set_focus_to(focus_target);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(
         matches(&doc, "#wrapper:focus-within"),
         "a display: contents element has no box, but it does contain the focus"
@@ -100,16 +100,16 @@ fn focus_within_matches_when_focus_is_set_before_the_first_layout_pass() {
 fn removing_the_subtree_containing_the_focus_clears_the_ancestors() {
     let mut doc =
         make_doc("<html><body><div id=wrapper><div id=inner><input></div></div></body></html>");
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let input = node_id(&doc, "#wrapper input");
     doc.set_focus_to(input);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(matches(&doc, "#wrapper:focus-within"));
 
     let inner = node_id(&doc, "#inner");
     doc.mutate().remove_node(inner);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     // get_focussed_node_id falls back to the root element when nothing is focused
     assert_ne!(doc.get_focussed_node_id(), Some(input));
     assert!(!matches(&doc, "#wrapper:focus-within"));
@@ -122,18 +122,18 @@ fn moving_the_focused_subtree_takes_the_state_along() {
         "<html><body><div id=a><div id=item><input></div></div>\
          <div id=b></div></body></html>",
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let focus_target = node_id(&doc, "#item input");
     doc.set_focus_to(focus_target);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(matches(&doc, "#a:focus-within"));
     assert!(!matches(&doc, "#b:focus-within"));
 
     let item = node_id(&doc, "#item");
     let b = node_id(&doc, "#b");
     doc.mutate().append_children(b, &[item]);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(matches(&doc, "#item input:focus"), "the focus itself stays");
     assert!(
         !matches(&doc, "#a:focus-within"),
@@ -149,11 +149,11 @@ fn moving_the_focused_subtree_takes_the_state_along() {
 fn moving_the_focused_subtree_out_of_the_document_clears_the_state() {
     let mut doc =
         make_doc("<html><body><div id=wrapper><div id=item><input></div></div></body></html>");
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let focus_target = node_id(&doc, "#item input");
     doc.set_focus_to(focus_target);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(matches(&doc, "#wrapper:focus-within"));
 
     // Reparent the subtree under a node that is not in the document
@@ -163,7 +163,7 @@ fn moving_the_focused_subtree_out_of_the_document_clears_the_state() {
         Vec::new(),
     );
     doc.mutate().append_children(detached, &[item]);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     // get_focussed_node_id falls back to the root element when nothing is focused
     assert_ne!(doc.get_focussed_node_id(), Some(focus_target));
     assert!(!matches(&doc, "#wrapper:focus-within"));
@@ -176,7 +176,7 @@ fn a_node_outside_the_document_cannot_be_focused() {
         "<html><body><div id=wrapper><input id=input></div>\
          <input id=other></body></html>",
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let other = node_id(&doc, "#other");
     doc.set_focus_to(other);

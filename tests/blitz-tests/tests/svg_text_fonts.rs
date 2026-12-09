@@ -29,7 +29,7 @@ fn svg_text_uses_the_document_fonts() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let html_id = doc.query_selector("#html").unwrap().unwrap();
     let html_width = doc.get_node(html_id).unwrap().final_layout().size.width;

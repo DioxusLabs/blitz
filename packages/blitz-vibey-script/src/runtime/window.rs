@@ -172,7 +172,7 @@ pub(super) fn window_scroll_to(
     let parsed = crate::dom::element::parse_scroll_to_args(args, context)?;
     let ctx = dom_ctx(context)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let Some(root_id) = doc.try_root_element().map(|root| root.id) else {
         return Ok(JsValue::undefined());
     };
@@ -194,7 +194,7 @@ pub(super) fn window_scroll_by(
     let parsed = crate::dom::element::parse_scroll_to_args(args, context)?;
     let ctx = dom_ctx(context)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let Some(root_id) = doc.try_root_element().map(|root| root.id) else {
         return Ok(JsValue::undefined());
     };

@@ -23,7 +23,7 @@ fn unknown_tags(html: &str) -> Vec<String> {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let mut tags: Vec<String> = doc
         .build_accessibility_tree()
@@ -47,7 +47,7 @@ fn assert_role(html: &str, element_id: &str, expected: Role) {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let node_id = doc
         .get_element_by_id(element_id)

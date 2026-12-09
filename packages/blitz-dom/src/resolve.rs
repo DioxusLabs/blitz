@@ -1,6 +1,7 @@
 //! Resolve style and layout
 
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 use std::cell::RefCell;
 
 use debug_timer::debug_timer;
@@ -36,8 +37,34 @@ use crate::{
 };
 
 impl BaseDocument {
-    /// Restyle the tree and then relayout it
-    pub fn resolve(&mut self, current_time_for_animations: f64) {
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)), then restyle and relayout the tree with
+    /// animations sampled at `now`.
+    ///
+    /// Embedders should call this once per frame, before painting it.
+    pub fn resolve_frame(&mut self, now: Timestamp) {
+        self.set_frame_time(now);
+        self.resolve_at_frame_time();
+    }
+
+    /// Resolve the document's first frame, at its [`time_origin`](Self::time_origin).
+    ///
+    /// For embedders without a running clock (e.g. rendering a single screenshot). Must not
+    /// be called after a later frame has been resolved, as that would rewind animations.
+    pub fn resolve_at_time_origin(&mut self) {
+        debug_assert!(
+            self.frame_time == self.time_origin,
+            "resolve_at_time_origin called after a later frame was resolved"
+        );
+        self.resolve_frame(self.time_origin);
+    }
+
+    /// Restyle and relayout the tree without advancing time: animations are sampled at the
+    /// time of the current frame (as set by [`set_frame_time`](Self::set_frame_time)), so that
+    /// style and layout queries made between frames see the same animation state as the
+    /// frame's paint.
+    pub fn resolve_at_frame_time(&mut self) {
+        let current_time_for_animations = self.animation_time();
         if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
@@ -161,7 +188,8 @@ impl BaseDocument {
                 );
                 drop(sub_viewport);
 
-                sub_doc.resolve(current_time_for_animations);
+                // Sub-documents share the embedder's clock
+                sub_doc.resolve_frame(self.frame_time);
 
                 subdoc_is_animating |= sub_doc.is_animating();
             }
