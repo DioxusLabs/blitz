@@ -63,6 +63,35 @@ impl<'a> SvgFontResolver<'a> {
         fallback_char: Option<char>,
         mut accept: impl FnMut(&QueryFont) -> bool,
     ) -> Option<FontKey> {
+        let attributes = attributes(font);
+        let mut found = self.find(font, attributes, fallback_char, &mut accept);
+        // usvg can't slant glyphs, so an oblique that Fontique would synthesize
+        // by slanting an upright face uses the italic face, where there is one.
+        if matches!(attributes.style, FontStyle::Oblique(_))
+            && found.as_ref().is_some_and(|f| f.synthesis.skew().is_some())
+        {
+            let italic = Attributes {
+                style: FontStyle::Italic,
+                ..attributes
+            };
+            if let Some(f) = self
+                .find(font, italic, fallback_char, &mut accept)
+                .filter(|f| f.synthesis.skew().is_none())
+            {
+                found = Some(f);
+            }
+        }
+        found.map(|found| self.key_of(found))
+    }
+
+    /// The first font matching `font` with `attributes` that `accept` accepts.
+    fn find(
+        &self,
+        font: &Font,
+        attributes: Attributes,
+        fallback_char: Option<char>,
+        accept: &mut impl FnMut(&QueryFont) -> bool,
+    ) -> Option<QueryFont> {
         let mut font_ctx = self.font_ctx.lock().unwrap();
         let FontContext {
             collection,
@@ -83,7 +112,7 @@ impl<'a> SvgFontResolver<'a> {
                 // Like browsers, SVG text defaults to the default (serif) font.
                 .chain([QueryFamily::Generic(GenericFamily::Serif)]),
         );
-        query.set_attributes(attributes(font));
+        query.set_attributes(attributes);
         if let Some(c) = fallback_char {
             query.set_fallbacks(FallbackKey::new(script(c), None));
         }
@@ -97,9 +126,7 @@ impl<'a> SvgFontResolver<'a> {
                 QueryStatus::Continue
             }
         });
-        drop(query);
-        drop(font_ctx);
-        found.map(|found| self.key_of(found))
+        found
     }
 }
 
