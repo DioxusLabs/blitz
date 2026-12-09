@@ -90,7 +90,7 @@ struct PendingWhiteSpace {
 /// A range of a text node's transformed text that `text-transform` made from source text of a
 /// different length (`ß` → `SS`, a dropped combining mark, a full-width letter). Only its ends
 /// map; text outside every change is its source, byte for byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextChange {
     /// The byte range in the source text.
     pub source: Range<usize>,

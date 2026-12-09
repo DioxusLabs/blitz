@@ -11,7 +11,7 @@ use crate::{CaseTransform, TextOffsetMap, TextTransformer};
 
 /// Buffers an [`InlineBuilder`] reuses between inline formatting contexts. Keep one around and
 /// pass it to each [`InlineBuilder::new`] to avoid reallocating them for every context.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct InlineBuilderScratch {
     transformer: TextTransformer,
     /// The open spans, innermost last.
@@ -32,6 +32,7 @@ pub struct InlineBuilder<'a, B: Brush, Id> {
     collapser: Collapser<Id>,
 }
 
+#[derive(Debug)]
 struct Span {
     /// The span's entry in the `StyleRunBuilder`'s style table.
     style: u16,

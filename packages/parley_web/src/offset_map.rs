@@ -5,7 +5,7 @@ use std::ops::Range;
 
 /// Which side of a position to prefer when several source positions map to the same layout offset
 /// (e.g. at the boundary between two text nodes, or at a collapsed white space run).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Affinity {
     /// The position at the end of the preceding content.
     Upstream,
