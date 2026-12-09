@@ -9,6 +9,7 @@ use blitz_traits::time::Timestamp;
 use style::values::computed::Overflow;
 use stylo_taffy::CopyStyleGetters;
 
+use crate::events::{DragMode, WheelGesture};
 use crate::util::Point;
 use crate::{BaseDocument, Node};
 
@@ -288,7 +289,7 @@ impl BaseDocument {
         }
 
         let has_changed = self.write_scroll_offset(target, end, request.timestamp);
-        if has_changed && self.tracks_scroll_end(request.source) {
+        if has_changed {
             self.track_scroll(target);
         }
 
@@ -484,11 +485,22 @@ impl BaseDocument {
         })
     }
 
-    /// Whether a scroll from `source` is followed by a `scrollend` event. Programmatic
-    /// scrolls and flings end when they settle; other user scrolls are not tracked yet.
-    fn tracks_scroll_end(&self, source: ScrollSource) -> bool {
-        source == ScrollSource::Programmatic
-            || matches!(self.scroll_animation, ScrollAnimationState::Fling(_))
+    /// Whether a user scroll gesture may still move scrollers: a touch pan or scrollbar
+    /// drag is under way, or a wheel gesture has not ended (including one waiting out its
+    /// end delay).
+    fn scroll_gesture_in_progress(&self) -> bool {
+        matches!(
+            self.drag_mode,
+            DragMode::Panning(_) | DragMode::ScrollbarDrag(_)
+        ) || !matches!(self.wheel_gesture, WheelGesture::Idle)
+    }
+
+    /// When the document next needs a frame resolved, if no further input arrives first.
+    /// Currently this is when a wheel gesture with no end event is taken to have ended. The
+    /// embedder should schedule a frame for then, checking this after handling input and
+    /// after each resolve.
+    pub fn needs_wakeup_at(&self) -> Option<Timestamp> {
+        self.wheel_gesture.ends_at()
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles
@@ -502,7 +514,7 @@ impl BaseDocument {
     /// Queue a `scrollend` event for each scroller which moved and which no scroll
     /// animation is still moving.
     pub(crate) fn queue_scrollend_events(&mut self) {
-        if self.active_scroll_nodes.is_empty() {
+        if self.active_scroll_nodes.is_empty() || self.scroll_gesture_in_progress() {
             return;
         }
         let animating = match &self.scroll_animation {

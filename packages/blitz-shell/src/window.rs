@@ -136,6 +136,9 @@ pub struct View<Rend: WindowRenderer> {
     // See https://github.com/rust-windowing/winit/issues/3406
     #[cfg(target_os = "ios")]
     pub ios_request_redraw: std::cell::Cell<bool>,
+
+    /// When the document next needs a redraw without further input (see `needs_wakeup_at`)
+    pub(crate) wakeup_deadline: Option<Instant>,
 }
 
 impl<Rend: WindowRenderer> Drop for View<Rend> {
@@ -247,6 +250,8 @@ impl<Rend: WindowRenderer> View<Rend> {
 
             #[cfg(target_os = "ios")]
             ios_request_redraw: std::cell::Cell::new(false),
+
+            wakeup_deadline: None,
         }
     }
 
@@ -297,6 +302,16 @@ impl<Rend: WindowRenderer> View<Rend> {
     /// The current time on the clock which drives the document's frame times
     pub fn now(&self) -> Timestamp {
         Timestamp::from_duration(self.clock_origin.elapsed())
+    }
+
+    /// Schedule the next redraw the document needs without further input (see
+    /// [`needs_wakeup_at`](blitz_dom::BaseDocument::needs_wakeup_at))
+    fn update_wakeup_deadline(&mut self) {
+        self.wakeup_deadline = self
+            .doc
+            .inner()
+            .needs_wakeup_at()
+            .map(|at| self.clock_origin + at.since_origin());
     }
 }
 
@@ -353,6 +368,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.waker = Some(create_waker(&self.proxy, window_id));
         let now = self.now();
         self.doc.resolve_and_settle(now, self.waker.as_ref());
+        self.update_wakeup_deadline();
         let mut inner = self.doc.inner_mut();
         let (width, height) = inner.viewport().window_size;
         let scale = inner.viewport().scale_f64();
@@ -428,6 +444,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         let is_visible = self.is_visible;
 
         self.doc.resolve_and_settle(now, self.waker.as_ref());
+        self.update_wakeup_deadline();
 
         let mut inner = self.doc.inner_mut();
 
@@ -949,6 +966,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 };
 
                 self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
+                self.update_wakeup_deadline();
             }
             WindowEvent::Focused(_) => {}
             WindowEvent::TouchpadPressure { .. } => {}
