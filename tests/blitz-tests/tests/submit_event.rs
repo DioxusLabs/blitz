@@ -1,0 +1,224 @@
+use std::sync::{Arc, Mutex};
+
+use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, NodeId};
+use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_test_harness::{key_event, mouse_pointer_event};
+use blitz_traits::events::{DomEvent, DomEventData, EventState, KeyState, UiEvent, UiEventData};
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+use blitz_traits::shell::{ColorScheme, Viewport};
+use dioxus_core::prelude::*;
+use dioxus_native_dom::DioxusDocument;
+use keyboard_types::{Key, Modifiers, NamedKey};
+
+#[derive(Default)]
+struct RecordingNav {
+    navigations: Mutex<Vec<String>>,
+}
+
+impl RecordingNav {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.navigations.lock().unwrap())
+    }
+}
+
+impl NavigationProvider for RecordingNav {
+    fn navigate_to(&self, options: NavigationOptions) {
+        self.navigations
+            .lock()
+            .unwrap()
+            .push(options.url.to_string());
+    }
+}
+
+struct SubmitRecorder {
+    prevent: bool,
+    seen: Vec<(NodeId, Option<NodeId>, bool, bool)>,
+}
+
+impl EventHandler for &mut SubmitRecorder {
+    fn handle_event(
+        &mut self,
+        _chain: &[NodeId],
+        event: &mut DomEvent,
+        _doc: &mut dyn Document,
+        event_state: &mut EventState,
+    ) {
+        if let DomEventData::Submit(data) = &event.data {
+            self.seen.push((
+                event.target,
+                data.submitter,
+                event.bubbles,
+                event.cancelable,
+            ));
+            if self.prevent {
+                event_state.prevent_default();
+            }
+        }
+    }
+}
+
+fn html_doc(html: &str, nav: Arc<RecordingNav>) -> HtmlDocument {
+    let mut doc = HtmlDocument::from_html(
+        html,
+        DocumentConfig {
+            base_url: Some("https://example.com/".into()),
+            viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
+            navigation_provider: Some(nav),
+            ..Default::default()
+        },
+    );
+    doc.resolve_at_time_origin();
+    doc
+}
+
+fn click_at(driver: &mut EventDriver<'_, &mut SubmitRecorder>, x: f32, y: f32) {
+    let ev = mouse_pointer_event(x, y);
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
+}
+
+fn key_enter() -> UiEvent {
+    UiEvent::untimed(UiEventData::KeyDown(key_event(
+        Key::Named(NamedKey::Enter),
+        KeyState::Pressed,
+        Modifiers::empty(),
+    )))
+}
+
+#[test]
+fn submit_button_click_dispatches_cancelable_submit_event() {
+    let html = r#"<html><body style="margin:0">
+        <form id="f" action="/search">
+            <input name="q" value="hello">
+            <button id="btn" type="submit" style="position:fixed;left:0;top:0;width:80px;height:40px">Go</button>
+        </form>
+    </body></html>"#;
+
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(html, nav.clone());
+    let form_id = doc.query_selector("#f").unwrap().unwrap();
+    let btn_id = doc.query_selector("#btn").unwrap().unwrap();
+
+    // Prevented: event fires with submitter, navigation is suppressed.
+    let mut recorder = SubmitRecorder {
+        prevent: true,
+        seen: Vec::new(),
+    };
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 20.0, 20.0);
+    }
+    assert_eq!(recorder.seen, vec![(form_id, Some(btn_id), true, true)]);
+    assert!(nav.take().is_empty());
+
+    // Allowed: event fires and default action navigates.
+    recorder.prevent = false;
+    recorder.seen.clear();
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 20.0, 20.0);
+    }
+    assert_eq!(recorder.seen, vec![(form_id, Some(btn_id), true, true)]);
+    assert_eq!(nav.take(), vec!["https://example.com/search?q=hello"]);
+}
+
+#[test]
+fn enter_in_text_input_dispatches_cancelable_submit_event() {
+    let html = r#"<html><body style="margin:0">
+        <form id="f" action="/search">
+            <input id="q" name="q" value="blitz" autofocus>
+        </form>
+    </body></html>"#;
+
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(html, nav.clone());
+    let form_id = doc.query_selector("#f").unwrap().unwrap();
+
+    let mut recorder = SubmitRecorder {
+        prevent: true,
+        seen: Vec::new(),
+    };
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        driver.handle_ui_event(key_enter());
+    }
+    assert_eq!(recorder.seen, vec![(form_id, None, true, true)]);
+    assert!(nav.take().is_empty());
+
+    recorder.prevent = false;
+    recorder.seen.clear();
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        driver.handle_ui_event(key_enter());
+    }
+    assert_eq!(recorder.seen, vec![(form_id, None, true, true)]);
+    assert_eq!(nav.take(), vec!["https://example.com/search?q=blitz"]);
+}
+
+#[test]
+fn dioxus_onsubmit_receives_values_and_can_cancel_navigation() {
+    let submissions: Arc<Mutex<Vec<Vec<(String, String)>>>> = Arc::new(Mutex::new(Vec::new()));
+    let submissions_prop = submissions.clone();
+
+    fn app(submissions: Arc<Mutex<Vec<Vec<(String, String)>>>>) -> Element {
+        rsx! {
+            form {
+                action: "/submit",
+                onsubmit: move |evt| {
+                    evt.prevent_default();
+                    let pairs = evt
+                        .values()
+                        .into_iter()
+                        .map(|(k, v)| match v {
+                            FormValue::Text(s) => (k, s),
+                            other => panic!("unexpected form value: {other:?}"),
+                        })
+                        .collect();
+                    submissions.lock().unwrap().push(pairs);
+                },
+                input { r#type: "text", name: "username", value: "alice", autofocus: true }
+                input { r#type: "hidden", name: "mode", value: "native" }
+                button {
+                    r#type: "submit",
+                    style: "position:fixed;left:0;top:0;width:80px;height:40px",
+                    "Submit"
+                }
+            }
+        }
+    }
+
+    let nav = Arc::new(RecordingNav::default());
+    let vdom = VirtualDom::new_with_props(app, submissions_prop);
+    let mut doc = DioxusDocument::new(
+        vdom,
+        DocumentConfig {
+            base_url: Some("https://example.com/".into()),
+            viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+            navigation_provider: Some(nav.clone()),
+            ..Default::default()
+        },
+    );
+    doc.initial_build();
+    doc.inner_mut().resolve_at_time_origin();
+
+    // Submit via Enter in the focused text input.
+    doc.handle_ui_event(key_enter());
+    doc.poll(None);
+
+    // Submit via clicking the submit button.
+    let ev = mouse_pointer_event(20.0, 20.0);
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
+    doc.poll(None);
+
+    let expected = vec![
+        ("username".to_string(), "alice".to_string()),
+        ("mode".to_string(), "native".to_string()),
+    ];
+    assert_eq!(
+        *submissions.lock().unwrap(),
+        vec![expected.clone(), expected]
+    );
+    assert!(nav.take().is_empty());
+}

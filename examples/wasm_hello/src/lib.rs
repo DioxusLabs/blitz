@@ -141,7 +141,7 @@ pub fn start() -> Result<(), JsValue> {
     app.add_window(window_config);
 
     event_loop
-        .run_app(app)
+        .run_app(Box::new(app))
         .map_err(|e| JsValue::from_str(&format!("{e}")))?;
     Ok(())
 }

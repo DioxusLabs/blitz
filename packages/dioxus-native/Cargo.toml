@@ -11,7 +11,7 @@ keywords = ["dom", "ui", "gui", "react"]
 
 [features]
 default = ["accessibility", "hot-reload", "net", "html", "svg", "system-fonts", "file-dialog", "vello-gpu", "woff", "text-transform-icu", "apple-font-embolden"]
-prelude = ["dep:dioxus-vdom-macro", "dep:dioxus-hooks", "dep:dioxus-signals", "dep:dioxus-stores", "dep:manganis", "dioxus-vdom/manganis_08"]
+prelude = ["dep:dioxus-vdom-macro", "dep:dioxus-hooks", "dep:dioxus-stores", "dep:manganis", "dioxus-vdom/manganis_08"]
 
 # DOM features
 svg = ["blitz-dom/svg", "blitz-paint/svg"]
@@ -29,7 +29,6 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
-data-uri = ["blitz-shell/data-uri"]
 
 # Renderer features
 vello = ["dep:anyrender_vello", "dep:wgpu_context"]
@@ -51,6 +50,7 @@ scrollbars = ["blitz-paint/scrollbars"]
 # No-op on wasm32 (blitz_net::Provider needs tokio's threaded runtime); launch_cfg
 # falls back to the in-process DioxusNativeNetProvider there.
 net = ["dep:tokio", "dep:blitz-net"]
+data-uri = ["blitz-traits/data-uri"]
 html = ["dep:blitz-html"]
 
 # Dev
@@ -76,7 +76,7 @@ blitz-html = { workspace = true, optional = true }
 blitz-net = { workspace = true, optional = true }
 blitz-paint = { workspace = true, optional = true, features = ["custom-widget"] }
 blitz-traits = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 
 # AnyRender dependencies
 anyrender = { workspace = true }
@@ -95,13 +95,13 @@ dioxus-asset-resolver = { workspace = true, features = ["native"] }
 dioxus-history = { workspace = true }
 dioxus-document = { workspace = true }
 dioxus-cli-config = { workspace = true }
+dioxus-signals = { workspace = true }
 
 # Dioxus hot reload
 dioxus-devtools = { workspace = true, optional = true }
 
 # Dioxus prelude
 dioxus-hooks = { workspace = true, optional = true }
-dioxus-signals = { workspace = true, optional = true }
 dioxus-stores = { workspace = true, optional = true }
 dioxus-vdom-macro = { workspace = true, optional = true }
 manganis = { workspace = true, optional = true }

@@ -41,7 +41,7 @@ impl HtmlParserProvider for HtmlProvider {
         html: &str,
         config: blitz_dom::DocumentConfig,
     ) -> Box<dyn blitz_dom::Document> {
-        Box::new(crate::HtmlDocument::from_html(html, config))
+        Box::new(crate::HtmlDocument::from_markup(html, config))
     }
 }
 
@@ -88,45 +88,40 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             || rest[..tag_end].contains("xmlns='http://www.w3.org/1999/xhtml'")
     }
 
+    /// Parse the input as HTML, without sniffing for XML/XHTML.
+    ///
+    /// Always uses the HTML parser regardless of DOCTYPE, `<?xml` prefix, or root
+    /// `xmlns`. For XML (XHTML) documents use
+    /// [`parse_xml_into_mutator`](Self::parse_xml_into_mutator), or use
+    /// [`parse_markup_into_mutator`](Self::parse_markup_into_mutator) to sniff the
+    /// content and choose between HTML and XML parsing automatically.
     pub fn parse_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, html: &str) {
-        let is_xhtml_doc = html.starts_with("<?xml")
-            || html.starts_with("<!DOCTYPE") && {
-                let first_line = html.lines().next().unwrap();
-                first_line.contains("XHTML") || first_line.contains("xhtml")
-            }
-            || Self::root_element_has_xhtml_namespace(html);
-
-        if is_xhtml_doc {
-            Self::parse_xml_into_mutator(mutr, html);
-        } else {
-            mutr.set_xml_document(false);
-            // Parse as HTML
-            let mut sink = DocumentHtmlParser::new(mutr);
-            sink.is_xml = false;
-            let opts = ParseOpts {
-                tokenizer: TokenizerOpts::default(),
-                tree_builder: TreeBuilderOpts {
-                    exact_errors: false,
-                    scripting_enabled: false, // Enables parsing of <noscript> tags
-                    iframe_srcdoc: false,
-                    drop_doctype: true,
-                    quirks_mode: QuirksMode::NoQuirks,
-                },
-            };
-            html5ever::parse_document(sink, opts)
-                .from_utf8()
-                .read_from(&mut html.as_bytes())
-                .unwrap();
-        }
+        mutr.set_xml_document(false);
+        let mut sink = DocumentHtmlParser::new(mutr);
+        sink.is_xml = false;
+        let opts = ParseOpts {
+            tokenizer: TokenizerOpts::default(),
+            tree_builder: TreeBuilderOpts {
+                exact_errors: false,
+                scripting_enabled: false, // Enables parsing of <noscript> tags
+                iframe_srcdoc: false,
+                drop_doctype: true,
+                quirks_mode: QuirksMode::NoQuirks,
+            },
+        };
+        html5ever::parse_document(sink, opts)
+            .from_utf8()
+            .read_from(&mut html.as_bytes())
+            .unwrap();
     }
 
     /// Parse the input as XML (XHTML), regardless of its content.
     ///
-    /// [`parse_into_mutator`](Self::parse_into_mutator) sniffs the content to decide between HTML
-    /// and XML parsing, but the sniffing cannot detect all XHTML documents (e.g. ones with an
-    /// `<!DOCTYPE html>` doctype). Callers which know the document is XHTML from out-of-band
-    /// information (a `Content-Type` header or an `.xht`/`.xhtml` file extension) should use
-    /// this method instead.
+    /// Callers which know the document is XHTML from out-of-band information (a
+    /// `Content-Type` header or an `.xht`/`.xhtml` file extension) should use this
+    /// method rather than [`parse_markup_into_mutator`](Self::parse_markup_into_mutator),
+    /// as content sniffing cannot detect all XHTML documents (e.g. ones with a plain
+    /// `<!DOCTYPE html>` doctype).
     pub fn parse_xml_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, xml: &str) {
         mutr.set_xml_document(true);
         let mut sink = DocumentHtmlParser::new(mutr);
@@ -135,6 +130,27 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             .from_utf8()
             .read_from(&mut xml.as_bytes())
             .unwrap();
+    }
+
+    /// Parse the input as HTML or XML (XHTML), sniffing the content to decide which
+    /// parser to use.
+    ///
+    /// Callers which know the document type from out-of-band information should use
+    /// [`parse_into_mutator`](Self::parse_into_mutator) or
+    /// [`parse_xml_into_mutator`](Self::parse_xml_into_mutator) instead.
+    pub fn parse_markup_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, markup: &str) {
+        let is_xhtml_doc = markup.starts_with("<?xml")
+            || markup.starts_with("<!DOCTYPE") && {
+                let first_line = markup.lines().next().unwrap();
+                first_line.contains("XHTML") || first_line.contains("xhtml")
+            }
+            || Self::root_element_has_xhtml_namespace(markup);
+
+        if is_xhtml_doc {
+            Self::parse_xml_into_mutator(mutr, markup);
+        } else {
+            Self::parse_into_mutator(mutr, markup);
+        }
     }
 
     pub fn parse_inner_html_into_mutator<'a, 'd>(

@@ -516,7 +516,7 @@ impl BaseDocument {
                     node.insert_damage(ALL_DAMAGE);
                 }
             } else if let Some(input) = element.text_input_data_mut() {
-                input.editor.set_scale(scale);
+                input.set_scale(scale);
                 // A textarea's text is laid out again once layout knows its width.
                 if !input.is_multiline {
                     let mut font_ctx = font_ctx.lock().unwrap();
@@ -627,7 +627,7 @@ impl BaseDocument {
                                 doc_id,
                                 None, // Don't pass node_id, we'll handle via pending_images
                                 self.shell_provider.clone(),
-                                ImageHandler::new(kind.image_type(idx)),
+                                ImageHandler::new(kind.image_type(idx), self.font_ctx.clone()),
                             ),
                         );
 

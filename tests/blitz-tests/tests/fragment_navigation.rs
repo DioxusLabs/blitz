@@ -6,12 +6,13 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, MouseEventButton,
-        MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
+        MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
+    time::Timestamp,
 };
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
@@ -24,21 +25,19 @@ fn layout_doc(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
-/// Drive `resolve` repeatedly (advancing the wall-clock-based scroll animation)
-/// until the document reports it is no longer animating, or a timeout elapses.
+/// Drive `resolve_frame` with synthetic frames (advancing the frame clock by 16ms each) until
+/// the document reports it is no longer animating, or too much virtual time elapses.
 fn drive_until_settled(doc: &mut HtmlDocument) {
-    let start = Instant::now();
+    let mut now = doc.frame_time();
+    let deadline = now + Duration::from_secs(5);
     while doc.is_animating() {
-        std::thread::sleep(Duration::from_millis(8));
-        doc.resolve(0.0);
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "scroll animation did not settle within 5s"
-        );
+        now += Duration::from_millis(16);
+        doc.resolve_frame(now);
+        assert!(now < deadline, "scroll animation did not settle within 5s");
     }
 }
 
@@ -65,16 +64,16 @@ fn pointer_event(x: f32, y: f32) -> BlitzPointerEvent {
 
 fn click(doc: &mut HtmlDocument, x: f32, y: f32) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
-    doc.handle_ui_event(UiEvent::PointerUp(event));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(event)));
 }
 
 /// Move the mouse to `(x, y)` (so the wheel targets the hovered element) and scroll by
 /// `(delta_x, delta_y)` pixels. Negative `delta_y` scrolls the content down.
 fn wheel_at(doc: &mut HtmlDocument, x: f32, y: f32, delta_x: f64, delta_y: f64) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerMove(event.clone()));
-    doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(BlitzWheelEvent {
         delta: BlitzWheelDelta::Pixels(delta_x, delta_y),
         phase: Default::default(),
         source: Default::default(),
@@ -82,7 +81,7 @@ fn wheel_at(doc: &mut HtmlDocument, x: f32, y: f32, delta_x: f64, delta_y: f64) 
         buttons: MouseEventButtons::empty(),
         mods: Default::default(),
         element: Point::default(),
-    }));
+    })));
 }
 
 const HTML: &str = r#"<html><body style="margin:0">
@@ -314,7 +313,7 @@ fn percentage_height_scroller_clamps_after_viewport_resize() {
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 900.0);
 
     doc.set_viewport(Viewport::new(800, 400, 1.0, ColorScheme::Light));
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 800.0);
 }
 
@@ -328,38 +327,24 @@ fn smooth_scroll_does_not_reverse_after_viewport_resize() {
             </div>"#,
         );
         let scroller = doc.query_selector("#scroller").unwrap().unwrap();
-        let preparation = Instant::now();
-        let before = loop {
-            doc.scroll_to(scroller, 0.0, 0.0, ScrollBehavior::Instant);
-            doc.scroll_to(scroller, 0.0, 900.0, ScrollBehavior::Smooth);
-            std::thread::sleep(Duration::from_millis(180));
-            doc.resolve(0.0);
-            let offset = doc.get_node(scroller).unwrap().scroll_offset().y;
-            if offset > 450.0 && offset < 900.0 {
-                break offset;
-            }
-            assert!(
-                preparation.elapsed() < Duration::from_secs(10),
-                "could not sample an in-progress scroll animation: {offset}"
-            );
-        };
+        doc.scroll_to(scroller, 0.0, 900.0, ScrollBehavior::Smooth);
+        doc.resolve_at_time_origin();
+        doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(180));
+        let before = doc.get_node(scroller).unwrap().scroll_offset().y;
         assert!(before > 450.0 && before < 900.0, "offset: {before}");
 
         doc.set_viewport(Viewport::new(800, viewport_height, 1.0, ColorScheme::Light));
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let mut previous = doc.get_node(scroller).unwrap().scroll_offset().y;
         assert!(previous >= before.min(expected_max));
-        let start = Instant::now();
-        while doc.is_animating() {
-            std::thread::sleep(Duration::from_millis(8));
-            doc.resolve(0.0);
+        for elapsed in (196..=308).step_by(16) {
+            doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(elapsed));
             let current = doc.get_node(scroller).unwrap().scroll_offset().y;
             assert!(
                 current >= previous,
                 "smooth scroll reversed after resize: {previous} -> {current} (max {expected_max})"
             );
             previous = current;
-            assert!(start.elapsed() < Duration::from_secs(5));
         }
         assert_eq!(previous, expected_max);
     }
@@ -432,8 +417,7 @@ fn wheel_scroll_cancels_smooth_scroll() {
     wheel_at(&mut doc, 5.0, 5.0, 0.0, -20.0);
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 20.0);
 
-    std::thread::sleep(Duration::from_millis(50));
-    doc.resolve(0.0);
+    doc.resolve_frame(Timestamp::ZERO + Duration::from_millis(50));
     assert_eq!(doc.get_node(scroller).unwrap().scroll_offset().y, 20.0);
 }
 

@@ -9,13 +9,22 @@ categories.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# Enables a data-uri-only NetProvider. Only needed if you aren't using the regular NetProvider
+data-uri = ["dep:data-url"]
+
 [dependencies]
 atomic_refcell = { workspace = true }
 http = { workspace = true }
 url = { workspace = true }
+data-url = { workspace = true, optional = true }
 bytes = { workspace = true }
 keyboard-types = { workspace = true }
 smol_str = { workspace = true }
 bitflags = { workspace = true }
 cursor-icon = { workspace = true }
 serde = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
