@@ -14,8 +14,8 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
 use cssparser::ToCss;
 use style::animation::{
-    Animation, AnimationSetKey, AnimationState, DocumentAnimationSet, KeyframesIterationState,
-    Transition,
+    Animation, AnimationSetKey, AnimationState, DocumentAnimationSet, ElementAnimationSet,
+    KeyframesIterationState, Transition,
 };
 use style::invalidation::element::restyle_hints::RestyleHint;
 
@@ -70,25 +70,8 @@ impl AnimationDriver {
                 .is_some_and(|node| node.flags.is_in_document());
             if !in_document {
                 // Removing an element cancels its animations and transitions
-                let mut set_events = SetEvents::new(key, timestamp, events);
-                for animation in &set.animations {
-                    if !matches!(
-                        animation.state,
-                        AnimationState::Finished | AnimationState::Canceled
-                    ) {
-                        set_events.animation_cancel(animation, now);
-                    }
-                }
-                for transition in &set.transitions {
-                    if !transition.is_new
-                        && !matches!(
-                            transition.state,
-                            AnimationState::Finished | AnimationState::Canceled
-                        )
-                    {
-                        set_events.transition_cancel(transition, now);
-                    }
-                }
+                let animation_count = set.animations.len();
+                SetEvents::new(key, timestamp, events).cancel_all(set, animation_count, now);
                 set.animations.clear();
                 set.transitions.clear();
                 continue;
@@ -160,8 +143,20 @@ impl AnimationDriver {
         let mut sets = document.animations.sets.write();
         for (key, set) in sets.iter_mut() {
             let mut set_events = SetEvents::new(key, timestamp, &mut events);
-
             let old_animation_count = animation_counts.get(key).copied().unwrap_or(0);
+
+            // Drop the animations and transitions of elements which the traversal has just
+            // made `display: none`, or put in a `display: none` subtree (whose styles Stylo
+            // clears). Stylo never cancels these itself, so an infinite animation would keep
+            // `has_active_animations` set forever. Doing it here rather than in `advance`
+            // cancels them in the same frame as the change.
+            if !is_rendered(document, key) {
+                set_events.cancel_all(set, old_animation_count, now);
+                set.animations.clear();
+                set.transitions.clear();
+                continue;
+            }
+
             for (idx, animation) in set.animations.iter_mut().enumerate() {
                 match animation.state {
                     AnimationState::Canceled => {
@@ -253,6 +248,18 @@ impl AnimationDriver {
     }
 }
 
+/// Whether the element of an animation set is in the document and generates a box: it has
+/// styles (those in a `display: none` subtree don't), and they aren't `display: none`
+fn is_rendered(document: &BaseDocument, key: &AnimationSetKey) -> bool {
+    let node_id = NodeId::from_u64(key.node.id() as u64);
+    document.nodes.get(node_id).is_some_and(|node| {
+        node.flags.is_in_document()
+            && node
+                .primary_styles()
+                .is_some_and(|style| !style.get_box().display.is_none())
+    })
+}
+
 /// Where an event sorts among those of the same element: those of the element itself, then
 /// those of its `::marker`, `::before` and `::after`
 fn pseudo_element_order(data: &DomEventData) -> u8 {
@@ -333,6 +340,34 @@ impl<'a> SetEvents<'a> {
     fn animation_end(&mut self, animation: &Animation) {
         let data = self.animation_event(animation, active_duration(animation));
         self.push(DomEventData::AnimationEnd(data));
+    }
+
+    /// For the animations and transitions of a set which is about to be emptied at `now`:
+    /// those which have run and not yet finished are canceled. Those created by this
+    /// frame's traversal (the animations after the first `old_animation_count`) have fired
+    /// no events, so they are dropped silently.
+    fn cancel_all(&mut self, set: &ElementAnimationSet, old_animation_count: usize, now: f64) {
+        for animation in &set.animations[..old_animation_count.min(set.animations.len())] {
+            let canceled = match animation.state {
+                AnimationState::Finished => false,
+                AnimationState::Canceled => !animation_had_finished(animation, now),
+                _ => true,
+            };
+            if canceled {
+                self.animation_cancel(animation, now);
+            }
+        }
+        for transition in &set.transitions {
+            let canceled = match transition.state {
+                _ if transition.is_new => false,
+                AnimationState::Finished => false,
+                AnimationState::Canceled => !transition.has_ended(now),
+                _ => true,
+            };
+            if canceled {
+                self.transition_cancel(transition, now);
+            }
+        }
     }
 
     /// For an animation canceled at `now`
