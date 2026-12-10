@@ -3,17 +3,16 @@ use cssparser::Parser;
 use kurbo::{Affine, Rect as KurboRect};
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, QualName, local_name, ns};
-use selectors::matching::{ElementSelectorFlags, QuirksMode};
-use std::cell::Cell;
+use selectors::matching::QuirksMode;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use crate::stylo::PresentationalHints;
+use crate::stylo::author_parser_context;
 use style::Atom;
-use style::parser::ParserContext;
 use style::properties::{Importance, PropertyDeclaration, PropertyId, SourcePropertyDeclaration};
-use style::stylesheets::{DocumentStyleSheet, Origin, UrlExtraData};
+use style::stylesheets::{DocumentStyleSheet, UrlExtraData};
 use style::values::computed::Display as StyloDisplay;
 use style::{
     properties::{PropertyDeclarationBlock, parse_style_attribute},
@@ -22,11 +21,11 @@ use style::{
     stylesheets::CssRuleType,
 };
 use style_dom::ElementState;
-use style_traits::ParsingMode;
 use taffy::{Cache, prelude::Layout};
 use thin_vec::ThinVec;
 use url::Url;
 
+use super::AtomicSelectorFlags;
 use super::stylo_data::StyloData;
 #[cfg(feature = "svg")]
 use super::svg::SvgImageData;
@@ -103,7 +102,7 @@ pub struct ElementData {
     // ---------------------------------------------------------------------
     /// Style data from stylo, plus a lock guard that allows access to it.
     pub stylo_element_data: StyloData,
-    pub selector_flags: Cell<ElementSelectorFlags>,
+    pub selector_flags: AtomicSelectorFlags,
     /// A clone of the document's shared style lock. Set when the owning
     /// [`Node`](super::Node) is constructed.
     pub guard: Option<SharedRwLock>,
@@ -221,7 +220,7 @@ pub struct DocumentData {
     /// Selector flags deposited here by `apply_selector_flags` when a
     /// `for_parent()` flag is applied while matching the root `<html>` element,
     /// whose parent node is the document.
-    pub selector_flags: Cell<ElementSelectorFlags>,
+    pub selector_flags: AtomicSelectorFlags,
     /// A clone of the document's shared style lock. Set when the owning
     /// [`Node`](super::Node) is constructed.
     pub guard: Option<SharedRwLock>,
@@ -259,7 +258,7 @@ impl DocumentData {
     pub fn new() -> Self {
         Self {
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: None,
             dirty_descendants: AtomicBool::new(true),
             damaged_descendants: AtomicBool::new(true),
@@ -334,7 +333,7 @@ impl Clone for ElementData {
             // Runtime state: reset to defaults.
             presentational_hints: OnceLock::new(),
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: self.guard.clone(),
             element_state: self.element_state,
             has_snapshot: false,
@@ -449,7 +448,7 @@ impl ElementData {
             mask_images: ThinVec::new(),
 
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: None,
             element_state: ElementState::empty(),
             has_snapshot: false,
@@ -488,6 +487,7 @@ impl ElementData {
                 });
         }
 
+        data.flush_required_state();
         data.flush_open_state();
 
         data
@@ -522,6 +522,32 @@ impl ElementData {
                 .map(|attr| &*attr.value)
         };
         href(ns!()).or_else(|| href(ns!(xlink)))
+    }
+
+    pub(crate) fn flush_required_state(&mut self) {
+        if self.name.ns != ns!(html)
+            || !matches!(
+                self.name.local,
+                local_name!("input") | local_name!("select") | local_name!("textarea")
+            )
+        {
+            return;
+        }
+
+        let mut required = self.attrs.get(&crate::qual_name!("required")).is_some();
+        if required
+            && self.name.local == local_name!("input")
+            && let Some(ty) = self.attrs.get(&crate::qual_name!("type"))
+        {
+            required = ![
+                "hidden", "range", "color", "submit", "image", "reset", "button",
+            ]
+            .iter()
+            .any(|name| ty.value.eq_ignore_ascii_case(name));
+        }
+
+        self.element_state.set(ElementState::REQUIRED, required);
+        self.element_state.set(ElementState::OPTIONAL_, !required);
     }
 
     pub fn can_be_disabled(&self) -> bool {
@@ -740,17 +766,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let mut context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
 
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
@@ -807,17 +824,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
             tracing::warn!(property = name, "Unsupported property");

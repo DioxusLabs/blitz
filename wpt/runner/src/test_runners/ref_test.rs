@@ -230,10 +230,13 @@ fn render_html_to_buffer(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut doc);
     } else {
+        // Like `wait_for_screenshot_ready`, screenshot two frames after load
+        let now = document.time_origin() + FRAME * 2;
+        document.resolve_frame(now);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut document);
     }
 }
@@ -250,7 +253,8 @@ const FRAME: Duration = Duration::from_millis(16);
 /// wptrunner's `test-wait.js`: wait two animation frames after load, and if the
 /// root element has the `reftest-wait` class, until that class is removed (and
 /// then another two frames). Styles are resolved between timer callbacks, as a
-/// browser would between frames.
+/// browser would between frames, with animations driven by the document's
+/// (virtual) clock.
 fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
     let mut settle_start = document.clock_now();
     let mut waiting = false;
@@ -258,7 +262,7 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
         let now = doc.clock_now();
         {
             let mut inner = doc.inner_mut();
-            inner.resolve(0.0);
+            inner.resolve_frame(now);
             if has_reftest_wait(&inner) {
                 waiting = true;
                 return None;
@@ -273,6 +277,11 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
             .is_none_or(|deadline| deadline > settle_deadline)
             .then_some(())
     });
+
+    document.advance_clock_to(settle_start + FRAME * 2);
+    let now = document.clock_now();
+    let mut inner = document.inner_mut();
+    inner.resolve_frame(now);
 }
 
 fn has_reftest_wait(document: &BaseDocument) -> bool {

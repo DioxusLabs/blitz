@@ -326,6 +326,7 @@ pub(crate) const ON_EVENT_TYPES: &[&str] = &[
     "focusout",
     "submit",
     "scroll",
+    "scrollend",
     "wheel",
     "load",
 ];

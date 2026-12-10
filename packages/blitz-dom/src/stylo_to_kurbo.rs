@@ -1,12 +1,45 @@
-use euclid::default::Rect;
+use euclid::default::{Point2D, Rect, Size2D};
 use kurbo::{Affine, Vec2};
 use style::{
     properties::generated::style_structs::Box as BoxStyleStruct,
     values::{
-        computed::{CSSPixelLength, Rotate},
+        computed::{CSSPixelLength, Rotate, TransformBox},
         generics::transform::{Scale, Translate},
     },
 };
+
+/// Compute the transform reference box for an element with a CSS layout box,
+/// in the element's border-box local coordinate space.
+///
+/// Per CSS Transforms 1 §5 (`transform-box`), for elements with an associated
+/// CSS layout box, `content-box` and `fill-box` use the content box, while
+/// `border-box`, `stroke-box`, and `view-box` use the border box.
+pub fn css_transform_reference_box(
+    layout: &taffy::Layout,
+    transform_box: TransformBox,
+) -> Rect<CSSPixelLength> {
+    match transform_box {
+        TransformBox::ContentBox | TransformBox::FillBox => {
+            let left = layout.border.left + layout.padding.left;
+            let top = layout.border.top + layout.padding.top;
+            let width =
+                (layout.size.width - left - layout.border.right - layout.padding.right).max(0.0);
+            let height =
+                (layout.size.height - top - layout.border.bottom - layout.padding.bottom).max(0.0);
+            Rect::new(
+                Point2D::new(CSSPixelLength::new(left), CSSPixelLength::new(top)),
+                Size2D::new(CSSPixelLength::new(width), CSSPixelLength::new(height)),
+            )
+        }
+        TransformBox::BorderBox | TransformBox::StrokeBox | TransformBox::ViewBox => Rect::new(
+            Point2D::new(CSSPixelLength::new(0.0), CSSPixelLength::new(0.0)),
+            Size2D::new(
+                CSSPixelLength::new(layout.size.width),
+                CSSPixelLength::new(layout.size.height),
+            ),
+        ),
+    }
+}
 
 // 6. Current Transformation Matrix
 //
@@ -91,14 +124,10 @@ pub fn resolve_2d_transform(
     //   - Translating by the inverse of the origin offset
     let transform_origin = &box_styles.transform_origin;
     let origin_translation = Affine::translate(Vec2 {
-        x: transform_origin
-            .horizontal
-            .resolve(reference_box.width())
+        x: (reference_box.origin.x + transform_origin.horizontal.resolve(reference_box.width()))
             .px() as f64,
-        y: transform_origin
-            .vertical
-            .resolve(reference_box.height())
-            .px() as f64,
+        y: (reference_box.origin.y + transform_origin.vertical.resolve(reference_box.height())).px()
+            as f64,
     });
 
     let mut resolved = Affine::IDENTITY;

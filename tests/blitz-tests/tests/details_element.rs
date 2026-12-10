@@ -7,7 +7,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -32,7 +32,7 @@ fn doc_scaled(html: &str, scale: f32) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -63,9 +63,9 @@ fn pointer_event(x: f32, y: f32) -> BlitzPointerEvent {
 
 fn click(doc: &mut HtmlDocument, x: f32, y: f32) {
     let event = pointer_event(x, y);
-    doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
-    doc.handle_ui_event(UiEvent::PointerUp(event));
-    doc.resolve(0.0);
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(event.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(event)));
+    doc.resolve_at_time_origin();
 }
 
 fn is_open(doc: &HtmlDocument, selector: &str) -> bool {

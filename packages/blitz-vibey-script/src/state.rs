@@ -140,9 +140,15 @@ pub(crate) struct DomCtx {
 
 impl DomCtx {
     pub fn new(doc: Rc<RefCell<BaseDocument>>) -> Self {
+        // Start the script clock at the document's frame time, so that timers and `Date`
+        // run on the same timeline as the document's animations
+        let state = RuntimeState {
+            clock: ScriptClock::new(doc.borrow().frame_time()),
+            ..Default::default()
+        };
         Self {
             doc,
-            state: Rc::new(RefCell::new(RuntimeState::default())),
+            state: Rc::new(RefCell::new(state)),
         }
     }
 }

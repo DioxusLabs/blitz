@@ -62,7 +62,7 @@ fn main() {
     let mut resolve_time = Duration::ZERO;
     let mut timed_resolve = |doc: &mut BaseDocument| {
         let t = Instant::now();
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         resolve_time += t.elapsed();
     };
 
@@ -94,9 +94,8 @@ fn main() {
                     let html = html.clone();
                     std::thread::spawn(move || {
                         for _ in 0..iters {
-                            HtmlDocument::from_html(&html, config())
-                                .inner_mut()
-                                .resolve(0.0);
+                            let mut doc = HtmlDocument::from_html(&html, config());
+                            doc.resolve_at_time_origin();
                         }
                     })
                 })

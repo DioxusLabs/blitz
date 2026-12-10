@@ -14,7 +14,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
 };
@@ -29,7 +29,7 @@ fn make_doc(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -112,8 +112,8 @@ fn hover_survives_box_tree_reconstruction() {
     // Force full reconstruction on every resolve: all anonymous blocks are
     // deallocated and recreated with new ids.
     doc.set_incremental_layout(false);
-    doc.resolve(0.0);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
+    doc.resolve_at_time_origin();
 
     // The canonical hover target is a real DOM node, so it survives.
     assert_eq!(doc.get_hover_node_id(), Some(hover_id));
@@ -126,29 +126,29 @@ fn mousedown_over_anonymous_block_survives_box_tree_reconstruction() {
     assert_hit_is_anonymous(&doc);
     let container_id = node_id(&doc, "#container");
 
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         ANON_POS.0,
         ANON_POS.1,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
+    ))));
     assert_eq!(doc.get_mousedown_node_id(), Some(container_id));
 
     // Reconstruct while the button is held.
     doc.set_incremental_layout(false);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(doc.get_mousedown_node_id(), Some(container_id));
 
     // Continuing the drag must not panic on a stale id.
-    doc.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         ANON_POS.0 - 30.0,
         ANON_POS.1,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         ANON_POS.0 - 30.0,
         ANON_POS.1,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn active_state_over_anonymous_block_survives_box_tree_reconstruction() {
     doc.active_node();
 
     doc.set_incremental_layout(false);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     // Must not panic with "invalid SlotMap key used"
     doc.unactive_node();
@@ -186,6 +186,6 @@ fn hover_is_refreshed_after_layout_shift() {
     // Remove #a: #b moves up underneath the (stationary) pointer. Hover must
     // be re-resolved during resolve() without any new pointer event.
     doc.mutate().remove_and_drop_node(a_id);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(doc.get_hover_node_id(), Some(b_id));
 }

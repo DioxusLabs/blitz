@@ -1,4 +1,4 @@
-use anyrender::{AntiAliasing, PaintScene};
+use anyrender::{AntiAliasing, GlyphPixelSnap, PaintScene};
 use blitz_dom::CopyStyleGetters;
 use blitz_dom::{BaseDocument, NodeId, node::TextBrush};
 use kurbo::{Affine, Rect};
@@ -348,7 +348,11 @@ pub(crate) fn draw_glyph_run(
     scene.draw_glyphs(
         run.font(),
         font_size,
-        !FONT_EMBOLDEN_ENABLED,
+        if FONT_EMBOLDEN_ENABLED {
+            GlyphPixelSnap::Baseline
+        } else {
+            GlyphPixelSnap::Hinted
+        },
         normalized_coords,
         embolden,
         Fill::NonZero,
