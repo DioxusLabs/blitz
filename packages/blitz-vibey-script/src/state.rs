@@ -142,8 +142,12 @@ impl DomCtx {
     pub fn new(doc: Rc<RefCell<BaseDocument>>) -> Self {
         // Start the script clock at the document's frame time, so that timers and `Date`
         // run on the same timeline as the document's animations
+        let start = {
+            let doc = doc.borrow();
+            doc.frame_time() - doc.time_origin()
+        };
         let state = RuntimeState {
-            clock: ScriptClock::new(doc.borrow().frame_time()),
+            clock: ScriptClock::new(start),
             ..Default::default()
         };
         Self {

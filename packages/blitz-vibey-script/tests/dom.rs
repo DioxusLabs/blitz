@@ -406,6 +406,28 @@ fn timers_run_on_poll() {
 }
 
 #[test]
+fn timers_keep_their_delay_when_the_clock_is_rebased() {
+    let mut doc = doc_from_html(
+        r#"
+        <div id="out">pending</div>
+        <script>
+            setTimeout(() => {
+                document.getElementById("out").textContent = "ran";
+            }, 100);
+        </script>
+        "#,
+    );
+
+    // As when the document is attached to an embedder whose clock is already running
+    let now = Timestamp::from_duration(Duration::from_secs(200));
+    doc.inner_mut().rebase_clock(now);
+    assert!(!doc.poll(now + Duration::from_millis(99), None));
+    assert_eq!(text_of_selector(&doc, "#out"), "pending");
+    assert!(doc.poll(now + Duration::from_millis(100), None));
+    assert_eq!(text_of_selector(&doc, "#out"), "ran");
+}
+
+#[test]
 fn request_animation_frame_runs_on_poll() {
     let mut doc = doc_from_html(
         r#"

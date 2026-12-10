@@ -134,7 +134,7 @@ impl ScriptDocument {
     /// passed to [`poll`](Document::poll) or carried by a dispatched event, or the
     /// document's frame time when it was created
     pub fn script_time(&self) -> Timestamp {
-        self.runtime.ctx.state.borrow().clock.now()
+        self.inner.borrow().time_origin() + self.runtime.ctx.state.borrow().clock.now()
     }
 
     /// Override the [`ScriptFetcher`] used to load external (`src="..."`) scripts
@@ -289,7 +289,8 @@ impl ScriptDocument {
     /// event loop `Waker`) can sleep until this deadline and then call
     /// [`poll`](Document::poll) to run due timers.
     pub fn next_timer_deadline(&self) -> Option<Timestamp> {
-        self.runtime.next_timer_deadline()
+        let deadline = self.runtime.next_timer_deadline()?;
+        Some(self.inner.borrow().time_origin() + deadline)
     }
 
     /// When the document next needs a frame (a [`poll`](Document::poll) and a style
@@ -386,7 +387,8 @@ impl ScriptDocument {
         let Some(deadline) = self.runtime.next_timer_deadline() else {
             return;
         };
-        let deadline = Instant::now() + (deadline - self.script_time());
+        let now = self.runtime.ctx.state.borrow().clock.now();
+        let deadline = Instant::now() + deadline.saturating_sub(now);
 
         let sender = self.timer_thread.get_or_insert_with(|| {
             let (tx, rx) = channel::<Instant>();
@@ -474,7 +476,8 @@ impl Document for ScriptDocument {
             }
         }
 
-        self.runtime.ctx.state.borrow().clock.advance_to(now);
+        let elapsed = now - self.inner.borrow().time_origin();
+        self.runtime.ctx.state.borrow().clock.advance_to(elapsed);
 
         // Execute scripts on first poll if they haven't been run explicitly
         let mut ran = false;
