@@ -3118,6 +3118,27 @@ impl BaseDocument {
         }
     }
 
+    /// Set the selection on a text input from byte offsets into [`crate::node::TextInputData::raw_text`].
+    pub fn set_text_input_selection_byte_range(
+        &mut self,
+        node_id: NodeId,
+        start: usize,
+        end: usize,
+    ) {
+        let Some(node) = self.nodes.get_mut(node_id) else {
+            return;
+        };
+
+        if let Some(text_input) = node
+            .element_data_mut()
+            .and_then(|el| el.text_input_data_mut())
+        {
+            let mut font_ctx = self.font_ctx.lock().unwrap();
+            let layout_ctx = &mut self.layout_ctx;
+            text_input.select_byte_range(&mut font_ctx, layout_ctx, start, end);
+        }
+    }
+
     /// Recompute the scroll offset of the text input at `node_id` (if any) so that its caret
     /// remains visible within the input's content box.
     pub(crate) fn clamp_text_input_scroll(&mut self, node_id: NodeId) {

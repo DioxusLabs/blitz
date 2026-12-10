@@ -1,12 +1,50 @@
+use std::borrow::Cow;
+use std::ops::Range;
+
 use blitz_traits::{
     events::{BlitzImeEvent, BlitzKeyEvent},
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
-use parley::{FontContext, LayoutContext};
+use parley::{FontContext, LayoutContext, PlainEditor, PlainEditorDriver};
 
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
+
+/// Mask character displayed in `<input type="password">` controls (U+2022 BULLET).
+pub(crate) const PASSWORD_MASK_CHAR: char = '\u{2022}';
+const PASSWORD_MASK_CHAR_LEN: usize = PASSWORD_MASK_CHAR.len_utf8();
+
+fn mask_text(text: &str) -> String {
+    let count = text.chars().count();
+    let mut out = String::with_capacity(count * PASSWORD_MASK_CHAR_LEN);
+    for _ in 0..count {
+        out.push(PASSWORD_MASK_CHAR);
+    }
+    out
+}
+
+fn masked_byte_to_real_byte(real: &str, masked_byte: usize) -> usize {
+    let char_idx = masked_byte / PASSWORD_MASK_CHAR_LEN;
+    real.char_indices()
+        .nth(char_idx)
+        .map_or(real.len(), |(byte_idx, _)| byte_idx)
+}
+
+fn real_byte_to_masked_byte(real: &str, real_byte: usize) -> usize {
+    real.char_indices()
+        .take_while(|&(i, _)| i < real_byte)
+        .count()
+        * PASSWORD_MASK_CHAR_LEN
+}
+
+fn byte_without_compose(byte: usize, compose: Option<&Range<usize>>) -> usize {
+    match compose {
+        Some(range) if byte >= range.end => byte - range.len(),
+        Some(range) if byte > range.start => range.start,
+        _ => byte,
+    }
+}
 
 pub enum GeneratedTextInputEvent {
     Input,
@@ -16,8 +54,11 @@ pub enum GeneratedTextInputEvent {
 }
 
 pub struct TextInputData {
-    /// A parley TextEditor instance
-    pub editor: Box<parley::PlainEditor<TextBrush>>,
+    /// A parley TextEditor instance. For masked (password) inputs, this holds one
+    /// `•` (U+2022) bullet per Unicode scalar value of `password_value`.
+    pub editor: Box<PlainEditor<TextBrush>>,
+    /// Real (unmasked) text for password inputs; `None` for normal text inputs.
+    password_value: Option<String>,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -36,19 +77,134 @@ pub struct TextInputData {
 // FIXME: Implement Clone for PlainEditor
 impl Clone for TextInputData {
     fn clone(&self) -> Self {
-        TextInputData::new(self.is_multiline)
+        let mut cloned = TextInputData::new(self.is_multiline);
+        if self.is_masked() {
+            cloned.password_value = Some(String::new());
+        }
+        cloned
     }
 }
 
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(parley::PlainEditor::new(16.0));
+        let editor = Box::new(PlainEditor::new(16.0));
         Self {
             editor,
+            password_value: None,
             wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
+        }
+    }
+
+    /// Returns `true` if this input masks its display text (e.g. `<input type="password">`).
+    pub fn is_masked(&self) -> bool {
+        self.password_value.is_some()
+    }
+
+    /// The text content of the input, excluding any in-progress IME preedit text.
+    ///
+    /// For masked (password) inputs this returns the real unmasked value.
+    pub fn text(&self) -> Cow<'_, str> {
+        if let Some(real) = &self.password_value {
+            Cow::Borrowed(real.as_str())
+        } else if self.editor.raw_compose().is_none() {
+            Cow::Borrowed(self.editor.raw_text())
+        } else {
+            Cow::Owned(self.editor.text().to_string())
+        }
+    }
+
+    /// The raw text content of the input.
+    ///
+    /// For masked (password) inputs this returns the real unmasked value (excluding
+    /// uncommitted IME preedit text); for unmasked inputs this returns [`PlainEditor::raw_text`].
+    pub fn raw_text(&self) -> &str {
+        if let Some(real) = &self.password_value {
+            real.as_str()
+        } else {
+            self.editor.raw_text()
+        }
+    }
+
+    /// The current selection as a byte range into [`Self::raw_text`].
+    pub fn selection_byte_range(&self) -> Range<usize> {
+        let range = self.editor.raw_selection().text_range();
+        if let Some(real) = &self.password_value {
+            let compose = self.editor.raw_compose().as_ref();
+            let start = byte_without_compose(range.start, compose);
+            let end = byte_without_compose(range.end, compose);
+            masked_byte_to_real_byte(real, start)..masked_byte_to_real_byte(real, end)
+        } else {
+            range
+        }
+    }
+
+    /// Set the selection from byte offsets into [`Self::raw_text`].
+    pub fn select_byte_range(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        start: usize,
+        end: usize,
+    ) {
+        let (start, end) = if let Some(real) = &self.password_value {
+            (
+                real_byte_to_masked_byte(real, start),
+                real_byte_to_masked_byte(real, end),
+            )
+        } else {
+            (start, end)
+        };
+        self.editor
+            .driver(font_ctx, layout_ctx)
+            .select_byte_range(start, end);
+    }
+
+    /// Initialize text and masking state before the editor's first layout.
+    pub(crate) fn init_text(&mut self, text: &str, masked: bool) {
+        if masked {
+            self.password_value = Some(text.to_string());
+            self.editor.set_text(&mask_text(text));
+        } else {
+            self.password_value = None;
+            self.editor.set_text(text);
+        }
+    }
+
+    /// Switch between masked (password) and unmasked display, preserving the real text
+    /// and selection.
+    pub fn set_masked(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        masked: bool,
+    ) {
+        if self.is_masked() == masked {
+            return;
+        }
+        let compose = self.editor.raw_compose().as_ref();
+        let anchor = byte_without_compose(self.editor.raw_selection().anchor().index(), compose);
+        let focus = byte_without_compose(self.editor.raw_selection().focus().index(), compose);
+
+        if masked {
+            let real = self.editor.text().to_string();
+            let new_anchor = real_byte_to_masked_byte(&real, anchor);
+            let new_focus = real_byte_to_masked_byte(&real, focus);
+            self.editor.set_text(&mask_text(&real));
+            self.password_value = Some(real);
+            self.editor
+                .driver(font_ctx, layout_ctx)
+                .select_byte_range(new_anchor, new_focus);
+        } else {
+            let real = self.password_value.take().unwrap();
+            let new_anchor = masked_byte_to_real_byte(&real, anchor);
+            let new_focus = masked_byte_to_real_byte(&real, focus);
+            self.editor.set_text(&real);
+            self.editor
+                .driver(font_ctx, layout_ctx)
+                .select_byte_range(new_anchor, new_focus);
         }
     }
 
@@ -115,9 +271,67 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
-        if self.editor.text() != text {
+        if let Some(real) = &mut self.password_value {
+            if real != text {
+                real.clear();
+                real.push_str(text);
+                self.editor.set_text(&mask_text(text));
+                self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+            }
+        } else if self.editor.text() != text {
             self.editor.set_text(text);
             self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+        }
+    }
+
+    fn insert_or_replace_selection(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        text: &str,
+    ) {
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        if let Some(real) = &mut self.password_value {
+            driver.clear_compose();
+            let range = driver.editor.raw_selection().text_range();
+            let real_start = masked_byte_to_real_byte(real, range.start);
+            let real_end = masked_byte_to_real_byte(real, range.end);
+            real.replace_range(real_start..real_end, text);
+            driver.insert_or_replace_selection(&mask_text(text));
+            debug_assert_eq!(
+                driver.editor.raw_text().len(),
+                real.chars().count() * PASSWORD_MASK_CHAR_LEN
+            );
+        } else {
+            driver.insert_or_replace_selection(text);
+        }
+    }
+
+    fn apply_delete(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        delete_op: impl FnOnce(&mut PlainEditorDriver<'_, TextBrush>),
+    ) {
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        if let Some(real) = &mut self.password_value {
+            driver.clear_compose();
+            let old_len = driver.editor.raw_text().len();
+            delete_op(&mut driver);
+            let new_len = driver.editor.raw_text().len();
+            let deleted_bytes = old_len.saturating_sub(new_len);
+            if deleted_bytes > 0 {
+                let deleted_start = driver.editor.raw_selection().text_range().start;
+                let real_start = masked_byte_to_real_byte(real, deleted_start);
+                let real_end = masked_byte_to_real_byte(real, deleted_start + deleted_bytes);
+                real.replace_range(real_start..real_end, "");
+            }
+            debug_assert_eq!(
+                driver.editor.raw_text().len(),
+                real.chars().count() * PASSWORD_MASK_CHAR_LEN
+            );
+        } else {
+            delete_op(&mut driver);
         }
     }
 
@@ -238,17 +452,16 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        let mut driver = self.editor.driver(font_ctx, layout_ctx);
         match event.key {
             Key::Named(NamedKey::Enter) if self.is_multiline => {
-                driver.insert_or_replace_selection("\n")
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\n")
             }
             Key::Character(c) if c == "\n" && self.is_multiline => {
-                driver.insert_or_replace_selection("\n")
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\n")
             }
             Key::Named(NamedKey::Enter) => return Some(GeneratedTextInputEvent::Submit),
             Key::Character(c) if c == "\n" => return Some(GeneratedTextInputEvent::Submit),
-            Key::Character(c) => driver.insert_or_replace_selection(&c),
+            Key::Character(c) => self.insert_or_replace_selection(font_ctx, layout_ctx, &c),
             _ => return None,
         }
         Some(GeneratedTextInputEvent::Input)
@@ -272,23 +485,28 @@ impl TextInputData {
         let shift = mods.contains(Modifiers::SHIFT);
         let action_mod = mods.contains(ACTION_MOD);
 
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
         match event.key {
             Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
                 match c.to_lowercase().as_str() {
                     // Copying leaves the value as it was: no `input` event.
+                    // Disallowed on masked (password) inputs.
                     "c" => {
-                        if let Some(text) = driver.editor.selected_text() {
-                            let _ = shell_provider.set_clipboard_text(text.to_owned());
+                        if !self.is_masked() {
+                            if let Some(text) = self.editor.selected_text() {
+                                let _ = shell_provider.set_clipboard_text(text.to_owned());
+                            }
                         }
                         return None;
                     }
                     // A cut is an edit only when it removed something.
+                    // Disallowed on masked (password) inputs.
                     "x" => {
-                        let text = driver.editor.selected_text()?;
-                        let _ = shell_provider.set_clipboard_text(text.to_owned());
-                        driver.delete_selection()
+                        if self.is_masked() {
+                            return None;
+                        }
+                        let text = self.editor.selected_text()?.to_owned();
+                        let _ = shell_provider.set_clipboard_text(text);
+                        self.apply_delete(font_ctx, layout_ctx, |driver| driver.delete_selection());
                     }
                     "v" => {
                         let _ = shell_provider.request_clipboard_text();
@@ -299,6 +517,35 @@ impl TextInputData {
 
                 return Some(GeneratedTextInputEvent::Input);
             }
+            Key::Named(NamedKey::Delete) => {
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if action_mod {
+                        driver.delete_word()
+                    } else {
+                        driver.delete()
+                    }
+                });
+                return Some(GeneratedTextInputEvent::Input);
+            }
+
+            // On macOS this is handled by the apple standard keybindings
+            #[cfg(not(target_os = "macos"))]
+            Key::Named(NamedKey::Backspace) => {
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if action_mod {
+                        driver.backdelete_word()
+                    } else {
+                        driver.backdelete()
+                    }
+                });
+                return Some(GeneratedTextInputEvent::Input);
+            }
+            _ => {}
+        }
+
+        let editor = &mut self.editor;
+        let mut driver = editor.driver(font_ctx, layout_ctx);
+        match event.key {
             Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
                 if shift {
                     driver.collapse_selection()
@@ -379,25 +626,6 @@ impl TextInputData {
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
-            Key::Named(NamedKey::Delete) => {
-                if action_mod {
-                    driver.delete_word()
-                } else {
-                    driver.delete()
-                }
-                return Some(GeneratedTextInputEvent::Input);
-            }
-
-            // On macOS this is handled by the apple standard keybindings
-            #[cfg(not(target_os = "macos"))]
-            Key::Named(NamedKey::Backspace) => {
-                if action_mod {
-                    driver.backdelete_word()
-                } else {
-                    driver.backdelete()
-                }
-                return Some(GeneratedTextInputEvent::Input);
-            }
 
             _ => {}
         };
@@ -412,31 +640,29 @@ impl TextInputData {
         shell_provider: &dyn ShellProvider,
         command: &str,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
         let is_multiline = self.is_multiline;
 
         match command {
             // Inserting Content
 
             // Inserts a backtab character.
-            "insertBacktab:" => {}
+            "insertBacktab:" => return None,
             // Inserts a container break, such as a new page break.
-            "insertContainerBreak:" => {}
+            "insertContainerBreak:" => return None,
             // Inserts a double quotation mark without substituting a curly quotation mark.
             "insertDoubleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("\"");
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\"");
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a line break character.
             "insertLineBreak:" => {
-                driver.insert_or_replace_selection("\n");
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\n");
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a newline character.
             "insertNewline:" => {
                 if is_multiline {
-                    driver.insert_or_replace_selection("\n");
+                    self.insert_or_replace_selection(font_ctx, layout_ctx, "\n");
                     return Some(GeneratedTextInputEvent::Input);
                 } else {
                     return Some(GeneratedTextInputEvent::Submit);
@@ -444,88 +670,106 @@ impl TextInputData {
             }
             // Inserts a newline character without invoking the field editor’s normal handling to end editing.
             "insertNewlineIgnoringFieldEditor:" => {
-                driver.insert_or_replace_selection("\n");
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\n");
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a paragraph separator.
             "insertParagraphSeparator:" => {
-                driver.insert_or_replace_selection("\n");
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "\n");
                 return Some(GeneratedTextInputEvent::Input);
             }
             "insertSingleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("'");
+                self.insert_or_replace_selection(font_ctx, layout_ctx, "'");
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Inserts a tab character.
             "insertTab:" | "insertTabIgnoringFieldEditor:" => {
                 // Ignore for now seeing as parley has poor support for laying out tabs
+                return None;
             }
             // Inserts the text you specify.
-            "insertText:" => {}
+            "insertText:" => return None,
 
             // Deleting Content
 
             // Deletes content moving backward from the current insertion point.
             // TODO: handle deleteBackwardByDecomposingPreviousCharacter separately
             "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => {
-                driver.backdelete();
+                self.apply_delete(font_ctx, layout_ctx, |driver| driver.backdelete());
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteForward:" => {
-                driver.delete();
+                self.apply_delete(font_ctx, layout_ctx, |driver| driver.delete());
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the beginning of the current line.
             "deleteToBeginningOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_start();
-                }
-                driver.delete_selection();
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if driver.editor.raw_selection().is_collapsed() {
+                        driver.select_to_line_start();
+                    }
+                    driver.delete_selection();
+                });
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the beginning of the current paragraph.
             "deleteToEndOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_end();
-                }
-                driver.delete_selection();
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if driver.editor.raw_selection().is_collapsed() {
+                        driver.select_to_line_end();
+                    }
+                    driver.delete_selection();
+                });
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteToBeginningOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_start();
-                }
-                driver.delete_selection();
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if driver.editor.raw_selection().is_collapsed() {
+                        driver.select_to_hard_line_start();
+                    }
+                    driver.delete_selection();
+                });
                 return Some(GeneratedTextInputEvent::Input);
             }
 
             // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_end();
-                }
-                driver.delete_selection();
+                self.apply_delete(font_ctx, layout_ctx, |driver| {
+                    if driver.editor.raw_selection().is_collapsed() {
+                        driver.select_to_hard_line_end();
+                    }
+                    driver.delete_selection();
+                });
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes content from the insertion point to the end of the current paragraph.
             "deleteWordBackward:" => {
-                driver.backdelete_word();
+                self.apply_delete(font_ctx, layout_ctx, |driver| driver.backdelete_word());
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes the word preceding the current insertion point.
             "deleteWordForward:" => {
-                driver.delete_word();
+                self.apply_delete(font_ctx, layout_ctx, |driver| driver.delete_word());
                 return Some(GeneratedTextInputEvent::Input);
             }
             // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
             "yank:" => {
-                if let Some(text) = driver.editor.selected_text() {
-                    let _ = shell_provider.set_clipboard_text(text.to_owned());
-                    driver.delete_selection();
-                    return Some(GeneratedTextInputEvent::Input);
+                if !self.is_masked() {
+                    if let Some(text) = self.editor.selected_text().map(str::to_owned) {
+                        let _ = shell_provider.set_clipboard_text(text);
+                        self.apply_delete(font_ctx, layout_ctx, |driver| driver.delete_selection());
+                        return Some(GeneratedTextInputEvent::Input);
+                    }
                 }
+                return None;
             }
+            _ => {}
+        }
 
+        let editor = &mut self.editor;
+        let mut driver = editor.driver(font_ctx, layout_ctx);
+
+        match command {
             // Moving the Insertion Pointer
 
             // Moves the insertion pointer backward in the current content.
@@ -802,28 +1046,46 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
-
         match event {
             BlitzImeEvent::Enabled => {
                 // Do nothing
                 None
             }
             BlitzImeEvent::Disabled => {
-                driver.clear_compose();
+                self.editor.driver(font_ctx, layout_ctx).clear_compose();
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
             BlitzImeEvent::Commit(text) => {
-                driver.clear_compose();
-                driver.insert_or_replace_selection(&text);
+                self.editor.driver(font_ctx, layout_ctx).clear_compose();
+                self.insert_or_replace_selection(font_ctx, layout_ctx, &text);
                 Some(GeneratedTextInputEvent::Input)
             }
             BlitzImeEvent::Preedit(text, cursor) => {
                 if text.is_empty() {
-                    driver.clear_compose();
+                    self.editor.driver(font_ctx, layout_ctx).clear_compose();
+                } else if let Some(real) = &mut self.password_value {
+                    if self.editor.raw_compose().is_none()
+                        && !self.editor.raw_selection().is_collapsed()
+                    {
+                        let range = self.editor.raw_selection().text_range();
+                        let real_start = masked_byte_to_real_byte(real, range.start);
+                        let real_end = masked_byte_to_real_byte(real, range.end);
+                        real.replace_range(real_start..real_end, "");
+                    }
+                    let masked = mask_text(&text);
+                    let masked_cursor = cursor.map(|(start, end)| {
+                        (
+                            real_byte_to_masked_byte(&text, start),
+                            real_byte_to_masked_byte(&text, end),
+                        )
+                    });
+                    self.editor
+                        .driver(font_ctx, layout_ctx)
+                        .set_compose(&masked, masked_cursor);
                 } else {
-                    driver.set_compose(&text, cursor);
+                    self.editor
+                        .driver(font_ctx, layout_ctx)
+                        .set_compose(&text, cursor);
                 }
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
