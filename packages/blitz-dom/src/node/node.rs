@@ -1232,9 +1232,18 @@ impl Node {
             display_inside,
             DisplayInside::Table | DisplayInside::TableCell
         );
+        // `border-collapse` applies to tables: the table's own value sets the border model of
+        // its cells, whatever a cell declares or inherits from a row that declares it
+        let border_collapse = match display_inside {
+            DisplayInside::TableCell => self.table_ancestor().and_then(|table| {
+                let table_styles = table.primary_styles()?;
+                Some(table_styles.clone_border_collapse())
+            }),
+            _ => None,
+        }
+        .unwrap_or_else(|| styles.clone_border_collapse());
         let collapsed_borders = is_table_part
-            && styles.clone_border_collapse()
-                == style::computed_values::border_collapse::T::Collapse;
+            && border_collapse == style::computed_values::border_collapse::T::Collapse;
         let mut collapsed_border_spacing = None;
         let mut spans = None;
         match display_inside {
@@ -1753,6 +1762,20 @@ impl Node {
         }
 
         None
+    }
+
+    /// The table this table part is laid out by: its nearest layout ancestor that is one.
+    fn table_ancestor(&self) -> Option<&Node> {
+        let mut node = self;
+        loop {
+            node = self.tree().get(node.layout_parent.get()?)?;
+            let is_table = node
+                .primary_styles()
+                .is_some_and(|styles| styles.clone_display().inside() == DisplayInside::Table);
+            if is_table {
+                return Some(node);
+            }
+        }
     }
 
     /// Find the inline root ancestor of this node (or self if this is an inline root).
