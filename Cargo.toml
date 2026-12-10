@@ -140,6 +140,7 @@ svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
 winit = { version = "=0.31.0-beta.5" }
+winit-core = { version = "=0.31.0-beta.5" }
 accesskit = "0.25"
 rfd = { version = "0.17.1", default-features = false }
 keyboard-types = "0.8"

@@ -11,8 +11,8 @@ use blitz_traits::events::{
 };
 use blitz_traits::time::Timestamp;
 use keyboard_types::Modifiers;
-use winit::data_transfer::{DataTransfer, DataTransferId, TransferType, TypeHint, TypedData};
-use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, DndAction};
+use winit_core::data_transfer::{DataTransfer, DataTransferId, TransferType, TypeHint, TypedData};
+use winit_core::event_loop::{ActiveEventLoop, AsyncRequestSerial, DndAction};
 
 /// A drag from another application that is over the window
 pub(crate) struct IncomingDrag {

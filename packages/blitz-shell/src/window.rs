@@ -17,17 +17,17 @@ use blitz_traits::events::{
 use blitz_traits::shell::Viewport;
 use blitz_traits::time::Timestamp;
 use winit::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
-use winit::keyboard::PhysicalKey;
+use winit_core::keyboard::PhysicalKey;
 
 use atomic_refcell::AtomicRefCell;
 use std::any::Any;
 use std::sync::Arc;
 use std::task::Waker;
 use web_time::Instant;
-use winit::event::{ButtonSource, ElementState, MouseButton, PointerKind};
-use winit::event_loop::{ActiveEventLoop, DndAction};
-use winit::window::{Theme, WindowAttributes, WindowId};
-use winit::{event::Modifiers, event::WindowEvent, keyboard::KeyCode, window::Window};
+use winit_core::event::{ButtonSource, ElementState, MouseButton, PointerKind};
+use winit_core::event_loop::{ActiveEventLoop, DndAction};
+use winit_core::window::{Theme, WindowAttributes, WindowId};
+use winit_core::{event::Modifiers, event::WindowEvent, keyboard::KeyCode, window::Window};
 
 #[cfg(feature = "accessibility")]
 use crate::accessibility::AccessibilityState;
@@ -936,8 +936,8 @@ impl<Rend: WindowRenderer> View<Rend> {
             }
             WindowEvent::MouseWheel { delta, phase, source, .. } => {
                 let blitz_delta = match delta {
-                    winit::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
-                    winit::event::MouseScrollDelta::PixelDelta(pos) => BlitzWheelDelta::Pixels(pos.x, pos.y),
+                    winit_core::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
+                    winit_core::event::MouseScrollDelta::PixelDelta(pos) => BlitzWheelDelta::Pixels(pos.x, pos.y),
                     _ =>  {
                         #[cfg(feature = "tracing")]
                         tracing::error!("unsupported MouseScrollDelta variant: {delta:?}");
@@ -948,15 +948,15 @@ impl<Rend: WindowRenderer> View<Rend> {
                 let event = BlitzWheelEvent {
                     delta: blitz_delta,
                     phase: match phase {
-                        winit::event::TouchPhase::Started => BlitzWheelPhase::Started,
-                        winit::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
-                        winit::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
-                        winit::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
+                        winit_core::event::TouchPhase::Started => BlitzWheelPhase::Started,
+                        winit_core::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
+                        winit_core::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
+                        winit_core::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
                     },
                     source: match source {
-                        winit::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
-                        winit::event::ScrollSource::Finger => BlitzWheelSource::Finger,
-                        winit::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
+                        winit_core::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
+                        winit_core::event::ScrollSource::Finger => BlitzWheelSource::Finger,
+                        winit_core::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
                         _ => BlitzWheelSource::Unknown,
                     },
                     coords: self.pointer_coords(self.pointer_pos),

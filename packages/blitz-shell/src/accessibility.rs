@@ -3,9 +3,9 @@ use accesskit::Rect;
 use accesskit_xplat::{Adapter, EventHandler, WindowEvent as AccessKitEvent};
 use blitz_dom::BaseDocument;
 use std::sync::Arc;
-use winit::{
+use winit::raw_window_handle::HasWindowHandle;
+use winit_core::{
     event::WindowEvent,
-    raw_window_handle::HasWindowHandle,
     window::{Window, WindowId},
 };
 

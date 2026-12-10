@@ -42,11 +42,12 @@ pub use crate::net::DataUriNetProvider;
 use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
 use std::sync::Arc;
-use winit::cursor::{Cursor, CursorIcon};
 use winit::dpi::{LogicalPosition, LogicalSize};
-pub use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
-pub use winit::window::Window;
-use winit::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
+pub use winit::event_loop::EventLoop;
+use winit_core::cursor::{Cursor, CursorIcon};
+pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};
+pub use winit_core::window::Window;
+use winit_core::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
 
 #[derive(Default)]
 pub struct Config {
