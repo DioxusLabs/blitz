@@ -110,7 +110,7 @@ fn launch_internal(
     mut application: BlitzApplication<WindowRenderer>,
     net_provider: Arc<dyn NetProvider>,
 ) {
-    let doc = HtmlDocument::from_html(
+    let doc = HtmlDocument::from_markup(
         html,
         DocumentConfig {
             base_url: cfg.base_url,
