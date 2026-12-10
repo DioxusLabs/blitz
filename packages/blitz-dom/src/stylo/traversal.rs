@@ -24,7 +24,7 @@ use style::{
     traversal_flags::TraversalFlags,
 };
 
-use super::animations::advance_animations;
+use super::animations::AnimationDriver;
 use super::dom::BlitzNode;
 
 /// Serialises `Parallel` style traversals across documents. Stylo's per-worker
@@ -50,8 +50,8 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
-        let animation_frame =
-            advance_animations(&self.animations, &mut self.nodes, now, self.frame_time);
+        let mut animation_driver = AnimationDriver::new(now, self.frame_time);
+        animation_driver.advance(&self.animations, &mut self.nodes);
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
@@ -105,8 +105,7 @@ impl crate::document::BaseDocument {
         }
         self.snapshots.clear();
 
-        let events = self.finish_animations(now, animation_frame);
-        for event in events {
+        for event in animation_driver.finish(self) {
             self.pending_events.push(event);
         }
         let sets = self.animations.sets.read();

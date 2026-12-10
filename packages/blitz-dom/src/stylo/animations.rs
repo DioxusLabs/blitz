@@ -21,9 +21,13 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 
 use crate::{BaseDocument, NodeTree};
 
-/// What [`advance_animations`] hands over to [`BaseDocument::finish_animations`]
-#[derive(Default)]
-pub(super) struct AnimationFrame {
+/// Runs a frame of a document's CSS animations and transitions, in two steps either side of
+/// the style traversal: [`advance`](Self::advance), then [`finish`](Self::finish).
+pub(super) struct AnimationDriver {
+    /// The time of the frame on the animation timeline, in seconds
+    now: f64,
+    /// The time of the frame, for its events
+    timestamp: Timestamp,
     /// The events of this frame so far
     events: Vec<DomEvent>,
     /// The number of animations each set has before the traversal. Stylo marks animations
@@ -31,127 +35,129 @@ pub(super) struct AnimationFrame {
     animation_counts: HashMap<AnimationSetKey, usize>,
 }
 
-/// Run before the style traversal: mark actively animating nodes as dirty, and advance the
-/// state of their animations and transitions, collecting the events for the changes.
-pub(super) fn advance_animations(
-    animations: &DocumentAnimationSet,
-    nodes: &mut NodeTree,
-    now: f64,
-    timestamp: Timestamp,
-) -> AnimationFrame {
-    let AnimationFrame {
-        mut events,
-        mut animation_counts,
-    } = AnimationFrame::default();
-    let mut sets = animations.sets.write();
-    for (key, set) in sets.iter_mut() {
-        let node_id = NodeId::from_u64(key.node.id() as u64);
+impl AnimationDriver {
+    pub(super) fn new(now: f64, timestamp: Timestamp) -> Self {
+        Self {
+            now,
+            timestamp,
+            events: Vec::new(),
+            animation_counts: HashMap::new(),
+        }
+    }
 
-        // Drop animations belonging to nodes that are no longer in the
-        // document. A removed element is never restyled, so it would never
-        // get a chance to cancel its own animations; an infinite animation
-        // would then keep `has_active_animations` set forever and force a
-        // redraw every frame. Emptying the set here lets the `retain` below
-        // discard it so the flag can clear on this same pass.
-        let in_document = nodes
-            .get(node_id)
-            .is_some_and(|node| node.flags.is_in_document());
-        if !in_document {
-            // Removing an element cancels its animations and transitions
-            let mut set_events = SetEvents::new(key, timestamp, &mut events);
-            for animation in &set.animations {
-                if !matches!(
-                    animation.state,
-                    AnimationState::Finished | AnimationState::Canceled
-                ) {
-                    set_events.animation_cancel(animation, now);
-                }
-            }
-            for transition in &set.transitions {
-                if !transition.is_new
-                    && !matches!(
-                        transition.state,
+    /// Run before the style traversal: mark actively animating nodes as dirty, and advance the
+    /// state of their animations and transitions, collecting the events for the changes.
+    pub(super) fn advance(&mut self, animations: &DocumentAnimationSet, nodes: &mut NodeTree) {
+        let Self {
+            now,
+            timestamp,
+            events,
+            animation_counts,
+        } = self;
+        let (now, timestamp) = (*now, *timestamp);
+        let mut sets = animations.sets.write();
+        for (key, set) in sets.iter_mut() {
+            let node_id = NodeId::from_u64(key.node.id() as u64);
+
+            // Drop animations belonging to nodes that are no longer in the
+            // document. A removed element is never restyled, so it would never
+            // get a chance to cancel its own animations; an infinite animation
+            // would then keep `has_active_animations` set forever and force a
+            // redraw every frame. Emptying the set here lets the `retain` below
+            // discard it so the flag can clear on this same pass.
+            let in_document = nodes
+                .get(node_id)
+                .is_some_and(|node| node.flags.is_in_document());
+            if !in_document {
+                // Removing an element cancels its animations and transitions
+                let mut set_events = SetEvents::new(key, timestamp, events);
+                for animation in &set.animations {
+                    if !matches!(
+                        animation.state,
                         AnimationState::Finished | AnimationState::Canceled
-                    )
-                {
-                    set_events.transition_cancel(transition, now);
+                    ) {
+                        set_events.animation_cancel(animation, now);
+                    }
+                }
+                for transition in &set.transitions {
+                    if !transition.is_new
+                        && !matches!(
+                            transition.state,
+                            AnimationState::Finished | AnimationState::Canceled
+                        )
+                    {
+                        set_events.transition_cancel(transition, now);
+                    }
+                }
+                set.animations.clear();
+                set.transitions.clear();
+                continue;
+            }
+
+            // Finished `animation-fill-mode: forwards` animations stay in the set
+            // but their values no longer change, so they don't need restyling.
+            if set.needs_animation_ticks() {
+                nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+            }
+
+            if !set.animations.is_empty() {
+                animation_counts.insert(key.clone(), set.animations.len());
+            }
+
+            let mut set_events = SetEvents::new(key, timestamp, events);
+
+            for animation in set.animations.iter_mut() {
+                // Stylo doesn't use the start time of a paused animation. Keep it at what it
+                // would be if the animation was running, so that it is still meaningful if
+                // the animation is canceled (which loses how far through it was paused).
+                if let AnimationState::Paused(progress) = animation.state {
+                    animation.started_at = now - progress * animation.duration;
+                }
+
+                if animation.state == AnimationState::Pending && animation.started_at <= now {
+                    animation.state = AnimationState::Running;
+                    set_events.animation_start(animation);
+                }
+
+                // More than one iteration may have passed since the last frame
+                let mut iterated = false;
+                while animation.iterate_if_necessary(now) {
+                    iterated = true;
+                }
+
+                if animation.state == AnimationState::Running && animation.has_ended(now) {
+                    animation.state = AnimationState::Finished;
+                    set_events.animation_end(animation);
+                } else if iterated {
+                    set_events.animation_iteration(animation);
                 }
             }
-            set.animations.clear();
-            set.transitions.clear();
-            continue;
-        }
 
-        // Finished `animation-fill-mode: forwards` animations stay in the set
-        // but their values no longer change, so they don't need restyling.
-        if set.needs_animation_ticks() {
-            nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
-        }
-
-        if !set.animations.is_empty() {
-            animation_counts.insert(key.clone(), set.animations.len());
-        }
-
-        let mut set_events = SetEvents::new(key, timestamp, &mut events);
-
-        for animation in set.animations.iter_mut() {
-            // Stylo doesn't use the start time of a paused animation. Keep it at what it
-            // would be if the animation was running, so that it is still meaningful if
-            // the animation is canceled (which loses how far through it was paused).
-            if let AnimationState::Paused(progress) = animation.state {
-                animation.started_at = now - progress * animation.duration;
-            }
-
-            if animation.state == AnimationState::Pending && animation.started_at <= now {
-                animation.state = AnimationState::Running;
-                set_events.animation_start(animation);
-            }
-
-            // More than one iteration may have passed since the last frame
-            let mut iterated = false;
-            while animation.iterate_if_necessary(now) {
-                iterated = true;
-            }
-
-            if animation.state == AnimationState::Running && animation.has_ended(now) {
-                animation.state = AnimationState::Finished;
-                set_events.animation_end(animation);
-            } else if iterated {
-                set_events.animation_iteration(animation);
-            }
-        }
-
-        for transition in set.transitions.iter_mut() {
-            if transition.state == AnimationState::Pending && transition.start_time <= now {
-                transition.state = AnimationState::Running;
-                set_events.transition_start(transition);
-            }
-            if transition.state == AnimationState::Running && transition.has_ended(now) {
-                transition.state = AnimationState::Finished;
-                set_events.transition_end(transition);
+            for transition in set.transitions.iter_mut() {
+                if transition.state == AnimationState::Pending && transition.start_time <= now {
+                    transition.state = AnimationState::Running;
+                    set_events.transition_start(transition);
+                }
+                if transition.state == AnimationState::Running && transition.has_ended(now) {
+                    transition.state = AnimationState::Finished;
+                    set_events.transition_end(transition);
+                }
             }
         }
     }
-    drop(sets);
 
-    AnimationFrame {
-        events,
-        animation_counts,
-    }
-}
-
-impl BaseDocument {
     /// Run after the style traversal: collect the events for the animations and
     /// transitions which the traversal canceled or created (those created with no delay
     /// start in this same frame), drop the sets which are done with, and return the
     /// frame's events in the order they are to be dispatched in.
-    pub(super) fn finish_animations(&self, now: f64, frame: AnimationFrame) -> Vec<DomEvent> {
-        let AnimationFrame {
+    pub(super) fn finish(self, document: &BaseDocument) -> Vec<DomEvent> {
+        let Self {
+            now,
+            timestamp,
             mut events,
             animation_counts,
-        } = frame;
-        let timestamp = self.frame_time();
-        let mut sets = self.animations.sets.write();
+        } = self;
+        let mut sets = document.animations.sets.write();
         for (key, set) in sets.iter_mut() {
             let mut set_events = SetEvents::new(key, timestamp, &mut events);
 
@@ -211,7 +217,11 @@ impl BaseDocument {
                 continue;
             }
             let node_id = NodeId::from_u64(node.id() as u64);
-            if let Some(data) = self.nodes.get(node_id).and_then(|node| node.element_data()) {
+            if let Some(data) = document
+                .nodes
+                .get(node_id)
+                .and_then(|node| node.element_data())
+            {
                 data.may_have_animations.store(false, Ordering::Relaxed);
             }
         }
@@ -222,12 +232,12 @@ impl BaseDocument {
         // and go first. The sort keeps each animation's own events in the order they happened.
         if events.len() > 1 {
             let in_document = |node_id: NodeId| {
-                let node = self.nodes.get(node_id);
+                let node = document.nodes.get(node_id);
                 node.is_some_and(|node| node.flags.is_in_document())
             };
             events.sort_by(|a, b| {
                 match (in_document(a.target), in_document(b.target)) {
-                    (true, true) => self.compare_document_order(a.target, b.target),
+                    (true, true) => document.compare_document_order(a.target, b.target),
                     (a_in_document, b_in_document) => a_in_document.cmp(&b_in_document),
                 }
                 .then_with(|| pseudo_element_order(&a.data).cmp(&pseudo_element_order(&b.data)))
