@@ -41,7 +41,7 @@ impl HtmlParserProvider for HtmlProvider {
         html: &str,
         config: blitz_dom::DocumentConfig,
     ) -> Box<dyn blitz_dom::Document> {
-        Box::new(crate::HtmlDocument::from_html(html, config))
+        Box::new(crate::HtmlDocument::from_markup(html, config))
     }
 }
 

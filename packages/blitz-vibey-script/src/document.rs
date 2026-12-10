@@ -48,19 +48,41 @@ pub struct ScriptDocument {
 }
 
 impl ScriptDocument {
-    /// Parse HTML into a [`ScriptDocument`].
+    /// Parse HTML into a [`ScriptDocument`], without sniffing for XML/XHTML.
     ///
     /// Note: this does *not* execute any scripts yet. Call
     /// [`execute_scripts`](Self::execute_scripts) to do so (or rely on the
     /// first `poll` doing it automatically).
-    pub fn from_html(html: &str, mut config: DocumentConfig) -> Self {
+    pub fn from_html(html: &str, config: DocumentConfig) -> Self {
+        Self::parse_with(html, config, DocumentHtmlParser::parse_into_mutator)
+    }
+
+    /// Parse HTML or XML (XHTML) into a [`ScriptDocument`], sniffing the content to
+    /// decide between HTML and XML parsing.
+    ///
+    /// Note: this does *not* execute any scripts yet. Call
+    /// [`execute_scripts`](Self::execute_scripts) to do so (or rely on the
+    /// first `poll` doing it automatically).
+    pub fn from_markup(markup: &str, config: DocumentConfig) -> Self {
+        Self::parse_with(
+            markup,
+            config,
+            DocumentHtmlParser::parse_markup_into_mutator,
+        )
+    }
+
+    fn parse_with(
+        content: &str,
+        mut config: DocumentConfig,
+        parse: impl for<'a, 'd> Fn(&'a mut blitz_dom::DocumentMutator<'d>, &str),
+    ) -> Self {
         if config.html_parser_provider.is_none() {
             config.html_parser_provider = Some(Arc::new(HtmlProvider));
         }
 
         let mut doc = BaseDocument::new(config);
         let mut mutr = doc.mutate();
-        DocumentHtmlParser::parse_into_mutator(&mut mutr, html);
+        parse(&mut mutr, content);
         drop(mutr);
 
         Self::from_base_document(doc)
