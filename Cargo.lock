@@ -1103,8 +1103,10 @@ dependencies = [
  "blitz-traits",
  "blitz-vibey-cdp-server",
  "data-url",
+ "dpi",
  "futures-util",
  "keyboard-types",
+ "raw-window-handle",
  "rfd",
  "tracing",
  "url",
@@ -1113,6 +1115,7 @@ dependencies = [
  "web-time",
  "webbrowser",
  "winit",
+ "winit-core",
 ]
 
 [[package]]

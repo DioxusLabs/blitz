@@ -4,18 +4,18 @@ use anyrender::WindowRenderer;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use web_time::Instant;
-use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::window::WindowId;
+use winit_core::application::ApplicationHandler;
+use winit_core::event::WindowEvent;
+use winit_core::event_loop::{ActiveEventLoop, ControlFlow};
+use winit_core::window::WindowId;
 
-use winit::{
+use winit_core::{
     data_transfer::{DataTransferSendBuilder, TypeHint},
     event_loop::AsyncRequestSerial,
 };
 
 #[cfg(target_os = "macos")]
-use winit::platform::macos::ApplicationHandlerExtMacOS;
+use winit_core::application::macos::ApplicationHandlerExtMacOS;
 
 use crate::{View, WindowConfig};
 

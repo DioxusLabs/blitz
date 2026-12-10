@@ -14,6 +14,7 @@ default = ["accessibility", "file-dialog"]
 accessibility = [
     "dep:accesskit",
     "dep:accesskit_xplat",
+    "dep:raw-window-handle",
     "blitz-dom/accessibility",
 ]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
@@ -40,6 +41,9 @@ anyrender = { workspace = true }
 
 # Windowing & Input
 winit = { workspace = true }
+winit-core = { workspace = true }
+dpi = { workspace = true }
+raw-window-handle = { workspace = true, optional = true }
 keyboard-types = { workspace = true }
 accesskit = { workspace = true, optional = true }
 accesskit_xplat = { workspace = true, optional = true }
