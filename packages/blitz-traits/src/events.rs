@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use bitflags::bitflags;
-use keyboard_types::{Code, Key, Location, Modifiers};
+use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use smol_str::SmolStr;
 
 use crate::NodeId;
@@ -1066,6 +1066,83 @@ pub struct BlitzKeyEvent {
     pub is_composing: bool,
     pub state: KeyState,
     pub text: Option<SmolStr>,
+}
+
+impl BlitzKeyEvent {
+    /// Whether a `keydown` with this data is followed by a `keypress` event: the key is
+    /// Enter, or it produces a character and is not part of a shortcut or a composition
+    pub fn generates_keypress(&self) -> bool {
+        if !self.state.is_pressed() || self.is_composing {
+            return false;
+        }
+        match &self.key {
+            Key::Named(NamedKey::Enter) => true,
+            Key::Character(_) => !self
+                .modifiers
+                .intersects(Modifiers::CONTROL | Modifiers::META),
+            _ => false,
+        }
+    }
+
+    /// The legacy `charCode` of a `keypress` event with this data
+    pub fn char_code(&self) -> u32 {
+        match &self.key {
+            Key::Named(NamedKey::Enter) => 13,
+            Key::Character(c) => match c.chars().next() {
+                Some('\n') => 13,
+                Some(c) => c as u32,
+                None => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    /// The legacy `keyCode` of a `keydown` or `keyup` event with this data, or 0 for a
+    /// key that has none
+    pub fn key_code(&self) -> u32 {
+        match &self.key {
+            Key::Character(c) => match c.chars().next() {
+                Some(c) if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
+                Some(' ') => 32,
+                Some('\n') => 13,
+                _ => 0,
+            },
+            Key::Named(key) => match key {
+                NamedKey::Backspace => 8,
+                NamedKey::Tab => 9,
+                NamedKey::Enter => 13,
+                NamedKey::Shift => 16,
+                NamedKey::Control => 17,
+                NamedKey::Alt => 18,
+                NamedKey::CapsLock => 20,
+                NamedKey::Escape => 27,
+                NamedKey::PageUp => 33,
+                NamedKey::PageDown => 34,
+                NamedKey::End => 35,
+                NamedKey::Home => 36,
+                NamedKey::ArrowLeft => 37,
+                NamedKey::ArrowUp => 38,
+                NamedKey::ArrowRight => 39,
+                NamedKey::ArrowDown => 40,
+                NamedKey::Insert => 45,
+                NamedKey::Delete => 46,
+                NamedKey::Meta => 91,
+                NamedKey::F1 => 112,
+                NamedKey::F2 => 113,
+                NamedKey::F3 => 114,
+                NamedKey::F4 => 115,
+                NamedKey::F5 => 116,
+                NamedKey::F6 => 117,
+                NamedKey::F7 => 118,
+                NamedKey::F8 => 119,
+                NamedKey::F9 => 120,
+                NamedKey::F10 => 121,
+                NamedKey::F11 => 122,
+                NamedKey::F12 => 123,
+                _ => 0,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
