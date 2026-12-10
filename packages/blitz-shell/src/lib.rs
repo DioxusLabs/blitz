@@ -12,7 +12,6 @@ mod application;
 mod convert_events;
 mod dnd;
 mod event;
-mod net;
 mod window;
 
 #[cfg(feature = "accessibility")]
@@ -23,9 +22,6 @@ mod devtools;
 pub use crate::application::BlitzApplication;
 pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
 pub use crate::window::{View, WindowConfig};
-
-#[cfg(feature = "data-uri")]
-pub use crate::net::DataUriNetProvider;
 
 #[cfg(all(
     feature = "file-dialog",
