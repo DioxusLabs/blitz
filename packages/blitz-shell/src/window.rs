@@ -187,7 +187,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         // initial `surface_size()` is 0×0 — its ResizeObserver hasn't fired yet.
         // Resuming the renderer at 0×0 trips a wgpu swapchain-size-0 error, so
         // seed from the canvas element's CSS layout box (host-stylesheet result).
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "winit"))]
         if size.width == 0 || size.height == 0 {
             use winit::platform::web::WindowExtWeb;
             if let Some(canvas) = winit_window.canvas() {

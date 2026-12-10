@@ -10,11 +10,13 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["accessibility", "file-dialog"]
+default = ["winit", "accessibility", "file-dialog"]
+winit = ["dep:winit", "dep:android-activity"]
 accessibility = [
     "dep:accesskit",
     "dep:accesskit_xplat",
     "dep:raw-window-handle",
+    "dep:android-activity",
     "blitz-dom/accessibility",
 ]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
@@ -38,7 +40,7 @@ blitz-vibey-cdp-server = { workspace = true, optional = true }
 anyrender = { workspace = true }
 
 # Windowing & Input
-winit = { workspace = true }
+winit = { workspace = true, optional = true }
 winit-core = { workspace = true }
 dpi = { workspace = true }
 raw-window-handle = { workspace = true, optional = true }
@@ -61,7 +63,7 @@ web-sys = { workspace = true, features = ["HtmlCanvasElement", "Window"] }
 wasm-bindgen = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6.0" }
+android-activity = { version = "0.6.0", optional = true }
 
 [target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }
