@@ -48,6 +48,7 @@ mod hit_test_dropped_nodes;
 mod hoisted_child_removal;
 mod hover_dom_ancestors;
 mod html_parsing;
+mod image_request_accept;
 mod ime_preedit_underline;
 mod incremental_oracle;
 mod inline_bfc_padding;
