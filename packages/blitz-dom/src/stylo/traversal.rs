@@ -50,7 +50,8 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
-        let animation_frame = advance_animations(&self.animations, &mut self.nodes, now);
+        let animation_frame =
+            advance_animations(&self.animations, &mut self.nodes, now, self.frame_time);
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {

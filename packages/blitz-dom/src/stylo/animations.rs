@@ -11,24 +11,21 @@ use blitz_traits::events::{
     BlitzAnimationEvent, BlitzTransitionEvent, DomEvent, DomEventData, EventDispatchSource,
 };
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 use cssparser::ToCss;
 use style::animation::{
     Animation, AnimationSetKey, AnimationState, DocumentAnimationSet, KeyframesIterationState,
     Transition,
 };
 use style::invalidation::element::restyle_hints::RestyleHint;
-use style::selector_parser::PseudoElement;
 
 use crate::{BaseDocument, NodeTree};
 
 /// What [`advance_animations`] hands over to [`BaseDocument::finish_animations`]
 #[derive(Default)]
 pub(super) struct AnimationFrame {
-    /// The events of this frame, with the tree order of their animation's set among
-    /// those of the same element
-    events: Vec<(NodeId, u8, DomEventData)>,
-    /// Those of removed elements, which have no tree order
-    removed_events: Vec<(NodeId, u8, DomEventData)>,
+    /// The events of this frame so far
+    events: Vec<DomEvent>,
     /// The number of animations each set has before the traversal. Stylo marks animations
     /// it updates as new, so those it adds are told apart by coming after these.
     animation_counts: HashMap<AnimationSetKey, usize>,
@@ -40,10 +37,10 @@ pub(super) fn advance_animations(
     animations: &DocumentAnimationSet,
     nodes: &mut NodeTree,
     now: f64,
+    timestamp: Timestamp,
 ) -> AnimationFrame {
     let AnimationFrame {
         mut events,
-        mut removed_events,
         mut animation_counts,
     } = AnimationFrame::default();
     let mut sets = animations.sets.write();
@@ -61,7 +58,7 @@ pub(super) fn advance_animations(
             .is_some_and(|node| node.flags.is_in_document());
         if !in_document {
             // Removing an element cancels its animations and transitions
-            let mut set_events = SetEvents::new(key, &mut removed_events);
+            let mut set_events = SetEvents::new(key, timestamp, &mut events);
             for animation in &set.animations {
                 if !matches!(
                     animation.state,
@@ -95,7 +92,7 @@ pub(super) fn advance_animations(
             animation_counts.insert(key.clone(), set.animations.len());
         }
 
-        let mut set_events = SetEvents::new(key, &mut events);
+        let mut set_events = SetEvents::new(key, timestamp, &mut events);
 
         for animation in set.animations.iter_mut() {
             // Stylo doesn't use the start time of a paused animation. Keep it at what it
@@ -139,7 +136,6 @@ pub(super) fn advance_animations(
 
     AnimationFrame {
         events,
-        removed_events,
         animation_counts,
     }
 }
@@ -152,12 +148,12 @@ impl BaseDocument {
     pub(super) fn finish_animations(&self, now: f64, frame: AnimationFrame) -> Vec<DomEvent> {
         let AnimationFrame {
             mut events,
-            removed_events,
             animation_counts,
         } = frame;
+        let timestamp = self.frame_time();
         let mut sets = self.animations.sets.write();
         for (key, set) in sets.iter_mut() {
-            let mut set_events = SetEvents::new(key, &mut events);
+            let mut set_events = SetEvents::new(key, timestamp, &mut events);
 
             let old_animation_count = animation_counts.get(key).copied().unwrap_or(0);
             for (idx, animation) in set.animations.iter_mut().enumerate() {
@@ -222,22 +218,46 @@ impl BaseDocument {
         drop(sets);
 
         // Events are dispatched in the tree order of their targets, with those of an element
-        // before those of its pseudo-elements. The sort keeps each animation's own events in
-        // the order they happened.
+        // before those of its pseudo-elements. Those of removed elements have no tree order,
+        // and go first. The sort keeps each animation's own events in the order they happened.
         if events.len() > 1 {
-            events.sort_by(|(node_a, order_a, _), (node_b, order_b, _)| {
-                self.compare_document_order(*node_a, *node_b)
-                    .then(order_a.cmp(order_b))
+            let in_document = |node_id: NodeId| {
+                let node = self.nodes.get(node_id);
+                node.is_some_and(|node| node.flags.is_in_document())
+            };
+            events.sort_by(|a, b| {
+                match (in_document(a.target), in_document(b.target)) {
+                    (true, true) => self.compare_document_order(a.target, b.target),
+                    (a_in_document, b_in_document) => a_in_document.cmp(&b_in_document),
+                }
+                .then_with(|| pseudo_element_order(&a.data).cmp(&pseudo_element_order(&b.data)))
             });
         }
 
-        let timestamp = self.frame_time();
-        let source = EventDispatchSource::UserAgent;
-        removed_events
-            .into_iter()
-            .chain(events)
-            .map(|(node_id, _, data)| DomEvent::new(node_id, data, source, timestamp))
-            .collect()
+        events
+    }
+}
+
+/// Where an event sorts among those of the same element: those of the element itself, then
+/// those of its `::marker`, `::before` and `::after`
+fn pseudo_element_order(data: &DomEventData) -> u8 {
+    let pseudo_element = match data {
+        DomEventData::AnimationStart(event)
+        | DomEventData::AnimationIteration(event)
+        | DomEventData::AnimationEnd(event)
+        | DomEventData::AnimationCancel(event) => &event.pseudo_element,
+        DomEventData::TransitionRun(event)
+        | DomEventData::TransitionStart(event)
+        | DomEventData::TransitionEnd(event)
+        | DomEventData::TransitionCancel(event) => &event.pseudo_element,
+        _ => return 0,
+    };
+    match pseudo_element.as_str() {
+        "" => 0,
+        "::marker" => 1,
+        "::before" => 2,
+        "::after" => 3,
+        _ => 4,
     }
 }
 
@@ -246,23 +266,14 @@ struct SetEvents<'a> {
     /// The element the events are dispatched to: the originating element for a
     /// pseudo-element's set
     node_id: NodeId,
-    /// Where the set's events sort among those of the same element's other sets: the
-    /// element itself, then `::marker`, `::before` and `::after`
-    order: u8,
     /// The value of the events' `pseudoElement` attribute
     pseudo_element: String,
-    events: &'a mut Vec<(NodeId, u8, DomEventData)>,
+    timestamp: Timestamp,
+    events: &'a mut Vec<DomEvent>,
 }
 
 impl<'a> SetEvents<'a> {
-    fn new(key: &AnimationSetKey, events: &'a mut Vec<(NodeId, u8, DomEventData)>) -> Self {
-        let order = match key.pseudo_element {
-            None => 0,
-            Some(PseudoElement::Marker) => 1,
-            Some(PseudoElement::Before) => 2,
-            Some(PseudoElement::After) => 3,
-            Some(_) => 4,
-        };
+    fn new(key: &AnimationSetKey, timestamp: Timestamp, events: &'a mut Vec<DomEvent>) -> Self {
         let pseudo_element = key
             .pseudo_element
             .as_ref()
@@ -270,14 +281,16 @@ impl<'a> SetEvents<'a> {
             .unwrap_or_default();
         Self {
             node_id: NodeId::from_u64(key.node.id() as u64),
-            order,
             pseudo_element,
+            timestamp,
             events,
         }
     }
 
     fn push(&mut self, data: DomEventData) {
-        self.events.push((self.node_id, self.order, data));
+        let source = EventDispatchSource::UserAgent;
+        self.events
+            .push(DomEvent::new(self.node_id, data, source, self.timestamp));
     }
 
     fn animation_event(&self, animation: &Animation, elapsed: f64) -> BlitzAnimationEvent {
