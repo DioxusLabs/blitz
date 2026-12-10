@@ -16,6 +16,7 @@ members = [
     "packages/dioxus-native-dom",
     "packages/blitz-test-harness",
     "packages/parley_code_editor",
+    "packages/parley_web",
     "apps/browser",
     "apps/browser/persistence",
     "apps/readme",
@@ -32,25 +33,26 @@ exclude = ["sites"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0-beta.6"
+version = "0.3.0-beta.7"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/dioxuslabs/blitz"
 categories = ["gui"]
 edition = "2024"
-rust-version = "1.91.0"
+rust-version = "1.96.0"
 
 [workspace.dependencies]
 # Blitz dependencies(in-repo)
-blitz = { version = "=0.3.0-beta.6", path = "./packages/blitz" }
-blitz-dom = { version = "=0.3.0-beta.6", path = "./packages/blitz-dom", default-features = false }
-blitz-html = { version = "=0.3.0-beta.6", path = "./packages/blitz-html", default-features = false }
-blitz-net = { version = "=0.3.0-beta.6", path = "./packages/blitz-net", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.6", path = "./packages/blitz-paint", default-features = false }
-blitz-vibey-script = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-script", default-features = false }
-blitz-shell = { version = "=0.3.0-beta.6", path = "./packages/blitz-shell", default-features = false }
-blitz-vibey-cdp-server = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-cdp-server", default-features = false }
-blitz-traits = { version = "=0.3.0-beta.6", path = "./packages/blitz-traits", default-features = false }
-stylo_taffy = { version = "=0.3.0-beta.6", path = "./packages/stylo_taffy", default-features = false }
+blitz = { version = "=0.3.0-beta.7", path = "./packages/blitz" }
+blitz-dom = { version = "=0.3.0-beta.7", path = "./packages/blitz-dom", default-features = false }
+blitz-html = { version = "=0.3.0-beta.7", path = "./packages/blitz-html", default-features = false }
+blitz-net = { version = "=0.3.0-beta.7", path = "./packages/blitz-net", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", path = "./packages/blitz-paint", default-features = false }
+blitz-vibey-script = { version = "=0.3.0-beta.7", path = "./packages/blitz-vibey-script", default-features = false }
+blitz-shell = { version = "=0.3.0-beta.7", path = "./packages/blitz-shell", default-features = false }
+blitz-vibey-cdp-server = { version = "=0.3.0-beta.7", path = "./packages/blitz-vibey-cdp-server", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.7", path = "./packages/blitz-traits", default-features = false }
+stylo_taffy = { version = "=0.3.0-beta.7", path = "./packages/stylo_taffy", default-features = false }
+parley_web = { version = "0.1.0", path = "./packages/parley_web", default-features = false }
 dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
 dioxus-native-dom = { version = "0.7.0", path = "./packages/dioxus-native-dom", default-features = false }
 debug_timer = { version = "0.1.2", path = "./packages/debug_timer" }
@@ -59,11 +61,11 @@ browser-persistence = { path = "./apps/browser/persistence" }
 blitz-test-harness = { path = "./packages/blitz-test-harness" }
 
 # Servo dependencies
-style = { version = "0.24.0", package = "stylo" }
-style_traits = { version = "0.24.0", package = "stylo_traits" }
-style_atoms = { version = "0.24.0", package = "stylo_atoms" }
-style_config = { version = "0.24.0", package = "stylo_static_prefs" }
-style_dom = { version = "0.24.0", package = "stylo_dom" }
+style = { version = "0.25.0", package = "stylo" }
+style_traits = { version = "0.25.0", package = "stylo_traits" }
+style_atoms = { version = "0.25.0", package = "stylo_atoms" }
+style_config = { version = "0.25.0", package = "stylo_static_prefs" }
+style_dom = { version = "0.25.0", package = "stylo_dom" }
 selectors = { version = "0.43.0", package = "selectors" }
 cssparser = { version = "0.38.0" }
 
@@ -99,7 +101,7 @@ dioxus-cli-config = { version = "0.8.0-alpha.4" }
 dioxus-vdom-macro = { version = "0.8.0-alpha.4" }
 
 # Taffy + Parley + Fontations
-taffy = { version = "0.16.0", default-features = false, features = [
+taffy = { version = "0.16.1", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
@@ -109,21 +111,23 @@ taffy = { version = "0.16.0", default-features = false, features = [
     "calc",
     "detailed_layout_info",
 ] }
-parley = { version = "0.13", default-features = false, features = ["std"] }
-skrifa = { version = "0.49", default-features = false, features = [
+# The font value types shared by the text backends, from Parley's release
+parlance = { version = "0.1.2", default-features = false, features = ["std"] }
+parley = { version = "0.14", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = [
     "std",
 ] } # Should match parley and vello versions
 
 # AnyRender
-anyrender = "0.15.0"
-anyrender_serialize = "0.9.0"
-anyrender_skia = "0.13.0"
-anyrender_vello = "0.16.0"
-anyrender_vello_cpu = "0.19.0"
-anyrender_vello_gpu = "0.12.0"
-anyrender_svg = "0.16.0"
+anyrender = "0.16.0"
+anyrender_serialize = "0.10.0"
+anyrender_skia = "0.14.0"
+anyrender_vello = "0.17.0"
+anyrender_vello_cpu = "0.20.0"
+anyrender_vello_gpu = "0.13.0"
+anyrender_svg = { version = "0.17.0", default-features = false }
 wgpu_context = "0.11.0"
-anyrender_tiny_skia = "0.1.0"
+anyrender_tiny_skia = "0.2.0"
 
 # Linebender + Fontations + WGPU + SVG
 color = "0.3"
@@ -131,12 +135,11 @@ linebender_resource_handle = "0.1"
 peniko = "0.6.0"
 kurbo = "0.13.1"
 wgpu = "30"
-usvg = "0.50.0"
+usvg = { version = "0.51.0", default-features = false, features = ["text", "svgz"] }
 svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
-raw-window-handle = "0.6.0"
-winit = { version = "=0.31.0-beta.4" }
+winit = { version = "=0.31.0-beta.5" }
 accesskit = "0.25"
 rfd = { version = "0.17.1", default-features = false }
 keyboard-types = "0.8"
@@ -176,18 +179,17 @@ web-time = "1"
 console_error_panic_hook = "0.1"
 
 # JavaScript engine (Boa)
-boa_engine = "0.22"
-boa_runtime = "0.22"
-boa_gc = "0.22"
+# Temporary until upstream Boa supports ICU4X 2.4, which Parley 0.14 requires.
+boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
+boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
+boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
 
 # Other dependencies
-rustc-hash = "2.1.2"
 bytes = "1.7.1"
 slotmap = "1.0.7"
 tracing = "0.1.40"
 tracing-subscriber = "0.3"
 futures-util = "0.3.30"
-futures-intrusive = "0.5.0"
 pollster = "0.4"
 smol_str = "0.3"
 bitflags = "2.8.0"
@@ -202,6 +204,10 @@ icu_locale_core = { version = "2.3", default-features = false }
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 writeable = { version = "0.6", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
 
 [profile.profile]
 inherits = "release"
@@ -254,7 +260,7 @@ edition = "2024"
 description = "Top level crate for Blitz"
 license = "MIT OR Apache-2.0"
 keywords = ["dom", "ui", "gui", "react", "wasm"]
-rust-version = "1.91.0"
+rust-version = "1.96.0"
 publish = false
 
 [features]
@@ -296,8 +302,8 @@ color = { workspace = true }
 env_logger = "0.11"
 tracing-subscriber = "0.3"
 vello = "0.12"
-vello_cpu = "0.4"
-vello_gpu = "0.4"
+vello_cpu = "0.5"
+vello_gpu = "0.5"
 wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 
@@ -331,4 +337,3 @@ wgpu_context = { workspace = true }
 # [patch."https://github.com/linebender/parley"]
 # parley = { path = "../parley/parley" }
 # fontique = { path = "../parley/fontique" }
-

@@ -1,7 +1,9 @@
 //! Dioxus Native gives mouse, pen and each finger distinct pointer IDs.
 
 use blitz_test_harness::{Harness, pointer_event};
-use blitz_traits::events::{BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent};
+use blitz_traits::events::{
+    BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent, UiEventData,
+};
 use dioxus_core::prelude::*;
 
 fn app() -> Element {
@@ -35,7 +37,7 @@ fn mouse_pen_and_fingers_get_distinct_pointer_ids() {
             MouseEventButtons::from(MouseEventButton::Main),
             Default::default(),
         );
-        harness.dispatch(UiEvent::PointerDown(event));
+        harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(event)));
         harness.pump();
     }
     assert_eq!(

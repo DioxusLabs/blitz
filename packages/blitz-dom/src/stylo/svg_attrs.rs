@@ -21,11 +21,11 @@
 //! cascaded at the presentational-hint level: below any author CSS, as the
 //! spec requires.
 
+use super::author_parser_context;
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
-use style::parser::ParserContext;
 use style::properties::{PropertyDeclaration, PropertyId, SourcePropertyDeclaration};
-use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
+use style::stylesheets::{CssRuleType, UrlExtraData};
 use style::values::specified::svg::DProperty;
 use style::values::specified::svg_path::SVGPathData;
 use style_traits::ParsingMode;
@@ -62,17 +62,9 @@ pub(crate) fn svg_presentation_hint(
         _ => value,
     };
 
-    let mut context = ParserContext::new(
-        Origin::Author,
-        url_extra_data,
-        Some(CssRuleType::Style),
-        ParsingMode::ALLOW_UNITLESS_LENGTH,
-        QuirksMode::NoQuirks,
-        Default::default(),
-        None,
-        None,
-        Default::default(),
-    );
+    let mut context =
+        author_parser_context(url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
+    context.parsing_mode = ParsingMode::ALLOW_UNITLESS_LENGTH;
 
     let Ok(property_id) = PropertyId::parse(name, &context) else {
         return;

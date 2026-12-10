@@ -1,10 +1,12 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use blitz_dom::{DocGuard, DocGuardMut, Document, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::UiEvent;
 use blitz_traits::net::NetProvider;
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use dioxus_native_dom::DioxusDocument;
 use dioxus_vdom::{Element, VirtualDom};
 
@@ -88,7 +90,11 @@ impl Harness<DioxusDocument> {
 impl<D: Document> Harness<D> {
     /// Wrap an already-constructed document. Does not [`pump`](Self::pump).
     pub fn wrap(doc: D) -> Self {
-        Self { doc, time: 0.0 }
+        let time = {
+            let base = doc.inner();
+            (base.frame_time() - base.time_origin()).as_secs_f64()
+        };
+        Self { doc, time }
     }
 
     pub fn into_inner(self) -> D {
@@ -110,11 +116,16 @@ impl<D: Document> Harness<D> {
         self.time
     }
 
+    pub(crate) fn timestamp(&self) -> Timestamp {
+        self.base().time_origin() + Duration::from_secs_f64(self.time)
+    }
+
     /// Poll pending async work (e.g. the Dioxus VirtualDom) and resolve style/layout,
     /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
         self.doc.poll(None);
-        self.doc.resolve_and_settle(self.time, None);
+        let now = self.timestamp();
+        self.doc.resolve_and_settle(now, None);
     }
 
     /// Advance the animation clock by `dt_seconds` and [`pump`](Self::pump)

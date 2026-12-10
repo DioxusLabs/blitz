@@ -317,7 +317,7 @@ fn parse_and_resolve_document(
     };
 
     document.as_mut().set_viewport(ctx.viewport.clone());
-    document.as_mut().resolve(0.0);
+    document.as_mut().resolve_at_time_origin();
     pump_net_provider(ctx, document.as_mut());
 
     document.into()
@@ -330,7 +330,7 @@ pub fn pump_net_provider(ctx: &ThreadCtx, document: &mut BaseDocument) {
     let start = Instant::now();
     while ctx.net_provider.pending_item_count() > 0 {
         ctx.net_provider.for_each(|_| {});
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         if Instant::now().duration_since(start).as_millis() > 500 {
             ctx.net_provider.log_pending_items();
             panic!(
@@ -340,7 +340,7 @@ pub fn pump_net_provider(ctx: &ThreadCtx, document: &mut BaseDocument) {
         }
     }
 
-    document.resolve(0.0);
+    document.resolve_at_frame_time();
 }
 
 #[cfg(test)]

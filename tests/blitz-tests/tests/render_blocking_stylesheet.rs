@@ -10,7 +10,10 @@
 use blitz_dom::DocumentConfig;
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use style::properties::generated::longhands::visibility::computed_value::T as Visibility;
 
 /// A `NetProvider` which records requests so the test can deliver
@@ -51,7 +54,7 @@ fn failed_stylesheet_unblocks_rendering() {
     assert!(doc.has_pending_critical_resources());
     let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
     handler.error(url, "connection refused".to_string());
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(!doc.has_pending_critical_resources());
     let node = doc
         .get_node(doc.get_element_by_id("transitioned").unwrap())
@@ -81,7 +84,7 @@ fn empty_or_non_css_stylesheet_unblocks_rendering() {
         assert!(doc.has_pending_critical_resources());
         let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
         handler.bytes(url, Bytes::copy_from_slice(bytes));
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert!(!doc.has_pending_critical_resources());
         let node = doc
             .get_node(doc.get_element_by_id("transitioned").unwrap())
@@ -101,7 +104,7 @@ fn invalid_stylesheet_url_does_not_block_rendering() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(!doc.has_pending_critical_resources());
     assert!(net.requests.lock().unwrap().is_empty());
 }
@@ -126,13 +129,13 @@ fn transition_does_not_start_from_pre_stylesheet_styles() {
     // Resolve while the stylesheet is still loading. This must not give
     // elements computed styles (which would later be treated as
     // before-change styles and start spurious transitions).
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     // Deliver the stylesheet and resolve again.
     let (url, handler) = net.requests.lock().unwrap().pop().expect("css requested");
     assert!(url.ends_with("case.css"));
     handler.bytes(url, Bytes::from_static(CSS.as_bytes()));
-    doc.resolve(1.0);
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(1.0)));
     assert!(!doc.has_pending_critical_resources());
 
     // The element must be hidden immediately: no transition from the
@@ -148,4 +151,26 @@ fn transition_does_not_start_from_pre_stylesheet_styles() {
 
     // And nothing should be animating.
     assert!(!doc.is_animating());
+}
+
+#[test]
+fn stylesheet_with_non_matching_media_does_not_block_rendering() {
+    for (media, blocks) in [
+        ("print", false),
+        ("(max-width: 1px)", false),
+        ("screen", true),
+    ] {
+        let net = Arc::new(ManualNetProvider::default());
+        let doc = HtmlDocument::from_html(
+            &HTML.replace("<link ", &format!(r#"<link media="{media}" "#)),
+            DocumentConfig {
+                base_url: Some("http://example.com/".to_string()),
+                net_provider: Some(net.clone()),
+                viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(net.requests.lock().unwrap().len(), 1, "{media} is fetched");
+        assert_eq!(doc.has_pending_critical_resources(), blocks, "{media}");
+    }
 }
