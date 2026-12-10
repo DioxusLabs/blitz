@@ -164,28 +164,24 @@ fn delete_paste_and_cut_dispatch_beforeinput() {
         Harness::from_html(r#"<html><body><input autofocus value="abc"></body></html>"#);
     harness.dispatch_recorded([key_down(Key::Named(NamedKey::End), Modifiers::empty())]);
 
-    let prevented_bs = dispatch(
-        &mut harness,
-        [key_down(
-            Key::Named(NamedKey::Backspace),
-            Modifiers::empty(),
-        )],
-        true,
-    );
+    let backspace = || {
+        if cfg!(target_os = "macos") {
+            UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+                "deleteBackward:".into(),
+            ))
+        } else {
+            key_down(Key::Named(NamedKey::Backspace), Modifiers::empty())
+        }
+    };
+
+    let prevented_bs = dispatch(&mut harness, [backspace()], true);
     assert_eq!(
         prevented_bs.before_inputs[0].input_type,
         BlitzInputType::DeleteContentBackward
     );
     assert_eq!(value(&harness), "abc");
 
-    let allowed_bs = dispatch(
-        &mut harness,
-        [key_down(
-            Key::Named(NamedKey::Backspace),
-            Modifiers::empty(),
-        )],
-        false,
-    );
+    let allowed_bs = dispatch(&mut harness, [backspace()], false);
     assert_eq!(
         allowed_bs.before_inputs[0].input_type,
         BlitzInputType::DeleteContentBackward
