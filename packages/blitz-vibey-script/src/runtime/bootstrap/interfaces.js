@@ -40,7 +40,7 @@
         "HTMLButtonElement", "HTMLAnchorElement", "HTMLIFrameElement",
         "HTMLImageElement", "SVGElement",
         "Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent",
-        "KeyboardEvent", "InputEvent", "FocusEvent",
+        "KeyboardEvent", "InputEvent", "FocusEvent", "SubmitEvent",
         "AnimationEvent", "TransitionEvent",
     ]) {
         if (typeof globalThis[name] === "undefined") {

@@ -1117,3 +1117,86 @@ fn class_list_replace() {
         "true|a x c|false|a x c|true|a x|true|c b"
     );
 }
+
+#[test]
+fn submit_event_cancelable_in_js() {
+    use blitz_traits::events::{
+        BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
+    };
+    use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+    use blitz_traits::shell::{ColorScheme, Viewport};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct RecordingNav(Mutex<Vec<String>>);
+    impl NavigationProvider for RecordingNav {
+        fn navigate_to(&self, options: NavigationOptions) {
+            self.0.lock().unwrap().push(options.url.to_string());
+        }
+    }
+
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <html><body style="margin:0">
+            <form id="f" action="/go">
+                <input name="q" value="ok">
+                <button id="btn" type="submit" style="position:fixed;left:0;top:0;width:80px;height:40px">Go</button>
+            </form>
+            <div id="out"></div>
+            <script>
+                const form = document.getElementById("f");
+                const btn = document.getElementById("btn");
+                form.addEventListener("submit", (e) => {
+                    e.preventDefault();
+                    document.getElementById("out").textContent = [
+                        e.type,
+                        e.bubbles,
+                        e.cancelable,
+                        e.defaultPrevented,
+                        e instanceof SubmitEvent,
+                        e.submitter === btn,
+                    ].join("|");
+                });
+            </script>
+        </body></html>
+        "#,
+        DocumentConfig {
+            base_url: Some("https://example.com/".into()),
+            viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+            navigation_provider: Some(nav.clone()),
+            ..Default::default()
+        },
+    );
+    doc.execute_scripts();
+    doc.inner_mut().resolve_at_time_origin();
+
+    let ev = BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords {
+            page_x: 20.0,
+            page_y: 20.0,
+            screen_x: 20.0,
+            screen_y: 20.0,
+            client_x: 20.0,
+            client_y: 20.0,
+        },
+        button: MouseEventButton::Main,
+        buttons: MouseEventButtons::from(MouseEventButton::Main),
+        mods: Default::default(),
+        details: PointerDetails::default(),
+        element: Point::default(),
+        active_pointers: Default::default(),
+    };
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
+
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "submit|true|true|true|true|true"
+    );
+    assert!(nav.0.lock().unwrap().is_empty());
+}
