@@ -1,3 +1,5 @@
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 //! Types and traits to enable interoperability between the other Blitz crates without
 //! circular or unnecessary dependencies.
 
