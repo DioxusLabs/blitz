@@ -497,16 +497,21 @@ impl BaseDocument {
                 return format_used_px(padding);
             }
             "transform-origin" | "perspective-origin" if has_layout_box => {
-                // Used value: percentages resolved against the border box
+                // Used value: percentages resolved against the transform reference box
+                // (or border box for perspective-origin)
                 let layout = self.physical_unrounded_geometry(node_id).1;
                 let resolve = |value: &LengthPercentage, basis: f32| {
                     format_used_px(value.resolve(CSSPixelLength::new(basis)).px())
                 };
                 let box_styles = styles.get_box();
                 return if property_name == "transform-origin" {
+                    let reference_box = crate::stylo_to_kurbo::css_transform_reference_box(
+                        &layout,
+                        box_styles.transform_box,
+                    );
                     let origin = &box_styles.transform_origin;
-                    let x = resolve(&origin.horizontal, layout.size.width);
-                    let y = resolve(&origin.vertical, layout.size.height);
+                    let x = resolve(&origin.horizontal, reference_box.width().px());
+                    let y = resolve(&origin.vertical, reference_box.height().px());
                     if origin.depth.px() == 0.0 {
                         format!("{x} {y}")
                     } else {
@@ -653,17 +658,14 @@ impl BaseDocument {
                 }
             }
             "transform" if has_layout_box => {
-                let transform = &styles.get_box().transform;
+                let box_styles = styles.get_box();
+                let transform = &box_styles.transform;
                 if !transform.0.is_empty() {
                     // Used value: the transform list resolved to a matrix, with
-                    // percentages resolved against the border box
-                    let layout = node.final_layout();
-                    let reference_box = euclid::Rect::new(
-                        euclid::Point2D::new(CSSPixelLength::new(0.0), CSSPixelLength::new(0.0)),
-                        euclid::Size2D::new(
-                            CSSPixelLength::new(layout.size.width),
-                            CSSPixelLength::new(layout.size.height),
-                        ),
+                    // percentages resolved against the transform reference box
+                    let reference_box = crate::stylo_to_kurbo::css_transform_reference_box(
+                        node.final_layout(),
+                        box_styles.transform_box,
                     );
                     if let Ok((matrix, is_3d)) =
                         transform.to_transform_3d_matrix_f64(Some(&reference_box))
