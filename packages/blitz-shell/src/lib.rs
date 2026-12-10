@@ -41,8 +41,8 @@ pub use crate::net::DataUriNetProvider;
 ))]
 use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
+use dpi::{LogicalPosition, LogicalSize};
 use std::sync::Arc;
-use winit::dpi::{LogicalPosition, LogicalSize};
 pub use winit::event_loop::EventLoop;
 use winit_core::cursor::{Cursor, CursorIcon};
 pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};

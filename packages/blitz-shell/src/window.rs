@@ -16,7 +16,7 @@ use blitz_traits::events::{
 };
 use blitz_traits::shell::Viewport;
 use blitz_traits::time::Timestamp;
-use winit::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
+use dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
 use winit_core::keyboard::PhysicalKey;
 
 use atomic_refcell::AtomicRefCell;
@@ -117,7 +117,7 @@ pub struct View<Rend: WindowRenderer> {
     pub safe_area_insets: PhysicalInsets<u32>,
 
     #[cfg(target_arch = "wasm32")]
-    pending_resize: Option<winit::dpi::PhysicalSize<u32>>,
+    pending_resize: Option<PhysicalSize<u32>>,
     #[cfg(target_arch = "wasm32")]
     last_resize_at: Option<web_time::Instant>,
     /// True iff a setTimeout has been scheduled and not yet observed by
@@ -194,7 +194,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 let css_w = canvas.offset_width().max(0) as u32;
                 let css_h = canvas.offset_height().max(0) as u32;
                 if css_w > 0 && css_h > 0 {
-                    size = winit::dpi::LogicalSize::new(css_w, css_h).to_physical(scale as f64);
+                    size = dpi::LogicalSize::new(css_w, css_h).to_physical(scale as f64);
                 }
             }
         }

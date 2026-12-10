@@ -2,8 +2,8 @@ use crate::{BlitzShellEvent, event::BlitzShellProxy};
 use accesskit::Rect;
 use accesskit_xplat::{Adapter, EventHandler, WindowEvent as AccessKitEvent};
 use blitz_dom::BaseDocument;
+use raw_window_handle::HasWindowHandle;
 use std::sync::Arc;
-use winit::raw_window_handle::HasWindowHandle;
 use winit_core::{
     event::WindowEvent,
     window::{Window, WindowId},
