@@ -357,6 +357,22 @@ impl BaseDocument {
         Ordering::Equal
     }
 
+    /// The index of a node and of each of its ancestors among their siblings, root first.
+    /// Comparing these compares the document order of the nodes, so they make a sort key
+    /// where [`compare_document_order`](Self::compare_document_order) would be called
+    /// many times.
+    pub(crate) fn tree_path(&self, node_id: NodeId) -> Vec<usize> {
+        let mut path = Vec::with_capacity(16);
+        let mut node = &self.nodes[node_id];
+        while let Some(parent_id) = node.parent {
+            let parent = &self.nodes[parent_id];
+            path.push(parent.index_of_child(node.id).unwrap_or(usize::MAX));
+            node = parent;
+        }
+        path.reverse();
+        path
+    }
+
     /// Build ancestor chain from root to node (inclusive), ordered [root, ..., node].
     fn ancestor_chain_from_root(&self, node_id: NodeId) -> Vec<NodeId> {
         let mut ancestors = Vec::with_capacity(16);

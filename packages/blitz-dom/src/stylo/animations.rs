@@ -231,16 +231,21 @@ impl AnimationDriver {
         // before those of its pseudo-elements. Those of removed elements have no tree order,
         // and go last. The sort keeps each animation's own events in the order they happened.
         if events.len() > 1 {
-            let in_document = |node_id: NodeId| {
+            let mut targets: Vec<NodeId> = events.iter().map(|event| event.target).collect();
+            targets.sort_unstable();
+            targets.dedup();
+            targets.retain(|&node_id| {
                 let node = document.nodes.get(node_id);
                 node.is_some_and(|node| node.flags.is_in_document())
-            };
-            events.sort_by(|a, b| {
-                match (in_document(a.target), in_document(b.target)) {
-                    (true, true) => document.compare_document_order(a.target, b.target),
-                    (a_in_document, b_in_document) => b_in_document.cmp(&a_in_document),
-                }
-                .then_with(|| pseudo_element_order(&a.data).cmp(&pseudo_element_order(&b.data)))
+            });
+            targets.sort_by_cached_key(|&node_id| document.tree_path(node_id));
+            let tree_order: HashMap<NodeId, usize> = targets.into_iter().zip(0..).collect();
+            events.sort_by_key(|event| {
+                let tree_order = tree_order.get(&event.target).copied();
+                (
+                    tree_order.unwrap_or(usize::MAX),
+                    pseudo_element_order(&event.data),
+                )
             });
         }
 
