@@ -62,3 +62,135 @@ fn fill_mode_forwards_survives_restyle() {
     doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(3.0)));
     assert_eq!(opacity(&doc), 1.0);
 }
+
+#[test]
+fn has_active_animations_tracks_keyframe_states() {
+    let html = r#"
+        <style>
+          @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+          #running { animation: fade 0.5s forwards; }
+          #delayed { animation: fade 0.5s 0.2s; }
+          #paused { animation: fade 0.5s paused; }
+          #static { opacity: 1; }
+        </style>
+        <div id="running"></div>
+        <div id="delayed"></div>
+        <div id="paused"></div>
+        <div id="static"></div>
+    "#;
+
+    let mut doc = HtmlDocument::from_html(html, DocumentConfig::default());
+    let running = doc.get_element_by_id("running").unwrap();
+    let delayed = doc.get_element_by_id("delayed").unwrap();
+    let paused = doc.get_element_by_id("paused").unwrap();
+    let static_el = doc.get_element_by_id("static").unwrap();
+
+    // Before first resolve, no animations have been created yet.
+    assert!(!doc.has_active_animations(running));
+
+    // At t = 0: #running is Running, #delayed is Pending, #paused is Paused.
+    doc.resolve_at_time_origin();
+    assert!(doc.has_active_animations(running));
+    assert!(doc.has_active_animations(delayed));
+    assert!(!doc.has_active_animations(paused));
+    assert!(!doc.has_active_animations(static_el));
+
+    // At t = 0.6s: #running has finished (still in set due to fill-mode: forwards),
+    // while #delayed (0.2s delay + 0.5s duration) is still running.
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(0.6)));
+    assert!(!doc.has_active_animations(running));
+    assert!(doc.has_active_animations(delayed));
+
+    // At t = 0.8s: #delayed has finished too.
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(0.8)));
+    assert!(!doc.has_active_animations(delayed));
+}
+
+#[test]
+fn has_active_animations_tracks_transitions_and_cancellation() {
+    let html = r#"
+        <style>
+          #box { opacity: 1; transition: opacity 0.5s 0.1s; }
+          #box.hidden { opacity: 0; }
+          #box.gone { display: none; }
+        </style>
+        <div id="box"></div>
+    "#;
+
+    let mut doc = HtmlDocument::from_html(html, DocumentConfig::default());
+    let id = doc.get_element_by_id("box").unwrap();
+
+    doc.resolve_at_time_origin();
+    assert!(!doc.has_active_animations(id));
+
+    // Trigger a delayed transition and flush at the current frame time.
+    doc.mutate()
+        .set_attribute(id, blitz_dom::qual_name!("class"), "hidden");
+    doc.resolve_at_frame_time();
+    assert!(
+        doc.has_active_animations(id),
+        "pending transition should be reported as active"
+    );
+
+    // Mid-transition (t = 0.3s, within 0.1s..0.6s).
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(0.3)));
+    assert!(
+        doc.has_active_animations(id),
+        "running transition should be reported as active"
+    );
+
+    // Canceling via display: none clears active state on next flush.
+    doc.mutate()
+        .set_attribute(id, blitz_dom::qual_name!("class"), "gone");
+    doc.resolve_at_frame_time();
+    assert!(!doc.has_active_animations(id));
+
+    // Restart and let it run to completion.
+    doc.mutate()
+        .set_attribute(id, blitz_dom::qual_name!("class"), "");
+    doc.resolve_at_frame_time();
+    assert!(!doc.has_active_animations(id));
+
+    doc.mutate()
+        .set_attribute(id, blitz_dom::qual_name!("class"), "hidden");
+    doc.resolve_at_frame_time();
+    assert!(doc.has_active_animations(id));
+
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(1.0)));
+    assert!(!doc.has_active_animations(id));
+}
+
+#[test]
+fn has_active_animations_excludes_pseudo_elements_and_removed_nodes() {
+    let html = r#"
+        <style>
+          @keyframes spin { from { opacity: 0; } to { opacity: 1; } }
+          #host::before { content: ""; animation: spin 1s infinite; }
+          #removable { animation: spin 1s infinite; }
+        </style>
+        <div id="host"></div>
+        <div id="removable"></div>
+    "#;
+
+    let mut doc = HtmlDocument::from_html(html, DocumentConfig::default());
+    let host = doc.get_element_by_id("host").unwrap();
+    let removable = doc.get_element_by_id("removable").unwrap();
+
+    doc.resolve_at_time_origin();
+    assert!(doc.is_animating());
+    assert!(
+        !doc.has_active_animations(host),
+        "::before animation must not be conflated with the originating element"
+    );
+    assert!(doc.has_active_animations(removable));
+
+    // Removing the node immediately makes has_active_animations return false,
+    // even before the next resolve.
+    doc.mutate().remove_and_drop_node(removable);
+    assert!(!doc.has_active_animations(removable));
+
+    // Document is still animating because of #host::before.
+    doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(0.1)));
+    assert!(doc.is_animating());
+    assert!(!doc.has_active_animations(host));
+}

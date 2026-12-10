@@ -52,7 +52,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGu
 use std::task::{Context as TaskContext, Waker};
 use std::time::Duration;
 use style::Atom;
-use style::animation::DocumentAnimationSet;
+use style::animation::{AnimationSetKey, DocumentAnimationSet};
 use style::attr::{AttrIdentifier, AttrValue};
 use style::computed_value_flags::ComputedValueFlags;
 use style::data::{ElementData as StyloElementData, ElementStyles};
@@ -2705,6 +2705,33 @@ impl BaseDocument {
             | custom_widget_is_animating
             | (self.scroll_animation != ScrollAnimationState::None)
             | self.scrollbars_animating()
+    }
+
+    /// Whether `node_id` currently has any running or pending CSS animations or
+    /// transitions (excluding pseudo-elements).
+    ///
+    /// Reflects the state as of the last style resolve (call
+    /// [`resolve_at_frame_time`](Self::resolve_at_frame_time) first if DOM or
+    /// style mutations have not yet been resolved). Returns `false` for
+    /// finished, canceled, or paused animations, and for nodes that are not in
+    /// the document.
+    pub fn has_active_animations(&self, node_id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(node_id) else {
+            return false;
+        };
+        if !node.flags.is_in_document()
+            || !node
+                .element_data()
+                .is_some_and(|data| data.may_have_animations.load(Ordering::Relaxed))
+        {
+            return false;
+        }
+        let key = AnimationSetKey::new_for_non_pseudo(node.opaque());
+        self.animations
+            .sets
+            .read()
+            .get(&key)
+            .is_some_and(|set| set.needs_animation_ticks())
     }
 
     /// Record pending [`DeviceChanges`] and request a redraw so that they are
