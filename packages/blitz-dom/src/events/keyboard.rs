@@ -2,7 +2,7 @@ use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
-    events::{BlitzInputEvent, BlitzKeyEvent, DomEventData},
+    events::{BlitzBeforeInputEvent, BlitzInputEvent, BlitzInputType, BlitzKeyEvent, DomEventData},
     time::Timestamp,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -81,17 +81,13 @@ pub(crate) fn handle_key_or_input_event(
                         &*doc.shell_provider,
                         blitz_key_event,
                     ),
-                KeyboardOrTextInputEvent::KeyPress(blitz_key_event) => input_data
-                    .apply_keypress_event(
-                        &mut doc.font_ctx.lock().unwrap(),
-                        &mut doc.layout_ctx,
-                        blitz_key_event,
-                    ),
+                KeyboardOrTextInputEvent::KeyPress(blitz_key_event) => {
+                    input_data.apply_keypress_event(blitz_key_event)
+                }
                 KeyboardOrTextInputEvent::AppleStandardKeyBinding(command) => input_data
                     .apply_apple_standard_keybinding(
                         &mut doc.font_ctx.lock().unwrap(),
                         &mut doc.layout_ctx,
-                        &*doc.shell_provider,
                         &command,
                     ),
             };
@@ -101,6 +97,51 @@ pub(crate) fn handle_key_or_input_event(
             }
         }
     }
+}
+
+pub(crate) fn handle_before_input_event(
+    doc: &mut BaseDocument,
+    target: NodeId,
+    event: &BlitzBeforeInputEvent,
+    timestamp: Timestamp,
+) {
+    let Some(node) = doc.nodes.get_mut(target) else {
+        return;
+    };
+    let Some(input_data) = node
+        .element_data_mut()
+        .and_then(|el| el.text_input_data_mut())
+    else {
+        return;
+    };
+
+    let generated_event = input_data.apply_before_input_event(
+        &mut doc.font_ctx.lock().unwrap(),
+        &mut doc.layout_ctx,
+        &*doc.shell_provider,
+        event,
+    );
+    if let Some(generated_event) = generated_event {
+        doc.apply_generated_text_input_event(target, generated_event, timestamp);
+    }
+}
+
+pub(crate) fn handle_paste_event(doc: &mut BaseDocument, text: String, timestamp: Timestamp) {
+    let Some(node_id) = doc.focus_node_id else {
+        return;
+    };
+    let Some(input_data) = doc
+        .nodes
+        .get(node_id)
+        .and_then(|node| node.element_data())
+        .and_then(|el| el.text_input_data())
+    else {
+        return;
+    };
+
+    let before_input =
+        input_data.before_input_event(BlitzInputType::InsertFromPaste, Some(text), false);
+    doc.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
 }
 
 impl BaseDocument {
@@ -119,6 +160,9 @@ impl BaseDocument {
             .expect("apply_generated_text_input_event called on a node that is not a text input");
 
         match event {
+            GeneratedTextInputEvent::BeforeInput(before_input) => {
+                self.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
+            }
             GeneratedTextInputEvent::Input => {
                 let value = input_data.editor.raw_text().to_string();
                 self.queue_ua_event(

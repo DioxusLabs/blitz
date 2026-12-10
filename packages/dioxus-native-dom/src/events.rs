@@ -3,21 +3,22 @@ use blitz_dom::{
     ScrollLogicalPosition as BlitzScrollLogicalPosition,
 };
 use blitz_traits::events::{
-    BlitzAnimationEvent, BlitzDragEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId,
-    BlitzResizeEvent, BlitzScrollEvent, BlitzTransitionEvent, BlitzWheelDelta, BlitzWheelEvent,
-    BlitzWheelPhase, BlitzWheelSource, MouseEventButton, PointerKind,
+    BlitzAnimationEvent, BlitzBeforeInputEvent, BlitzDragEvent, BlitzInputType, BlitzKeyEvent,
+    BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent, BlitzScrollEvent, BlitzTransitionEvent,
+    BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, MouseEventButton,
+    PointerKind,
 };
 use blitz_traits::net::Bytes;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
-    DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasDataTransferData,
-    HasDragData, HasFileData, HasFocusData, HasFormData, HasKeyboardData, HasMouseData,
-    HasPointerData, HasResizeData, HasScrollData, HasTouchData, HasTouchPointData,
-    HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, KeyboardData, MediaData,
-    MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer, NativeFileData,
-    PlatformEventData, PointerData, RenderedElementBacking, ResizeData, ResizeResult,
-    ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions, SelectionData, ToggleData,
-    TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
+    DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
+    HasDataTransferData, HasDragData, HasFileData, HasFocusData, HasFormData, HasKeyboardData,
+    HasMouseData, HasPointerData, HasResizeData, HasScrollData, HasTouchData, HasTouchPointData,
+    HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, InputType, KeyboardData,
+    MediaData, MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer,
+    NativeFileData, PlatformEventData, PointerData, RenderedElementBacking, ResizeData,
+    ResizeResult, ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions,
+    SelectionData, ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -82,10 +83,12 @@ impl HtmlEventConverter for NativeConverter {
             .into()
     }
 
-    fn convert_before_input_data(&self, _event: &PlatformEventData) -> BeforeInputData {
-        unimplemented!(
-            "todo: convert_before_input_data in dioxus-native. requires support in blitz"
-        )
+    fn convert_before_input_data(&self, event: &PlatformEventData) -> BeforeInputData {
+        event
+            .downcast::<NativeBeforeInputData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_clipboard_data(&self, _event: &PlatformEventData) -> ClipboardData {
@@ -1019,6 +1022,46 @@ impl PointerInteraction for NativeDragData {
 }
 
 impl HasMouseData for NativeDragData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeBeforeInputData(pub BlitzBeforeInputEvent);
+
+impl HasBeforeInputData for NativeBeforeInputData {
+    fn input_type(&self) -> InputType {
+        match self.0.input_type {
+            BlitzInputType::InsertText => InputType::InsertText,
+            BlitzInputType::InsertLineBreak => InputType::InsertLineBreak,
+            BlitzInputType::InsertParagraph => InputType::InsertParagraph,
+            BlitzInputType::InsertFromPaste => InputType::InsertFromPaste,
+            BlitzInputType::InsertCompositionText => InputType::InsertCompositionText,
+            BlitzInputType::DeleteWordBackward => InputType::DeleteWordBackward,
+            BlitzInputType::DeleteWordForward => InputType::DeleteWordForward,
+            BlitzInputType::DeleteSoftLineBackward => InputType::DeleteSoftLineBackward,
+            BlitzInputType::DeleteSoftLineForward => InputType::DeleteSoftLineForward,
+            BlitzInputType::DeleteHardLineBackward => InputType::DeleteHardLineBackward,
+            BlitzInputType::DeleteHardLineForward => InputType::DeleteHardLineForward,
+            BlitzInputType::DeleteByCut => InputType::DeleteByCut,
+            BlitzInputType::DeleteContentBackward => InputType::DeleteContentBackward,
+            BlitzInputType::DeleteContentForward => InputType::DeleteContentForward,
+        }
+    }
+
+    fn data(&self) -> Option<String> {
+        self.0.data.clone()
+    }
+
+    fn is_composing(&self) -> bool {
+        self.0.is_composing
+    }
+
+    fn value(&self) -> String {
+        self.0.value.clone()
+    }
+
     fn as_any(&self) -> &dyn Any {
         self as &dyn Any
     }

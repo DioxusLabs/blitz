@@ -379,11 +379,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 if let Some(sub_doc) = doc.subdoc_mut(target) {
                     sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
                 } else {
-                    super::ime::handle_ime_event(
-                        &mut doc,
-                        blitz_traits::events::BlitzImeEvent::Commit(text),
-                        timestamp,
-                    );
+                    super::keyboard::handle_paste_event(&mut doc, text, timestamp);
                     drop(doc);
                     self.flush_pending_events();
                 }

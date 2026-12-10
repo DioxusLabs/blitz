@@ -67,7 +67,7 @@ fn type_a_preventing(prevented: &'static str) -> (Vec<String>, String) {
 fn keypress_fires_for_character_keys_only() {
     let mut harness = Harness::from_html("<html><body><input autofocus></body></html>");
     let events = harness.dispatch_recorded([key_down(Key::Character("a".into()))]);
-    assert_eq!(events, ["keydown", "keypress", "input"]);
+    assert_eq!(events, ["keydown", "keypress", "beforeinput", "input"]);
     assert_eq!(value(&harness), "a");
 
     let events = harness.dispatch_recorded([key_down(Key::Named(NamedKey::ArrowLeft))]);
