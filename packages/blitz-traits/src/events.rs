@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use bitflags::bitflags;
-use keyboard_types::{Code, Key, Location, Modifiers};
+use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use smol_str::SmolStr;
 
 use crate::NodeId;
+use crate::time::Timestamp;
 
 mod datatransfer;
 pub use datatransfer::*;
@@ -61,8 +62,30 @@ impl EventState {
 }
 
 #[derive(Debug, Clone)]
+pub struct UiEvent {
+    pub timestamp: Timestamp,
+    pub data: UiEventData,
+}
+
+impl UiEvent {
+    pub fn new(data: UiEventData, timestamp: Timestamp) -> Self {
+        Self { timestamp, data }
+    }
+
+    /// Construct a [`UiEvent`] at [`Timestamp::ZERO`], for callers and tests that do not
+    /// track an embedder clock.
+    pub fn untimed(data: UiEventData) -> Self {
+        Self::new(data, Timestamp::ZERO)
+    }
+
+    pub fn discriminant(&self) -> u8 {
+        self.data.discriminant()
+    }
+}
+
+#[derive(Debug, Clone)]
 #[repr(u8)]
-pub enum UiEvent {
+pub enum UiEventData {
     PointerMove(BlitzPointerEvent),
     PointerUp(BlitzPointerEvent),
     PointerDown(BlitzPointerEvent),
@@ -82,7 +105,7 @@ pub enum UiEvent {
     /// A drag has been dropped on the document
     Drop(BlitzDragEvent),
 }
-impl UiEvent {
+impl UiEventData {
     pub fn discriminant(&self) -> u8 {
         // SAFETY: Because `Self` is marked `repr(u8)`, its layout is a `repr(C)` `union`
         // between `repr(C)` structs, each of which has the `u8` discriminant as its first
@@ -115,6 +138,7 @@ impl EventDispatchSource {
 #[derive(Debug, Clone)]
 pub struct DomEvent {
     pub target: NodeId,
+    pub timestamp: Timestamp,
     /// Where the event was dispatched from
     pub source: EventDispatchSource,
     /// Which is true if the event bubbles up through the DOM tree.
@@ -127,9 +151,15 @@ pub struct DomEvent {
 }
 
 impl DomEvent {
-    pub fn new(target: NodeId, data: DomEventData, source: EventDispatchSource) -> Self {
+    pub fn new(
+        target: NodeId,
+        data: DomEventData,
+        source: EventDispatchSource,
+        timestamp: Timestamp,
+    ) -> Self {
         Self {
             target,
+            timestamp,
             source,
             bubbles: data.bubbles(),
             cancelable: data.cancelable(),
@@ -177,9 +207,12 @@ pub enum DomEventKind {
     TouchCancel,
 
     Scroll,
+    ScrollEnd,
     Wheel,
+    Resize,
 
     Click,
+    AuxClick,
     ContextMenu,
     DoubleClick,
 
@@ -235,9 +268,12 @@ impl FromStr for DomEventKind {
             "touchcancel" => Ok(Self::TouchCancel),
 
             "scroll" => Ok(Self::Scroll),
+            "scrollend" => Ok(Self::ScrollEnd),
             "wheel" => Ok(Self::Wheel),
+            "resize" => Ok(Self::Resize),
 
             "click" => Ok(Self::Click),
+            "auxclick" => Ok(Self::AuxClick),
             "contextmenu" => Ok(Self::ContextMenu),
             "dblclick" => Ok(Self::DoubleClick),
 
@@ -290,9 +326,13 @@ pub enum DomEventData {
     TouchCancel(BlitzPointerEvent),
 
     Scroll(BlitzScrollEvent),
+    ScrollEnd(BlitzScrollEvent),
     Wheel(BlitzWheelEvent),
+    Resize(BlitzResizeEvent),
 
     Click(BlitzPointerEvent),
+    /// A click with a button other than the main one
+    AuxClick(BlitzPointerEvent),
     ContextMenu(BlitzPointerEvent),
     DoubleClick(BlitzPointerEvent),
 
@@ -352,9 +392,12 @@ impl DomEventData {
             Self::TouchCancel { .. } => "touchcancel",
 
             Self::Scroll { .. } => "scroll",
+            Self::ScrollEnd { .. } => "scrollend",
             Self::Wheel { .. } => "wheel",
+            Self::Resize { .. } => "resize",
 
             Self::Click { .. } => "click",
+            Self::AuxClick { .. } => "auxclick",
             Self::ContextMenu { .. } => "contextmenu",
             Self::DoubleClick { .. } => "dblclick",
 
@@ -405,9 +448,12 @@ impl DomEventData {
             Self::TouchCancel { .. } => DomEventKind::TouchCancel,
 
             Self::Scroll { .. } => DomEventKind::Scroll,
+            Self::ScrollEnd { .. } => DomEventKind::ScrollEnd,
             Self::Wheel { .. } => DomEventKind::Wheel,
+            Self::Resize { .. } => DomEventKind::Resize,
 
             Self::Click { .. } => DomEventKind::Click,
+            Self::AuxClick { .. } => DomEventKind::AuxClick,
             Self::ContextMenu { .. } => DomEventKind::ContextMenu,
             Self::DoubleClick { .. } => DomEventKind::DoubleClick,
 
@@ -458,9 +504,12 @@ impl DomEventData {
             Self::TouchCancel { .. } => false,
 
             Self::Scroll { .. } => false,
+            Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
+            Self::Resize { .. } => false,
 
             Self::Click { .. } => true,
+            Self::AuxClick { .. } => true,
             Self::ContextMenu { .. } => true,
             Self::DoubleClick { .. } => true,
 
@@ -511,9 +560,12 @@ impl DomEventData {
             Self::TouchCancel { .. } => true,
 
             Self::Scroll { .. } => false,
+            Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
+            Self::Resize { .. } => false,
 
             Self::Click { .. } => true,
+            Self::AuxClick { .. } => true,
             Self::ContextMenu { .. } => true,
             Self::DoubleClick { .. } => true,
 
@@ -618,41 +670,87 @@ pub struct HitResult {
     pub y: f32,
 }
 
+/// The kind of device a [`BlitzPointerId`] belongs to
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum BlitzPointerId {
+pub enum PointerKind {
     Mouse,
     Pen,
-    Finger(u64),
+    Finger,
 }
 
+/// A pointer's DOM `pointerId`: 0 for the mouse, 1 for the pen and 2 or more for fingers
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BlitzPointerId(i32);
+
 impl BlitzPointerId {
-    const FIRST_FINGER_ID: u64 = 2;
+    const FIRST_FINGER_ID: i32 = 2;
 
-    /// How many finger indexes [`BlitzPointerId::finger`] accepts, so that every DOM `pointerId` fits in an `i32`
-    pub const FINGER_INDEX_COUNT: u64 = i32::MAX as u64 - Self::FIRST_FINGER_ID + 1;
+    pub const MOUSE: Self = Self(0);
+    pub const PEN: Self = Self(1);
 
-    /// The ID of the finger with the given index, placed after the mouse and pen IDs
-    pub const fn finger(index: u64) -> Self {
-        debug_assert!(index < Self::FINGER_INDEX_COUNT);
-        BlitzPointerId::Finger(index + Self::FIRST_FINGER_ID)
+    /// The largest finger index [`BlitzPointerId::finger`] accepts, so that every DOM `pointerId` fits in an `i32`
+    pub const MAX_INDEX: u64 = (i32::MAX - Self::FIRST_FINGER_ID) as u64;
+
+    #[inline(always)]
+    pub const fn mouse() -> Self {
+        Self::MOUSE
     }
 
-    /// The DOM `pointerId`: 0 for the mouse, 1 for the pen and 2 or more for fingers
-    pub fn as_i32(&self) -> i32 {
-        match self {
-            BlitzPointerId::Mouse => 0,
-            BlitzPointerId::Pen => 1,
-            BlitzPointerId::Finger(id) => *id as i32,
-        }
+    #[inline(always)]
+    pub const fn pen() -> Self {
+        Self::PEN
+    }
+
+    /// The ID of the finger with the given index, placed after the mouse and pen IDs
+    #[inline(always)]
+    pub const fn finger(index: u64) -> Self {
+        debug_assert!(index <= Self::MAX_INDEX);
+        Self(index as i32 + Self::FIRST_FINGER_ID)
     }
 
     /// The pointer with the given DOM `pointerId` (the inverse of [`Self::as_i32`])
-    pub fn from_i32(id: i32) -> Option<Self> {
-        match id {
-            0 => Some(BlitzPointerId::Mouse),
-            1 => Some(BlitzPointerId::Pen),
-            id if id >= Self::FIRST_FINGER_ID as i32 => Some(BlitzPointerId::Finger(id as u64)),
-            _ => None,
+    #[inline(always)]
+    pub const fn from_i32(id: i32) -> Option<Self> {
+        if id >= 0 { Some(Self(id)) } else { None }
+    }
+
+    /// The DOM `pointerId`
+    #[inline(always)]
+    pub const fn as_i32(self) -> i32 {
+        self.0
+    }
+
+    #[inline(always)]
+    pub const fn kind(self) -> PointerKind {
+        match self.0 {
+            0 => PointerKind::Mouse,
+            1 => PointerKind::Pen,
+            _ => PointerKind::Finger,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_mouse(self) -> bool {
+        self.0 == Self::MOUSE.0
+    }
+
+    #[inline(always)]
+    pub const fn is_pen(self) -> bool {
+        self.0 == Self::PEN.0
+    }
+
+    #[inline(always)]
+    pub const fn is_finger(self) -> bool {
+        self.0 >= Self::FIRST_FINGER_ID
+    }
+
+    /// The index passed to [`Self::finger`], or `None` for the mouse and pen
+    #[inline(always)]
+    pub const fn finger_index(self) -> Option<u64> {
+        if self.is_finger() {
+            Some((self.0 - Self::FIRST_FINGER_ID) as u64)
+        } else {
+            None
         }
     }
 }
@@ -710,15 +808,15 @@ pub struct BlitzPointerEvent {
 impl BlitzPointerEvent {
     #[inline(always)]
     pub fn is_mouse(&self) -> bool {
-        matches!(self.id, BlitzPointerId::Mouse)
+        self.id.is_mouse()
     }
     #[inline(always)]
     pub fn is_pen(&self) -> bool {
-        matches!(self.id, BlitzPointerId::Pen)
+        self.id.is_pen()
     }
     #[inline(always)]
     pub fn is_finger(&self) -> bool {
-        matches!(self.id, BlitzPointerId::Finger(_))
+        self.id.is_finger()
     }
 
     #[inline(always)]
@@ -861,6 +959,18 @@ pub struct BlitzScrollEvent {
     pub client_height: i32,
 }
 
+/// Element size reported by a resize observer after layout.
+///
+/// Sizes are in CSS pixels along the element's inline (`*_width`) and block
+/// (`*_height`) axes, matching `ResizeObserverSize` (`inlineSize`, `blockSize`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlitzResizeEvent {
+    pub border_box_width: f32,
+    pub border_box_height: f32,
+    pub content_box_width: f32,
+    pub content_box_height: f32,
+}
+
 // struct PointerInputState {
 //     id: BlitzPointerId,
 //     pointer_down_x: f32,
@@ -956,6 +1066,83 @@ pub struct BlitzKeyEvent {
     pub is_composing: bool,
     pub state: KeyState,
     pub text: Option<SmolStr>,
+}
+
+impl BlitzKeyEvent {
+    /// Whether a `keydown` with this data is followed by a `keypress` event: the key is
+    /// Enter, or it produces a character and is not part of a shortcut or a composition
+    pub fn generates_keypress(&self) -> bool {
+        if !self.state.is_pressed() || self.is_composing {
+            return false;
+        }
+        match &self.key {
+            Key::Named(NamedKey::Enter) => true,
+            Key::Character(_) => !self
+                .modifiers
+                .intersects(Modifiers::CONTROL | Modifiers::META),
+            _ => false,
+        }
+    }
+
+    /// The legacy `charCode` of a `keypress` event with this data
+    pub fn char_code(&self) -> u32 {
+        match &self.key {
+            Key::Named(NamedKey::Enter) => 13,
+            Key::Character(c) => match c.chars().next() {
+                Some('\n') => 13,
+                Some(c) => c as u32,
+                None => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    /// The legacy `keyCode` of a `keydown` or `keyup` event with this data, or 0 for a
+    /// key that has none
+    pub fn key_code(&self) -> u32 {
+        match &self.key {
+            Key::Character(c) => match c.chars().next() {
+                Some(c) if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
+                Some(' ') => 32,
+                Some('\n') => 13,
+                _ => 0,
+            },
+            Key::Named(key) => match key {
+                NamedKey::Backspace => 8,
+                NamedKey::Tab => 9,
+                NamedKey::Enter => 13,
+                NamedKey::Shift => 16,
+                NamedKey::Control => 17,
+                NamedKey::Alt => 18,
+                NamedKey::CapsLock => 20,
+                NamedKey::Escape => 27,
+                NamedKey::PageUp => 33,
+                NamedKey::PageDown => 34,
+                NamedKey::End => 35,
+                NamedKey::Home => 36,
+                NamedKey::ArrowLeft => 37,
+                NamedKey::ArrowUp => 38,
+                NamedKey::ArrowRight => 39,
+                NamedKey::ArrowDown => 40,
+                NamedKey::Insert => 45,
+                NamedKey::Delete => 46,
+                NamedKey::Meta => 91,
+                NamedKey::F1 => 112,
+                NamedKey::F2 => 113,
+                NamedKey::F3 => 114,
+                NamedKey::F4 => 115,
+                NamedKey::F5 => 116,
+                NamedKey::F6 => 117,
+                NamedKey::F7 => 118,
+                NamedKey::F8 => 119,
+                NamedKey::F9 => 120,
+                NamedKey::F10 => 121,
+                NamedKey::F11 => 122,
+                NamedKey::F12 => 123,
+                _ => 0,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::stylo_to_parley;
+use super::stylo_to_parley;
 use app_units::Au;
 use parley::{FontContext, FontVariation};
 use skrifa::MetadataProvider as _;

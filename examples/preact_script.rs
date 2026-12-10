@@ -38,5 +38,5 @@ fn main() {
     let mut application = BlitzApplication::new(proxy, receiver);
     application.add_window(window);
 
-    event_loop.run_app(application).unwrap()
+    event_loop.run_app(Box::new(application)).unwrap()
 }

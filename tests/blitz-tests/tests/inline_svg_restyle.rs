@@ -22,7 +22,7 @@ fn load(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -54,7 +54,7 @@ fn inline_svg_current_color_follows_inherited_color_change() {
     let parent = doc.query_selector("#parent").unwrap().unwrap();
     doc.mutate()
         .set_attribute(parent, attr_name("style"), "color: rgb(0, 0, 255)");
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(icon_fill(&doc), Some((0, 0, 255)));
 }
 
@@ -68,6 +68,6 @@ fn inline_svg_current_color_follows_class_change() {
 
     let parent = doc.query_selector("#parent").unwrap().unwrap();
     doc.mutate().set_attribute(parent, attr_name("class"), "on");
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(icon_fill(&doc), Some((0, 128, 0)));
 }

@@ -3,9 +3,10 @@ use crate::event::{BlitzShellEvent, BlitzShellProxy};
 use anyrender::WindowRenderer;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
+use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
 use winit::{
@@ -213,9 +214,13 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
             if let Ok(text) = result
                 && let Some(window) = self.windows.get_mut(&requesting_window)
             {
+                let timestamp = window.now();
                 window
                     .doc
-                    .handle_ui_event(blitz_traits::events::UiEvent::Paste(text));
+                    .handle_ui_event(blitz_traits::events::UiEvent::new(
+                        blitz_traits::events::UiEventData::Paste(text),
+                        timestamp,
+                    ));
                 window.request_redraw();
                 self.proxy.send_event(BlitzShellEvent::Poll {
                     window_id: requesting_window,
@@ -257,13 +262,30 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
         Some(self)
     }
 
-    #[cfg(target_os = "ios")]
-    fn about_to_wait(&mut self, _event_loop: &dyn ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        #[cfg(target_os = "ios")]
         for view in self.windows.values_mut() {
             if view.ios_request_redraw.get() {
                 view.window.request_redraw();
             }
         }
+
+        // Redraw each document when it asks to be (see `needs_wakeup_at`)
+        let now = Instant::now();
+        let mut next_deadline: Option<Instant> = None;
+        for view in self.windows.values_mut() {
+            let Some(deadline) = view.wakeup_deadline else {
+                continue;
+            };
+            if deadline <= now {
+                view.wakeup_deadline = None;
+                view.window.request_redraw();
+            } else {
+                next_deadline = Some(next_deadline.map_or(deadline, |next| next.min(deadline)));
+            }
+        }
+        event_loop
+            .set_control_flow(next_deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 

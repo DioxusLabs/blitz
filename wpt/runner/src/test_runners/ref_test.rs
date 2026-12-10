@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 use url::Url;
 
-use super::fuzzy::fuzzy_buffer_diff;
+use super::fuzzy::{fuzzy_buffer_diff, within_fuzzy_tolerance};
 use blitz_vibey_script::ScriptDocument;
 use wpt_manifest::{FuzzySpec, tolerance_for_reference};
 
@@ -167,19 +167,19 @@ fn render_reference_and_compare(
         &ref_html,
     );
 
-    if ctx.buffers.test_buffer == ctx.buffers.ref_buffer {
-        return Some(true);
-    }
-
     // If the test declares a `<meta name=fuzzy>` tolerance applicable to this reference,
     // use it to decide whether the renderings match. Otherwise fall back to the fixed
     // dify threshold.
     let fuzzy_tolerance = tolerance_for_reference(fuzzy_specs, ref_file);
+    if ctx.buffers.test_buffer == ctx.buffers.ref_buffer {
+        return Some(
+            fuzzy_tolerance.is_none_or(|tolerance| within_fuzzy_tolerance(0, 0, tolerance)),
+        );
+    }
     let is_match = if let Some(tolerance) = fuzzy_tolerance {
         let (max_difference, differing_pixels) =
             fuzzy_buffer_diff(&ctx.buffers.test_buffer, &ctx.buffers.ref_buffer);
-        max_difference <= tolerance.max_difference.max
-            && differing_pixels <= tolerance.total_pixels.max
+        within_fuzzy_tolerance(max_difference, differing_pixels, tolerance)
     } else {
         true
     };
@@ -230,10 +230,13 @@ fn render_html_to_buffer(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut doc);
     } else {
+        // Like `wait_for_screenshot_ready`, screenshot two frames after load
+        let now = document.time_origin() + FRAME * 2;
+        document.resolve_frame(now);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut document);
     }
 }
@@ -250,7 +253,8 @@ const FRAME: Duration = Duration::from_millis(16);
 /// wptrunner's `test-wait.js`: wait two animation frames after load, and if the
 /// root element has the `reftest-wait` class, until that class is removed (and
 /// then another two frames). Styles are resolved between timer callbacks, as a
-/// browser would between frames.
+/// browser would between frames, with animations driven by the document's
+/// (virtual) clock.
 fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
     let mut settle_start = document.clock_now();
     let mut waiting = false;
@@ -258,7 +262,7 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
         let now = doc.clock_now();
         {
             let mut inner = doc.inner_mut();
-            inner.resolve(0.0);
+            inner.resolve_frame(now);
             if has_reftest_wait(&inner) {
                 waiting = true;
                 return None;
@@ -273,6 +277,11 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
             .is_none_or(|deadline| deadline > settle_deadline)
             .then_some(())
     });
+
+    document.advance_clock_to(settle_start + FRAME * 2);
+    let now = document.clock_now();
+    let mut inner = document.inner_mut();
+    inner.resolve_frame(now);
 }
 
 fn has_reftest_wait(document: &BaseDocument) -> bool {

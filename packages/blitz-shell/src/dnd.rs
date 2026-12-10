@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use blitz_dom::Document;
 use blitz_traits::events::{
     BlitzDataTransfer, BlitzDragEvent, BlitzDragOperation, MouseEventButtons, PointerCoords,
-    UiEvent,
+    UiEvent, UiEventData,
 };
+use blitz_traits::time::Timestamp;
 use keyboard_types::Modifiers;
 use winit::data_transfer::{DataTransfer, DataTransferId, TransferType, TypeHint, TypedData};
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, DndAction};
@@ -86,6 +87,7 @@ impl IncomingDrag {
         coords: PointerCoords,
         mods: Modifiers,
         proposed_action: Option<DndAction>,
+        timestamp: Timestamp,
     ) {
         self.event.coords = coords;
         self.event.mods = mods;
@@ -94,7 +96,7 @@ impl IncomingDrag {
             self.deferred_drag_over = Some(proposed_action);
             return;
         }
-        self.dispatch_drag_over(event_loop, doc, proposed_action);
+        self.dispatch_drag_over(event_loop, doc, proposed_action, timestamp);
     }
 
     /// Tell the document that the drag is over it, and the OS whether the document would
@@ -104,6 +106,7 @@ impl IncomingDrag {
         event_loop: &dyn ActiveEventLoop,
         doc: &mut dyn Document,
         proposed_action: Option<DndAction>,
+        timestamp: Timestamp,
     ) {
         // The document replaces the operation the source prefers with the one a drop
         // would perform
@@ -111,7 +114,10 @@ impl IncomingDrag {
             .data_transfer_mut()
             .set_drop_effect(winit_dnd_action_to_blitz_dnd_operation(proposed_action));
 
-        doc.handle_ui_event(UiEvent::DragOver(self.event.clone()));
+        doc.handle_ui_event(UiEvent::new(
+            UiEventData::DragOver(self.event.clone()),
+            timestamp,
+        ));
 
         let drop_effect = self.event.data_transfer().drop_effect();
         let action = blitz_drag_operation_to_winit_dnd_action(drop_effect);
@@ -123,6 +129,7 @@ impl IncomingDrag {
         mut self,
         event_loop: &dyn ActiveEventLoop,
         doc: &mut dyn Document,
+        timestamp: Timestamp,
     ) -> Option<Self> {
         // The OS was told that a drag whose files are not known yet would be accepted,
         // so it can be dropped before the document has seen it. The document is asked
@@ -148,7 +155,7 @@ impl IncomingDrag {
         if !self.pending_data.is_empty() {
             return Some(self);
         }
-        doc.handle_ui_event(UiEvent::Drop(self.event));
+        doc.handle_ui_event(UiEvent::new(UiEventData::Drop(self.event), timestamp));
         None
     }
 
@@ -160,6 +167,7 @@ impl IncomingDrag {
         doc: &mut dyn Document,
         serial: AsyncRequestSerial,
         value: &dyn TypedData,
+        timestamp: Timestamp,
     ) -> Option<Self> {
         let Some(idx) = self.pending_data.iter().position(|s| *s == serial) else {
             return Some(self);
@@ -171,24 +179,24 @@ impl IncomingDrag {
             return Some(self);
         }
         if let Some(proposed_action) = self.deferred_drag_over.take() {
-            self.dispatch_drag_over(event_loop, doc, proposed_action);
+            self.dispatch_drag_over(event_loop, doc, proposed_action, timestamp);
         }
         if self.is_dropped {
-            doc.handle_ui_event(UiEvent::Drop(self.event));
+            doc.handle_ui_event(UiEvent::new(UiEventData::Drop(self.event), timestamp));
             return None;
         }
         Some(self)
     }
 
     /// Handle the drag leaving the window. Returns the drag if it is not over.
-    pub(crate) fn left(self, doc: &mut dyn Document) -> Option<Self> {
+    pub(crate) fn left(self, doc: &mut dyn Document, timestamp: Timestamp) -> Option<Self> {
         // A drag whose drop is waiting for its data has not left
         if self.is_dropped {
             return Some(self);
         }
         // The document was not told about a drag that is still waiting for its files
         if self.pending_data.is_empty() {
-            doc.handle_ui_event(UiEvent::DragLeave(self.event));
+            doc.handle_ui_event(UiEvent::new(UiEventData::DragLeave(self.event), timestamp));
         }
         None
     }
