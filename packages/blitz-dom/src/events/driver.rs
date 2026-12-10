@@ -374,12 +374,19 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
             }
             UiEventData::Paste(text) => {
-                super::ime::handle_ime_event(
-                    &mut self.doc.inner_mut(),
-                    blitz_traits::events::BlitzImeEvent::Commit(text),
-                    timestamp,
-                );
-                self.flush_pending_events();
+                let mut doc = self.doc.inner_mut();
+                // The text input being pasted into may be focused in a focused sub-document
+                if let Some(sub_doc) = doc.subdoc_mut(target) {
+                    sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
+                } else {
+                    super::ime::handle_ime_event(
+                        &mut doc,
+                        blitz_traits::events::BlitzImeEvent::Commit(text),
+                        timestamp,
+                    );
+                    drop(doc);
+                    self.flush_pending_events();
+                }
             }
             UiEventData::AppleStandardKeybinding(data) => {
                 let mut dom_event = DomEvent::new(
