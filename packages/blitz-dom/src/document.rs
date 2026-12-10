@@ -707,6 +707,33 @@ impl BaseDocument {
         &self.guard
     }
 
+    /// Read-only access to the document's Stylo [`Stylist`].
+    ///
+    /// This does not flush pending changes. Call [`Self::resolve_frame`] before
+    /// reading cascade data that needs to reflect stylesheet changes.
+    ///
+    /// ```
+    /// use blitz_dom::{BaseDocument, DocumentConfig};
+    /// use style::stylesheets::{CssRule, Origin, StylesheetInDocument};
+    ///
+    /// let doc = BaseDocument::new(DocumentConfig::default());
+    /// let sheet = doc.make_stylesheet(
+    ///     "@font-face { font-family: Example; src: local(Example); }
+    ///      @media not all { @font-face { font-family: Hidden; src: local(Hidden); } }",
+    ///     Origin::Author,
+    /// );
+    /// let stylist = doc.stylist();
+    /// let custom_media = stylist.cascade_data().borrow_for_origin(Origin::Author).custom_media_map();
+    /// let guard = doc.guard().read();
+    /// let font_faces = sheet.contents(&guard)
+    ///     .effective_rules(stylist.device(), custom_media, &guard)
+    ///     .filter(|rule| matches!(rule, CssRule::FontFace(_)));
+    /// assert_eq!(font_faces.count(), 1);
+    /// ```
+    pub fn stylist(&self) -> &Stylist {
+        &self.stylist
+    }
+
     pub fn tree(&self) -> &NodeTree {
         &self.nodes
     }
