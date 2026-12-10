@@ -238,12 +238,15 @@ fn transfer_type_format(type_: &dyn TransferType) -> Option<&'static str> {
 /// Whether winit can read dragged data of a type as a string
 fn is_readable_type(event_loop: &dyn ActiveEventLoop, type_: &dyn TransferType) -> bool {
     // winit can't read RTF on X11
-    #[cfg(any(
-        target_os = "linux",
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
+    #[cfg(all(
+        feature = "winit",
+        any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )
     ))]
     if type_.hint() == Some(TypeHint::Rtf) {
         use winit::platform::x11::ActiveEventLoopExtX11;

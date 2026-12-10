@@ -24,7 +24,7 @@ anyrender_vello = { workspace = true }
 blitz-traits = { workspace = true }
 blitz-dom = { workspace = true }
 blitz-html = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 blitz-paint = { workspace = true }
 blitz-net = { workspace = true, optional = true }
 
