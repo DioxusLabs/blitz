@@ -13,6 +13,7 @@ use blitz_dom::{
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use blitz_traits::net::{Entry, EntryValue};
+use blitz_traits::time::Timestamp;
 use dioxus_html::{FormValue, PlatformEventData, set_event_converter};
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
@@ -220,7 +221,7 @@ impl Document for DioxusDocument {
         DocGuardMut::RefCell(self.inner.borrow_mut())
     }
 
-    fn poll(&mut self, cx: Option<TaskContext>) -> bool {
+    fn poll(&mut self, now: Timestamp, cx: Option<TaskContext>) -> bool {
         static NOOP_WAKER: LazyLock<Waker> = LazyLock::new(noop_waker);
         let waker = cx
             .as_ref()
@@ -229,7 +230,7 @@ impl Document for DioxusDocument {
 
         // Poll any sub-documents, which may have pending async operations of
         // their own (e.g. JavaScript timers)
-        let subdoc_changes = self.inner.borrow_mut().poll_subdocuments(Some(&waker));
+        let subdoc_changes = self.inner.borrow_mut().poll_subdocuments(now, Some(&waker));
 
         // Dispatch events queued on the document since it was last driven, before running
         // the vdom so that it picks up any work their handlers schedule.
@@ -473,7 +474,7 @@ mod tests {
         for i in 0..100 {
             data.borrow_mut().insert(i, i);
             doc.vdom.mark_dirty(ScopeId::APP);
-            doc.poll(None);
+            doc.poll(Timestamp::ZERO, None);
         }
 
         // The `<main>` element should end up with exactly one keyed `div` per
@@ -494,7 +495,7 @@ mod tests {
 
     fn poll_until_idle(doc: &mut DioxusDocument) {
         for _ in 0..8 {
-            if !doc.poll(None) {
+            if !doc.poll(Timestamp::ZERO, None) {
                 return;
             }
         }

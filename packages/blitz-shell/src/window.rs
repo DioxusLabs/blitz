@@ -271,7 +271,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         inner.set_shell_provider(shell_provider);
         drop(inner);
 
-        self.poll();
+        self.poll(now);
         self.request_redraw();
 
         if retain_scroll_position {
@@ -406,10 +406,12 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.doc.inner_mut().destroy_surfaces();
     }
 
-    pub fn poll(&mut self) -> bool {
+    /// Poll the document (see [`Document::poll`]) at `now`, a time on this view's clock
+    /// (see [`now`](Self::now)), and request a redraw if it changed
+    pub fn poll(&mut self, now: Timestamp) -> bool {
         if let Some(waker) = &self.waker {
             let cx = std::task::Context::from_waker(waker);
-            if self.doc.poll(Some(cx)) {
+            if self.doc.poll(now, Some(cx)) {
                 self.request_redraw();
                 return true;
             }

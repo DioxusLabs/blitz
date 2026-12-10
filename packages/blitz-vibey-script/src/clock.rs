@@ -1,26 +1,19 @@
 //! The clock which drives JS-observable time (timers and `Date`).
 
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use blitz_traits::time::Timestamp;
-use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The clock used for JS timer deadlines and `Date`.
 ///
-/// In the default real mode it tracks the system's monotonic clock. In
-/// virtual mode, time only advances when the embedder calls
-/// [`advance_to`](ScriptClock::advance_to): embedders which drive timers
-/// manually (e.g. test runners) can jump straight to the next timer deadline
-/// instead of sleeping until it, while preserving timer ordering.
+/// The embedder owns the clock: time only advances when it passes a later time
+/// (to [`Document::poll`](blitz_dom::Document::poll), or as the timestamp of an
+/// event), so script observes the same time as the rest of the document.
 #[derive(Clone)]
 pub(crate) struct ScriptClock {
-    inner: Rc<RefCell<ClockMode>>,
-}
-
-enum ClockMode {
-    Real { origin: Instant, base: Timestamp },
-    Virtual { now: Timestamp },
+    now: Rc<Cell<Timestamp>>,
 }
 
 impl Default for ScriptClock {
@@ -30,45 +23,26 @@ impl Default for ScriptClock {
 }
 
 impl ScriptClock {
-    /// A real-mode clock which reads `start` now, and advances with the system's
-    /// monotonic clock
+    /// A clock which reads `start` until it is advanced
     pub fn new(start: Timestamp) -> Self {
         Self {
-            inner: Rc::new(RefCell::new(ClockMode::Real {
-                origin: Instant::now(),
-                base: start,
-            })),
+            now: Rc::new(Cell::new(start)),
         }
     }
 
     /// The current time according to this clock
     pub fn now(&self) -> Timestamp {
-        match *self.inner.borrow() {
-            ClockMode::Real { origin, base } => base + origin.elapsed(),
-            ClockMode::Virtual { now } => now,
-        }
+        self.now.get()
     }
 
-    /// Switch to virtual mode. Time is set to `now` and only advances via
-    /// [`advance_to`](Self::advance_to).
-    pub fn make_virtual(&self, now: Timestamp) {
-        let mut mode = self.inner.borrow_mut();
-        if matches!(*mode, ClockMode::Real { .. }) {
-            *mode = ClockMode::Virtual { now };
-        }
-    }
-
-    /// Advance a virtual clock to `deadline` (never backwards).
-    /// Does nothing in real mode.
-    pub fn advance_to(&self, deadline: Timestamp) {
-        if let ClockMode::Virtual { now } = &mut *self.inner.borrow_mut() {
-            *now = (*now).max(deadline);
-        }
+    /// Advance the clock to `now` (never backwards)
+    pub fn advance_to(&self, now: Timestamp) {
+        self.now.set(self.now.get().max(now));
     }
 }
 
 /// Adapter exposing a [`ScriptClock`] as a Boa [`Clock`](boa_engine::context::Clock),
-/// so that `Date` observes virtual time consistently with timers.
+/// so that `Date` observes the same time as timers.
 pub(crate) struct BoaClockAdapter {
     pub clock: ScriptClock,
     /// Wall-clock time (ms since the Unix epoch) at the clock's origin

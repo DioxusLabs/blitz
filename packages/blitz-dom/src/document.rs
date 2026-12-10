@@ -148,10 +148,14 @@ pub trait Document: Any + 'static {
 
     /// Poll any pending async operations, and flush changes to the underlying [`BaseDocument`]
     ///
+    /// `now` is the current time on the embedder's clock (the clock that drives
+    /// [`resolve_frame`](BaseDocument::resolve_frame)). Work which depends on time, such as
+    /// timers, runs as if the time were `now`.
+    ///
     /// The default implementation dispatches the events queued on the document (running
     /// their default actions) and returns whether there were any.
-    fn poll(&mut self, task_context: Option<TaskContext>) -> bool {
-        let _ = task_context;
+    fn poll(&mut self, now: Timestamp, task_context: Option<TaskContext>) -> bool {
+        let _ = (now, task_context);
         let mut doc = self.inner_mut();
         if !doc.has_pending_events() {
             return false;
@@ -187,7 +191,7 @@ pub trait Document: Any + 'static {
 
             // Dispatch the queued events, then resolve again: their handlers and default
             // actions may have changed the document, even if `poll` returns false.
-            let changed = self.poll(waker.map(TaskContext::from_waker));
+            let changed = self.poll(now, waker.map(TaskContext::from_waker));
 
             // The exception is a `poll` that left the events in the queue and changed
             // nothing (an implementation that doesn't dispatch queued events). Resolving
@@ -1084,12 +1088,12 @@ impl BaseDocument {
         }
     }
 
-    /// Poll all sub-documents (see [`Document::poll`]), allowing them to make progress
-    /// on any pending async operations (e.g. JavaScript timers). Hosts which poll a
-    /// wrapper around a [`BaseDocument`] should call this from their `poll` implementation.
+    /// Poll all sub-documents at `now` (see [`Document::poll`]), allowing them to make
+    /// progress on any pending async operations (e.g. JavaScript timers). Hosts which poll
+    /// a wrapper around a [`BaseDocument`] should call this from their `poll` implementation.
     ///
     /// Returns `true` if any sub-document reported changes.
-    pub fn poll_subdocuments(&mut self, waker: Option<&Waker>) -> bool {
+    pub fn poll_subdocuments(&mut self, now: Timestamp, waker: Option<&Waker>) -> bool {
         let mut has_changes = false;
         for node_id in self.sub_document_nodes.iter().copied() {
             let Some(sub_doc) = self
@@ -1100,7 +1104,7 @@ impl BaseDocument {
                 continue;
             };
             let task_context = waker.map(TaskContext::from_waker);
-            has_changes |= sub_doc.poll(task_context);
+            has_changes |= sub_doc.poll(now, task_context);
         }
         has_changes
     }

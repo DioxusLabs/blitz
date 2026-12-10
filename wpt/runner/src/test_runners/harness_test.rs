@@ -137,7 +137,7 @@ pub fn process_harness_test(
     // their own; they only decide the outcome if the harness never reports.
     let mut js_errors = Vec::new();
     let outcome = pump_timers_and_frames(&mut document, HARNESS_TIMEOUT, |document| {
-        let now = document.clock_now();
+        let now = document.script_time();
         document.inner_mut().resolve_frame(now);
         let messages = document.take_messages();
         if let Some((feature, command)) = messages

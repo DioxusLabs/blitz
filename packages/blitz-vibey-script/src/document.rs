@@ -130,33 +130,11 @@ impl ScriptDocument {
         self
     }
 
-    /// Switch the document's clock (which drives JS timer deadlines and
-    /// `Date`) to virtual time: time stops at the document's current frame time
-    /// and only advances via
-    /// [`advance_clock_to`](Self::advance_clock_to).
-    ///
-    /// Intended for embedders which drive timers manually by polling
-    /// [`next_timer_deadline`](Self::next_timer_deadline) and calling
-    /// [`poll`](Document::poll): instead of sleeping until the
-    /// next deadline they can jump the clock straight to it, preserving timer
-    /// ordering without wall-clock waiting. Should be combined with
-    /// [`without_timer_thread`](Self::without_timer_thread) (the timer thread
-    /// sleeps in real time).
-    pub fn with_virtual_time(self) -> Self {
-        let now = self.inner().frame_time();
-        self.runtime.ctx.state.borrow().clock.make_virtual(now);
-        self
-    }
-
-    /// The current time according to the document's clock (virtual or real)
-    pub fn clock_now(&self) -> Timestamp {
+    /// The time script currently observes (for timers and `Date`): the latest time
+    /// passed to [`poll`](Document::poll) or carried by a dispatched event, or the
+    /// document's frame time when it was created
+    pub fn script_time(&self) -> Timestamp {
         self.runtime.ctx.state.borrow().clock.now()
-    }
-
-    /// Advance a virtual clock to `deadline` (never backwards). Does nothing
-    /// unless [`with_virtual_time`](Self::with_virtual_time) was used.
-    pub fn advance_clock_to(&mut self, deadline: Timestamp) {
-        self.runtime.ctx.state.borrow().clock.advance_to(deadline);
     }
 
     /// Override the [`ScriptFetcher`] used to load external (`src="..."`) scripts
@@ -320,9 +298,9 @@ impl ScriptDocument {
     pub fn next_frame_deadline(&self) -> Option<Timestamp> {
         let inner = self.inner.borrow();
         if inner.has_pending_events() {
-            Some(self.clock_now())
+            Some(self.script_time())
         } else if inner.is_animating() {
-            Some(self.clock_now() + FRAME_INTERVAL)
+            Some(self.script_time() + FRAME_INTERVAL)
         } else {
             None
         }
@@ -408,7 +386,7 @@ impl ScriptDocument {
         let Some(deadline) = self.runtime.next_timer_deadline() else {
             return;
         };
-        let deadline = Instant::now() + (deadline - self.clock_now());
+        let deadline = Instant::now() + (deadline - self.script_time());
 
         let sender = self.timer_thread.get_or_insert_with(|| {
             let (tx, rx) = channel::<Instant>();
@@ -483,7 +461,7 @@ impl Document for ScriptDocument {
         self.arm_timer_thread();
     }
 
-    fn poll(&mut self, task_context: Option<TaskContext>) -> bool {
+    fn poll(&mut self, now: Timestamp, task_context: Option<TaskContext>) -> bool {
         // Store the waker so the timer thread can wake the event loop
         if let Some(cx) = &task_context {
             let mut waker = self.waker.lock().unwrap();
@@ -495,6 +473,8 @@ impl Document for ScriptDocument {
                 *waker = Some(cx.waker().clone());
             }
         }
+
+        self.runtime.ctx.state.borrow().clock.advance_to(now);
 
         // Execute scripts on first poll if they haven't been run explicitly
         let mut ran = false;
