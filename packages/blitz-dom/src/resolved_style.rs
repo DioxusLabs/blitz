@@ -6,11 +6,11 @@
 //! `transform-origin`, grid track sizes) it is the *used* value, computed from
 //! the most recent layout.
 
+use crate::stylo::author_parser_context;
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::computed_values::box_sizing::T as BoxSizing;
 use style::computed_values::position::T as Position;
-use style::parser::ParserContext;
 use style::properties::declaration_block::{Importance, parse_style_attribute};
 use style::properties::{
     ComputedValues, NonCustomPropertyId, PropertyDeclaration, PropertyDeclarationBlock,
@@ -118,17 +118,7 @@ pub fn parse_transform_matrix(value: &str) -> Option<([f64; 16], bool)> {
     use style::properties::longhands::transform;
     // Transform lists cannot contain URLs, so any base URL will do
     let url_data = UrlExtraData(ServoArc::new(Url::parse("about:blank").unwrap()));
-    let context = ParserContext::new(
-        Origin::Author,
-        &url_data,
-        Some(CssRuleType::Style),
-        ParsingMode::DEFAULT,
-        QuirksMode::NoQuirks,
-        Default::default(),
-        None,
-        None,
-        Default::default(),
-    );
+    let context = author_parser_context(&url_data, CssRuleType::Style, QuirksMode::NoQuirks);
     let mut parser = Parser::new(value);
     let transform = parser
         .parse_entirely(|t| transform::parse(&context, t))
@@ -298,18 +288,7 @@ impl BaseDocument {
             return false;
         };
 
-        let url_data = self.url.url_extra_data();
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
+        let mut context = self.stylo_parser_context(CssRuleType::Style);
         condition.eval(&mut context)
     }
 
@@ -339,7 +318,7 @@ impl BaseDocument {
     /// for nodes without styles.
     ///
     /// Layout-dependent properties (`width`/`height`, margins, padding, insets,
-    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so [`resolve`](Self::resolve) should be called
+    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so [`resolve`](Self::resolve_frame) should be called
     /// before this method to ensure layout is up to date.
     pub fn resolved_style_value(&self, node_id: NodeId, property_name: &str) -> String {
         let Some(node) = self.get_node(node_id) else {

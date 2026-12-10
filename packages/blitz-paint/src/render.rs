@@ -45,6 +45,7 @@ use style::{
 use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
 use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
 use style::computed_values::isolation::T as Isolation;
+use style::computed_values::position::T as Position;
 use style::values::generics::color::GenericColor;
 use taffy::Layout;
 
@@ -376,14 +377,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         root: bool,
     ) {
         let node = &self.dom.as_ref().tree()[node_id];
-        if matches!(node.taffy_display(), taffy::Display::None) || (!root && node.is_out_of_flow())
-        {
-            return;
-        }
         let Some(styles) = node.primary_styles() else {
             return;
         };
-        if styles.get_inherited_box().visibility != StyloVisibility::Visible
+        if styles.clone_display().outside() == DisplayOutside::None
+            || (!root && node.is_out_of_flow())
+            || styles.get_inherited_box().visibility != StyloVisibility::Visible
             || node.element_data().is_none()
         {
             return;
@@ -462,15 +461,15 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     ) {
         let node = &self.dom.as_ref().tree()[node_id];
 
-        // Early return if the element is hidden
-        if matches!(node.taffy_display(), taffy::Display::None) {
-            return;
-        }
-
         // Only draw elements with a style
         let Some(styles) = node.primary_styles() else {
             return;
         };
+
+        // Neither display: none nor display: contents paints a box.
+        if styles.clone_display().outside() == DisplayOutside::None {
+            return;
+        }
 
         // Hide inputs with type=hidden
         // Implemented here rather than using the style engine for performance reasons
@@ -1084,7 +1083,7 @@ impl ElementCx<'_, '_> {
         if let Some(input_data) = self.text_input {
             // For single-line inputs, add an offset to vertically center the text input layout
             // within the content box of it's node.
-            let y_offset = self.node.text_input_v_centering_offset(self.scale);
+            let y_offset = self.node.text_input_v_centering_offset();
             let subpixel_offset = input_data.content_box_subpixel_offset;
             let pos = Point {
                 x: pos.x + subpixel_offset.x as f64,
@@ -1242,7 +1241,7 @@ impl ElementCx<'_, '_> {
                 // scroll (applied in `paint_scene`). A fixed box contained by a
                 // transformed ancestor scrolls with it like any out-of-flow box.
                 let child = &self.context.dom.as_ref().tree()[*child_id];
-                let child_transform = if child.taffy_position() == taffy::Position::Fixed
+                let child_transform = if child.position() == Position::Fixed
                     && Some(self.node.id) == self.context.root_element_id
                 {
                     let scroll = self.context.dom.as_ref().viewport_scroll();
@@ -1496,13 +1495,20 @@ impl ElementCx<'_, '_> {
             let shape = &self.frame.border_box;
             let stroke = Stroke::new(self.scale);
 
-            let stroke_color = match self.node.taffy_display() {
-                taffy::Display::Block | taffy::Display::FlowRoot => {
+            let display_inside = self
+                .node
+                .display_style()
+                .map_or(DisplayInside::Flow, |display| display.inside());
+            let stroke_color = match display_inside {
+                DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell => {
                     Color::new([1.0, 0.0, 0.0, 1.0])
                 }
-                taffy::Display::Flex => Color::new([0.0, 1.0, 0.0, 1.0]),
-                taffy::Display::Grid => Color::new([0.0, 0.0, 1.0, 1.0]),
-                taffy::Display::None => Color::new([0.0, 0.0, 1.0, 1.0]),
+                DisplayInside::Grid
+                | DisplayInside::Table
+                | DisplayInside::None
+                | DisplayInside::Contents => Color::new([0.0, 0.0, 1.0, 1.0]),
+                // Unmapped display types fall back to flex layout.
+                _ => Color::new([0.0, 1.0, 0.0, 1.0]),
             };
 
             scene.stroke(
@@ -1541,7 +1547,6 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
     let border_box = Rect::new(0.0, 0.0, width * scale, height * scale);
     let border = insets_from_taffy_rect(layout.border.map(|p| p as f64 * scale));
     let padding = insets_from_taffy_rect(layout.padding.map(|p| p as f64 * scale));
-    let outline_width = style.get_outline().outline_width.0.to_f64_px() * scale;
 
     // Resolve the radii to a length. need to downscale since the radii are in document pixels
     let resolve_w = CSSPixelLength::new(width as _);
@@ -1560,7 +1565,7 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
         bottom_left: resolve_radii(&s_border.border_bottom_left_radius),
     };
 
-    CssBox::new(border_box, border, padding, outline_width, border_radii)
+    CssBox::new(border_box, border, padding, border_radii)
 }
 
 /// Far enough past any viewport that an unclipped axis never clips, and small enough

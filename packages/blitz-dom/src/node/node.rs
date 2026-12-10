@@ -2,7 +2,7 @@ use crate::Document;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, DomEventData, HitResult, PointerCoords,
+    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use style::computed_values::flex_direction::T as FlexDirection;
 use style::computed_values::isolation::T as Isolation;
 use style::computed_values::overflow_x::T as Overflow;
@@ -145,6 +145,20 @@ pub struct Node {
 unsafe impl Send for Node {}
 unsafe impl Sync for Node {}
 
+/// Selector matching on different Stylo workers can set bits on the same node.
+#[derive(Default)]
+pub struct AtomicSelectorFlags(AtomicUsize);
+
+impl AtomicSelectorFlags {
+    pub fn get(&self) -> ElementSelectorFlags {
+        ElementSelectorFlags::from_bits_retain(self.0.load(Ordering::Relaxed))
+    }
+
+    pub fn insert(&self, flags: ElementSelectorFlags) {
+        self.0.fetch_or(flags.bits(), Ordering::Relaxed);
+    }
+}
+
 /// Generates forwarding accessors for fields that live on both [`ElementData`]
 /// (element / anonymous block nodes) and [`DocumentData`] (the document node).
 macro_rules! universal_accessors {
@@ -186,7 +200,7 @@ universal_accessors! {
     // `apply_selector_flags` deposits `for_parent()` flags on the parent node,
     // and the parent of the root <html> element is the document -- so the
     // document has to be able to hold selector flags too.
-    selector_flags / selector_flags_mut: Cell<ElementSelectorFlags>,
+    selector_flags / selector_flags_mut: AtomicSelectorFlags,
 }
 
 impl Node {
@@ -301,6 +315,20 @@ impl Node {
     }
 
     #[inline]
+    /// The data of a `scroll` or `scrollend` event for this node
+    pub fn scroll_event_data(&self) -> BlitzScrollEvent {
+        let offset = *self.scroll_offset();
+        let layout = *self.final_layout();
+        BlitzScrollEvent {
+            scroll_top: offset.y,
+            scroll_left: offset.x,
+            scroll_width: self.scroll_width() as i32,
+            scroll_height: self.scroll_height() as i32,
+            client_width: layout.size.width as i32,
+            client_height: layout.size.height as i32,
+        }
+    }
+
     pub fn scroll_offset_mut(&mut self) -> &mut crate::Point<f64> {
         &mut self.layout_data_mut().scroll_offset
     }
@@ -491,7 +519,8 @@ impl Node {
         }
     }
 
-    pub(crate) fn display_style(&self) -> Option<StyloDisplay> {
+    /// The computed display, adjusted for button inputs, if the node has styles.
+    pub fn display_style(&self) -> Option<StyloDisplay> {
         let display = self.primary_styles().as_ref()?.clone_display();
         Some(
             if self.element_data().is_some_and(|el| el.is_button_input()) {
@@ -872,24 +901,12 @@ impl Node {
         self.element_data_mut().and_then(|el| el.sub_doc_data_mut())
     }
 
-    pub fn text_input_v_centering_offset(&self, scale: f64) -> f64 {
-        // For single-line inputs, add an offset to vertically center the text input layout
-        // within the content box of it's node.
-        if let Some(input_data) = self
-            .data
-            .downcast_element()
+    pub fn text_input_v_centering_offset(&self) -> f64 {
+        self.element_data()
             .and_then(|el| el.text_input_data())
-        {
-            if !input_data.is_multiline {
-                let content_box_height = self.final_layout().content_box_height();
-                let input_height = input_data.editor.try_layout().unwrap().height() / scale as f32;
-                let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
-
-                return y_offset as f64;
-            }
-        }
-
-        0.0
+            .map_or(0.0, |input| {
+                f64::from(input.vertical_centering_offset(self.final_layout().content_box_height()))
+            })
     }
 }
 
@@ -1106,6 +1123,26 @@ impl Node {
         matches!(self.data, NodeData::Element { .. })
     }
 
+    /// Whether this is the document's root element (`<html>`). Its containing block is the
+    /// document node, so `containing_block().is_none()` does not tell it apart.
+    pub fn is_root_element(&self) -> bool {
+        self.is_element()
+            && self
+                .parent
+                .is_some_and(|parent| matches!(self.with(parent).data, NodeData::Document(_)))
+    }
+
+    /// Whether the viewport positions this box rather than the page: a fixed box whose
+    /// containing block is the root element, or a box inside one. Such a box does not move
+    /// when the page scrolls.
+    pub fn is_viewport_anchored(&self) -> bool {
+        let Some(containing_block) = self.containing_block().map(|id| self.with(id)) else {
+            return false;
+        };
+        (self.position() == Position::Fixed && containing_block.is_root_element())
+            || containing_block.is_viewport_anchored()
+    }
+
     pub fn is_anonymous(&self) -> bool {
         matches!(self.data, NodeData::AnonymousBlock { .. })
     }
@@ -1299,12 +1336,11 @@ impl Node {
             .unwrap_or(taffy::Display::Block)
     }
 
-    /// The node's `position` as a [`taffy::Position`]. Returns [`taffy::Position::Static`]
-    /// for nodes without computed styles (e.g. text nodes).
-    pub fn taffy_position(&self) -> taffy::Position {
+    /// The node's computed `position` (`static` for nodes without styles).
+    pub fn position(&self) -> Position {
         self.primary_styles()
-            .map(|s| stylo_taffy::convert::position(s.get_box().position))
-            .unwrap_or(taffy::Position::Static)
+            .map(|s| s.get_box().position)
+            .unwrap_or(Position::Static)
     }
 
     /// Whether the node is an out-of-flow box that Taffy positions from its containing
@@ -1616,15 +1652,15 @@ impl Node {
             let Some(child) = self.tree().get(*child_id) else {
                 continue;
             };
-            let child_position = child.taffy_position();
+            let child_position = child.position();
             let mut child_x = x;
             let mut child_y = y;
-            if child_position.is_out_of_flow() {
+            if child_position.is_absolutely_positioned() {
                 // Fixed-position children of the root element are positioned
                 // against the viewport and do not scroll with it. (A fixed box
                 // whose containing block is a transformed ancestor scrolls with
                 // that ancestor like any other out-of-flow box.)
-                if child_position == taffy::Position::Fixed && self.containing_block().is_none() {
+                if child_position == Position::Fixed && self.is_root_element() {
                     child_x -= self.scroll_offset().x as f32;
                     child_y -= self.scroll_offset().y as f32;
                     let viewport_scroll = self.tree().viewport_scroll();
@@ -2042,7 +2078,12 @@ impl Node {
             inline = wm.direction().is_rtl();
             block = wm.block_left_is_end();
             vertical = wm.swaps_axes();
-            if self.taffy_display() == taffy::Display::Flex {
+            if self.display_style().is_some_and(|display| {
+                matches!(
+                    display.inside(),
+                    DisplayInside::Flex | DisplayInside::WebkitBox
+                )
+            }) {
                 let position = style.get_position();
                 let row = matches!(
                     position.flex_direction,

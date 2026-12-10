@@ -5,7 +5,7 @@
 
 use blitz_test_harness::{Harness, HarnessOptions, pointer_event};
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent,
+    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent, UiEventData,
 };
 use keyboard_types::Modifiers;
 
@@ -38,9 +38,9 @@ fn finger_input_generates_touch_events() {
     let mut harness = target_harness();
     let finger = BlitzPointerId::finger(0);
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(finger, 50.0, 50.0)),
-        UiEvent::PointerMove(event(finger, 60.0, 60.0)),
-        UiEvent::PointerUp(event(finger, 60.0, 60.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(finger, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerMove(event(finger, 60.0, 60.0))),
+        UiEvent::untimed(UiEventData::PointerUp(event(finger, 60.0, 60.0))),
     ]);
 
     assert!(
@@ -73,9 +73,9 @@ fn pen_input_generates_touch_events() {
     let mut harness = target_harness();
     let pen = BlitzPointerId::PEN;
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(pen, 50.0, 50.0)),
-        UiEvent::PointerMove(event(pen, 60.0, 60.0)),
-        UiEvent::PointerUp(event(pen, 60.0, 60.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(pen, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerMove(event(pen, 60.0, 60.0))),
+        UiEvent::untimed(UiEventData::PointerUp(event(pen, 60.0, 60.0))),
     ]);
 
     assert!(
@@ -106,8 +106,8 @@ fn finger_cancel_generates_pointercancel_and_touchcancel() {
     let mut harness = target_harness();
     let finger = BlitzPointerId::finger(0);
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(finger, 50.0, 50.0)),
-        UiEvent::PointerCancel(event(finger, 50.0, 50.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(finger, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerCancel(event(finger, 50.0, 50.0))),
     ]);
 
     assert!(
@@ -141,8 +141,8 @@ fn pen_cancel_generates_pointercancel_and_touchcancel() {
     let mut harness = target_harness();
     let pen = BlitzPointerId::PEN;
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(pen, 50.0, 50.0)),
-        UiEvent::PointerCancel(event(pen, 50.0, 50.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(pen, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerCancel(event(pen, 50.0, 50.0))),
     ]);
 
     assert!(
@@ -160,8 +160,8 @@ fn mouse_cancel_generates_pointercancel_without_touch_or_mouse() {
     let mut harness = target_harness();
     let mouse = BlitzPointerId::MOUSE;
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(mouse, 50.0, 50.0)),
-        UiEvent::PointerCancel(event(mouse, 50.0, 50.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(mouse, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerCancel(event(mouse, 50.0, 50.0))),
     ]);
 
     assert!(
@@ -184,9 +184,9 @@ fn mouse_input_does_not_generate_touch_events() {
     let mut harness = target_harness();
     let mouse = BlitzPointerId::MOUSE;
     let names = harness.dispatch_recorded([
-        UiEvent::PointerDown(event(mouse, 50.0, 50.0)),
-        UiEvent::PointerMove(event(mouse, 60.0, 60.0)),
-        UiEvent::PointerUp(event(mouse, 60.0, 60.0)),
+        UiEvent::untimed(UiEventData::PointerDown(event(mouse, 50.0, 50.0))),
+        UiEvent::untimed(UiEventData::PointerMove(event(mouse, 60.0, 60.0))),
+        UiEvent::untimed(UiEventData::PointerUp(event(mouse, 60.0, 60.0))),
     ]);
 
     assert!(

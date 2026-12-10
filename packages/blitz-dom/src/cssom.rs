@@ -7,6 +7,7 @@
 //! style rules, `@keyframes`, ...). An empty path denotes the stylesheet's own
 //! top-level rule list.
 
+use crate::stylo::author_parser_context;
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use selectors::parser::{ParseRelative, SelectorList};
@@ -861,17 +862,8 @@ impl BaseDocument {
                 let Ok(id) = FontFaceDescriptorId::from_ident(property) else {
                     return Ok(());
                 };
-                let context = ParserContext::new(
-                    Origin::Author,
-                    &url_data,
-                    Some(CssRuleType::FontFace),
-                    ParsingMode::DEFAULT,
-                    QuirksMode::NoQuirks,
-                    Default::default(),
-                    None,
-                    None,
-                    Default::default(),
-                );
+                let context =
+                    author_parser_context(&url_data, CssRuleType::FontFace, QuirksMode::NoQuirks);
                 let mut parser = Parser::new(value);
                 let mut guard = lock.write();
                 let descriptors = &mut font_face.write_with(&mut guard).descriptors;
