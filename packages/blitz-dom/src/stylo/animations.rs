@@ -49,8 +49,6 @@ pub(super) fn advance_animations(
     let mut sets = animations.sets.write();
     for (key, set) in sets.iter_mut() {
         let node_id = NodeId::from_u64(key.node.id() as u64);
-        let pseudo = pseudo_element_name(key);
-        let order = pseudo_element_order(key);
 
         // Drop animations belonging to nodes that are no longer in the
         // document. A removed element is never restyled, so it would never
@@ -63,13 +61,13 @@ pub(super) fn advance_animations(
             .is_some_and(|node| node.flags.is_in_document());
         if !in_document {
             // Removing an element cancels its animations and transitions
+            let mut set_events = SetEvents::new(key, &mut removed_events);
             for animation in &set.animations {
                 if !matches!(
                     animation.state,
                     AnimationState::Finished | AnimationState::Canceled
                 ) {
-                    let data = animation_cancel_event(animation, &pseudo, now);
-                    removed_events.push((node_id, order, DomEventData::AnimationCancel(data)));
+                    set_events.animation_cancel(animation, now);
                 }
             }
             for transition in &set.transitions {
@@ -79,8 +77,7 @@ pub(super) fn advance_animations(
                         AnimationState::Finished | AnimationState::Canceled
                     )
                 {
-                    let data = transition_cancel_event(transition, &pseudo, now);
-                    removed_events.push((node_id, order, DomEventData::TransitionCancel(data)));
+                    set_events.transition_cancel(transition, now);
                 }
             }
             set.animations.clear();
@@ -98,6 +95,8 @@ pub(super) fn advance_animations(
             animation_counts.insert(key.clone(), set.animations.len());
         }
 
+        let mut set_events = SetEvents::new(key, &mut events);
+
         for animation in set.animations.iter_mut() {
             // Stylo doesn't use the start time of a paused animation. Keep it at what it
             // would be if the animation was running, so that it is still meaningful if
@@ -108,8 +107,7 @@ pub(super) fn advance_animations(
 
             if animation.state == AnimationState::Pending && animation.started_at <= now {
                 animation.state = AnimationState::Running;
-                let data = animation_start_event(animation, &pseudo);
-                events.push((node_id, order, DomEventData::AnimationStart(data)));
+                set_events.animation_start(animation);
             }
 
             // More than one iteration may have passed since the last frame
@@ -120,24 +118,20 @@ pub(super) fn advance_animations(
 
             if animation.state == AnimationState::Running && animation.has_ended(now) {
                 animation.state = AnimationState::Finished;
-                let data = animation_end_event(animation, &pseudo);
-                events.push((node_id, order, DomEventData::AnimationEnd(data)));
+                set_events.animation_end(animation);
             } else if iterated {
-                let data = animation_iteration_event(animation, &pseudo);
-                events.push((node_id, order, DomEventData::AnimationIteration(data)));
+                set_events.animation_iteration(animation);
             }
         }
 
         for transition in set.transitions.iter_mut() {
             if transition.state == AnimationState::Pending && transition.start_time <= now {
                 transition.state = AnimationState::Running;
-                let data = transition_start_event(transition, &pseudo);
-                events.push((node_id, order, DomEventData::TransitionStart(data)));
+                set_events.transition_start(transition);
             }
             if transition.state == AnimationState::Running && transition.has_ended(now) {
                 transition.state = AnimationState::Finished;
-                let data = transition_end_event(transition, &pseudo);
-                events.push((node_id, order, DomEventData::TransitionEnd(data)));
+                set_events.transition_end(transition);
             }
         }
     }
@@ -163,31 +157,26 @@ impl BaseDocument {
         } = frame;
         let mut sets = self.animations.sets.write();
         for (key, set) in sets.iter_mut() {
-            let node_id = NodeId::from_u64(key.node.id() as u64);
-            let pseudo = pseudo_element_name(key);
-            let order = pseudo_element_order(key);
+            let mut set_events = SetEvents::new(key, &mut events);
 
             let old_animation_count = animation_counts.get(key).copied().unwrap_or(0);
             for (idx, animation) in set.animations.iter_mut().enumerate() {
                 match animation.state {
                     AnimationState::Canceled => {
                         if !animation_had_finished(animation, now) {
-                            let data = animation_cancel_event(animation, &pseudo, now);
-                            events.push((node_id, order, DomEventData::AnimationCancel(data)));
+                            set_events.animation_cancel(animation, now);
                         }
                     }
                     AnimationState::Pending if animation.is_new && animation.started_at <= now => {
                         animation.state = AnimationState::Running;
-                        let data = animation_start_event(animation, &pseudo);
-                        events.push((node_id, order, DomEventData::AnimationStart(data)));
+                        set_events.animation_start(animation);
                     }
                     // An animation which is created paused never becomes pending, and one
                     // unpaused after its delay goes straight to running
                     AnimationState::Paused(progress)
                         if idx >= old_animation_count && progress >= 0.0 =>
                     {
-                        let data = animation_start_event(animation, &pseudo);
-                        events.push((node_id, order, DomEventData::AnimationStart(data)));
+                        set_events.animation_start(animation);
                     }
                     _ => {}
                 }
@@ -197,16 +186,13 @@ impl BaseDocument {
             for transition in set.transitions.iter_mut() {
                 if transition.state == AnimationState::Canceled {
                     if !transition.is_new && !transition.has_ended(now) {
-                        let data = transition_cancel_event(transition, &pseudo, now);
-                        events.push((node_id, order, DomEventData::TransitionCancel(data)));
+                        set_events.transition_cancel(transition, now);
                     }
                 } else if transition.is_new {
-                    let data = transition_run_event(transition, &pseudo);
-                    events.push((node_id, order, DomEventData::TransitionRun(data)));
+                    set_events.transition_run(transition);
                     if transition.state == AnimationState::Pending && transition.start_time <= now {
                         transition.state = AnimationState::Running;
-                        let data = transition_start_event(transition, &pseudo);
-                        events.push((node_id, order, DomEventData::TransitionStart(data)));
+                        set_events.transition_start(transition);
                     }
                 }
                 transition.is_new = false;
@@ -255,23 +241,116 @@ impl BaseDocument {
     }
 }
 
-/// The value of the `pseudoElement` attribute of the events of the animations in a set
-fn pseudo_element_name(key: &AnimationSetKey) -> String {
-    key.pseudo_element
-        .as_ref()
-        .map(|pseudo| pseudo.to_css_string())
-        .unwrap_or_default()
+/// Collects the events of the animations and transitions in one set
+struct SetEvents<'a> {
+    /// The element the events are dispatched to: the originating element for a
+    /// pseudo-element's set
+    node_id: NodeId,
+    /// Where the set's events sort among those of the same element's other sets: the
+    /// element itself, then `::marker`, `::before` and `::after`
+    order: u8,
+    /// The value of the events' `pseudoElement` attribute
+    pseudo_element: String,
+    events: &'a mut Vec<(NodeId, u8, DomEventData)>,
 }
 
-/// Where the events of the animations in a set sort among those of the same element's other
-/// sets: the element itself, then `::marker`, `::before` and `::after`
-fn pseudo_element_order(key: &AnimationSetKey) -> u8 {
-    match key.pseudo_element {
-        None => 0,
-        Some(PseudoElement::Marker) => 1,
-        Some(PseudoElement::Before) => 2,
-        Some(PseudoElement::After) => 3,
-        Some(_) => 4,
+impl<'a> SetEvents<'a> {
+    fn new(key: &AnimationSetKey, events: &'a mut Vec<(NodeId, u8, DomEventData)>) -> Self {
+        let order = match key.pseudo_element {
+            None => 0,
+            Some(PseudoElement::Marker) => 1,
+            Some(PseudoElement::Before) => 2,
+            Some(PseudoElement::After) => 3,
+            Some(_) => 4,
+        };
+        let pseudo_element = key
+            .pseudo_element
+            .as_ref()
+            .map(|pseudo| pseudo.to_css_string())
+            .unwrap_or_default();
+        Self {
+            node_id: NodeId::from_u64(key.node.id() as u64),
+            order,
+            pseudo_element,
+            events,
+        }
+    }
+
+    fn push(&mut self, data: DomEventData) {
+        self.events.push((self.node_id, self.order, data));
+    }
+
+    fn animation_event(&self, animation: &Animation, elapsed: f64) -> BlitzAnimationEvent {
+        BlitzAnimationEvent {
+            animation_name: animation.name.to_string(),
+            elapsed_time: elapsed as f32,
+            pseudo_element: self.pseudo_element.clone(),
+        }
+    }
+
+    fn animation_start(&mut self, animation: &Animation) {
+        // An animation with a negative delay starts part way through
+        let elapsed = (-animation.delay).clamp(0.0, active_duration(animation));
+        let data = self.animation_event(animation, elapsed);
+        self.push(DomEventData::AnimationStart(data));
+    }
+
+    /// For an animation which has just begun a new iteration
+    fn animation_iteration(&mut self, animation: &Animation) {
+        let elapsed = completed_iterations(animation) * animation.duration;
+        let data = self.animation_event(animation, elapsed);
+        self.push(DomEventData::AnimationIteration(data));
+    }
+
+    fn animation_end(&mut self, animation: &Animation) {
+        let data = self.animation_event(animation, active_duration(animation));
+        self.push(DomEventData::AnimationEnd(data));
+    }
+
+    /// For an animation canceled at `now`
+    fn animation_cancel(&mut self, animation: &Animation, now: f64) {
+        // `started_at` is the start of the current iteration, and is in the future for an
+        // animation which is still in its delay
+        let elapsed =
+            completed_iterations(animation) * animation.duration + (now - animation.started_at);
+        let elapsed = elapsed.clamp(0.0, active_duration(animation));
+        let data = self.animation_event(animation, elapsed);
+        self.push(DomEventData::AnimationCancel(data));
+    }
+
+    fn transition_event(&self, transition: &Transition, elapsed: f64) -> BlitzTransitionEvent {
+        let property = transition.property_animation.property_id();
+        BlitzTransitionEvent {
+            property_name: property.name().into_owned(),
+            elapsed_time: elapsed as f32,
+            pseudo_element: self.pseudo_element.clone(),
+        }
+    }
+
+    fn transition_run(&mut self, transition: &Transition) {
+        let data = self.transition_event(transition, 0.0);
+        self.push(DomEventData::TransitionRun(data));
+    }
+
+    fn transition_start(&mut self, transition: &Transition) {
+        // A transition with a negative delay starts part way through
+        let duration = transition.property_animation.duration;
+        let data = self.transition_event(transition, (-transition.delay).clamp(0.0, duration));
+        self.push(DomEventData::TransitionStart(data));
+    }
+
+    fn transition_end(&mut self, transition: &Transition) {
+        let data = self.transition_event(transition, transition.property_animation.duration);
+        self.push(DomEventData::TransitionEnd(data));
+    }
+
+    /// For a transition canceled at `now`
+    fn transition_cancel(&mut self, transition: &Transition, now: f64) {
+        // `start_time` is in the future for a transition which is still in its delay
+        let duration = transition.property_animation.duration;
+        let elapsed = (now - transition.start_time).clamp(0.0, duration);
+        let data = self.transition_event(transition, elapsed);
+        self.push(DomEventData::TransitionCancel(data));
     }
 }
 
@@ -303,97 +382,4 @@ fn animation_had_finished(animation: &Animation, now: f64) -> bool {
         }
         KeyframesIterationState::Infinite(_) => false,
     }
-}
-
-fn animation_event(
-    animation: &Animation,
-    pseudo_element: &str,
-    elapsed: f64,
-) -> BlitzAnimationEvent {
-    BlitzAnimationEvent {
-        animation_name: animation.name.to_string(),
-        elapsed_time: elapsed as f32,
-        pseudo_element: pseudo_element.to_string(),
-    }
-}
-
-/// The data of the `animationstart` event of an animation
-fn animation_start_event(animation: &Animation, pseudo_element: &str) -> BlitzAnimationEvent {
-    // An animation with a negative delay starts part way through
-    let elapsed = (-animation.delay).clamp(0.0, active_duration(animation));
-    animation_event(animation, pseudo_element, elapsed)
-}
-
-/// The data of the `animationiteration` event of an animation which has just begun a new
-/// iteration
-fn animation_iteration_event(animation: &Animation, pseudo_element: &str) -> BlitzAnimationEvent {
-    let elapsed = completed_iterations(animation) * animation.duration;
-    animation_event(animation, pseudo_element, elapsed)
-}
-
-/// The data of the `animationend` event of an animation
-fn animation_end_event(animation: &Animation, pseudo_element: &str) -> BlitzAnimationEvent {
-    animation_event(animation, pseudo_element, active_duration(animation))
-}
-
-/// The data of the `animationcancel` event of an animation canceled at `now`
-fn animation_cancel_event(
-    animation: &Animation,
-    pseudo_element: &str,
-    now: f64,
-) -> BlitzAnimationEvent {
-    // `started_at` is the start of the current iteration, and is in the future for an
-    // animation which is still in its delay
-    let elapsed =
-        completed_iterations(animation) * animation.duration + (now - animation.started_at);
-    let elapsed = elapsed.clamp(0.0, active_duration(animation));
-    animation_event(animation, pseudo_element, elapsed)
-}
-
-fn transition_event(
-    transition: &Transition,
-    pseudo_element: &str,
-    elapsed: f64,
-) -> BlitzTransitionEvent {
-    BlitzTransitionEvent {
-        property_name: transition
-            .property_animation
-            .property_id()
-            .name()
-            .into_owned(),
-        elapsed_time: elapsed as f32,
-        pseudo_element: pseudo_element.to_string(),
-    }
-}
-
-/// The data of the `transitionrun` event of a transition
-fn transition_run_event(transition: &Transition, pseudo_element: &str) -> BlitzTransitionEvent {
-    transition_event(transition, pseudo_element, 0.0)
-}
-
-/// The data of the `transitionstart` event of a transition
-fn transition_start_event(transition: &Transition, pseudo_element: &str) -> BlitzTransitionEvent {
-    // A transition with a negative delay starts part way through
-    let elapsed = (-transition.delay).clamp(0.0, transition.property_animation.duration);
-    transition_event(transition, pseudo_element, elapsed)
-}
-
-/// The data of the `transitionend` event of a transition
-fn transition_end_event(transition: &Transition, pseudo_element: &str) -> BlitzTransitionEvent {
-    transition_event(
-        transition,
-        pseudo_element,
-        transition.property_animation.duration,
-    )
-}
-
-/// The data of the `transitioncancel` event of a transition canceled at `now`
-fn transition_cancel_event(
-    transition: &Transition,
-    pseudo_element: &str,
-    now: f64,
-) -> BlitzTransitionEvent {
-    // `start_time` is in the future for a transition which is still in its delay
-    let elapsed = (now - transition.start_time).clamp(0.0, transition.property_animation.duration);
-    transition_event(transition, pseudo_element, elapsed)
 }
