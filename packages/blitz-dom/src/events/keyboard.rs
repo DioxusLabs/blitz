@@ -132,6 +132,7 @@ impl BaseDocument {
                 self.shell_provider.request_redraw();
             }
             GeneratedTextInputEvent::Submit => {
+                self.commit_focused_input_change(node_id, timestamp);
                 implicit_form_submission(self, node_id, timestamp);
             }
         }

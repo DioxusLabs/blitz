@@ -405,11 +405,17 @@ impl DocumentMutator<'_> {
         if *attr == local_name!("value") {
             if let Some(input_data) = element.text_input_data_mut() {
                 // Update text input value
-                input_data.set_text(
-                    &mut self.doc.font_ctx.lock().unwrap(),
-                    &mut self.doc.layout_ctx,
-                    value,
-                );
+                if input_data.editor.text() != value {
+                    input_data.set_text(
+                        &mut self.doc.font_ctx.lock().unwrap(),
+                        &mut self.doc.layout_ctx,
+                        value,
+                    );
+                    if self.doc.focus_node_id == Some(node_id) {
+                        self.doc.focused_input_committed_value =
+                            Some(input_data.editor.raw_text().to_string());
+                    }
+                }
             }
             return;
         }
@@ -545,11 +551,17 @@ impl DocumentMutator<'_> {
         // Update text input value
         if name.local == local_name!("value") {
             if let Some(input_data) = element.text_input_data_mut() {
-                input_data.set_text(
-                    &mut self.doc.font_ctx.lock().unwrap(),
-                    &mut self.doc.layout_ctx,
-                    "",
-                );
+                if input_data.editor.text() != "" {
+                    input_data.set_text(
+                        &mut self.doc.font_ctx.lock().unwrap(),
+                        &mut self.doc.layout_ctx,
+                        "",
+                    );
+                    if self.doc.focus_node_id == Some(node_id) {
+                        self.doc.focused_input_committed_value =
+                            Some(input_data.editor.raw_text().to_string());
+                    }
+                }
             }
         }
 
