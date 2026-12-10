@@ -102,7 +102,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
-        DomEventData::Input(_) => None,
+        DomEventData::Input(_) | DomEventData::Change(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -314,7 +314,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Ime(event) => {
             handle_ime_event(doc, event.clone(), timestamp);
         }
-        DomEventData::Input(_) => {
+        DomEventData::Input(_) | DomEventData::Change(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {

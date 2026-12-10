@@ -657,13 +657,21 @@ pub(crate) fn handle_click(
                     let value = is_checked.to_string();
                     doc.queue_ua_event(
                         node_id,
-                        DomEventData::Input(BlitzInputEvent { value }),
+                        DomEventData::Input(BlitzInputEvent {
+                            value: value.clone(),
+                        }),
+                        timestamp,
+                    );
+                    doc.queue_ua_event(
+                        node_id,
+                        DomEventData::Change(BlitzInputEvent { value }),
                         timestamp,
                     );
                     doc.set_focus_to_at(node_id, timestamp);
                     break 'matched;
                 }
                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
+                    let was_checked = el.checkbox_input_checked().unwrap_or(false);
                     if let Some(radio_set) = el.attr(local_name!("name")).map(str::to_string) {
                         BaseDocument::toggle_radio(doc, radio_set, node_id);
                     } else if el.checkbox_input_checked().is_some() {
@@ -675,13 +683,25 @@ pub(crate) fn handle_click(
                         });
                     }
 
-                    // TODO: make input event conditional on value actually changing
-                    let value = String::from("true");
-                    doc.queue_ua_event(
-                        node_id,
-                        DomEventData::Input(BlitzInputEvent { value }),
-                        timestamp,
-                    );
+                    let is_checked = doc.nodes[node_id]
+                        .element_data()
+                        .and_then(|el| el.checkbox_input_checked())
+                        .unwrap_or(false);
+                    if !was_checked && is_checked {
+                        let value = String::from("true");
+                        doc.queue_ua_event(
+                            node_id,
+                            DomEventData::Input(BlitzInputEvent {
+                                value: value.clone(),
+                            }),
+                            timestamp,
+                        );
+                        doc.queue_ua_event(
+                            node_id,
+                            DomEventData::Change(BlitzInputEvent { value }),
+                            timestamp,
+                        );
+                    }
 
                     doc.set_focus_to_at(node_id, timestamp);
 
