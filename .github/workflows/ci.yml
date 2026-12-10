@@ -43,7 +43,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.96
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo build --workspace
 
   build-features-default:
@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo build --workspace
 
   # wasm_hello is a standalone workspace; seven_guis and todomvc are workspace
@@ -94,7 +94,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo clippy --workspace -- -D warnings
       - run: cargo clippy -p blitz-dom --no-default-features --features svg,woff,accessibility,system-fonts,file-input,custom-widget --all-targets -- -D warnings
 
@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo doc --workspace --no-deps
 
   matrix_test:
@@ -224,7 +224,7 @@ jobs:
 
       - name: Install apt deps
         if: ${{ matrix.platform.os == 'ubuntu-latest' }}
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+        run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
 
       - name: Setup
         run: ${{ matrix.platform.setup }} 
