@@ -219,6 +219,7 @@ pub enum DomEventKind {
     KeyPress,
     KeyDown,
     KeyUp,
+    BeforeInput,
     Input,
     Change,
     Ime,
@@ -293,6 +294,7 @@ impl FromStr for DomEventKind {
             "keypress" => Ok(Self::KeyPress),
             "keydown" => Ok(Self::KeyDown),
             "keyup" => Ok(Self::KeyUp),
+            "beforeinput" => Ok(Self::BeforeInput),
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
             "composition" => Ok(Self::Ime),
@@ -365,6 +367,7 @@ pub enum DomEventData {
     KeyPress(BlitzKeyEvent),
     KeyDown(BlitzKeyEvent),
     KeyUp(BlitzKeyEvent),
+    BeforeInput(BlitzBeforeInputEvent),
     Input(BlitzInputEvent),
     Change(BlitzInputEvent),
     Ime(BlitzImeEvent),
@@ -443,6 +446,7 @@ impl DomEventData {
             Self::KeyPress { .. } => "keypress",
             Self::KeyDown { .. } => "keydown",
             Self::KeyUp { .. } => "keyup",
+            Self::BeforeInput { .. } => "beforeinput",
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
             Self::Ime { .. } => "composition",
@@ -512,6 +516,7 @@ impl DomEventData {
             Self::KeyPress { .. } => DomEventKind::KeyPress,
             Self::KeyDown { .. } => DomEventKind::KeyDown,
             Self::KeyUp { .. } => DomEventKind::KeyUp,
+            Self::BeforeInput { .. } => DomEventKind::BeforeInput,
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
             Self::Ime { .. } => DomEventKind::Ime,
@@ -582,6 +587,7 @@ impl DomEventData {
             Self::KeyUp { .. } => true,
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
+            Self::BeforeInput(event) => !event.is_composing,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
 
@@ -651,6 +657,7 @@ impl DomEventData {
             Self::KeyUp { .. } => true,
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
+            Self::BeforeInput { .. } => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
 
@@ -1259,6 +1266,58 @@ impl BlitzKeyEvent {
             },
         }
     }
+}
+
+/// The kind of edit about to be applied to a text input (the DOM `InputEvent.inputType` attribute).
+///
+/// See <https://w3c.github.io/input-events/#interface-InputEvent-Attributes>.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BlitzInputType {
+    InsertText,
+    InsertLineBreak,
+    InsertParagraph,
+    InsertFromPaste,
+    InsertCompositionText,
+    DeleteWordBackward,
+    DeleteWordForward,
+    DeleteSoftLineBackward,
+    DeleteSoftLineForward,
+    DeleteHardLineBackward,
+    DeleteHardLineForward,
+    DeleteByCut,
+    DeleteContentBackward,
+    DeleteContentForward,
+}
+
+impl BlitzInputType {
+    /// The canonical DOM `inputType` string for this edit kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InsertText => "insertText",
+            Self::InsertLineBreak => "insertLineBreak",
+            Self::InsertParagraph => "insertParagraph",
+            Self::InsertFromPaste => "insertFromPaste",
+            Self::InsertCompositionText => "insertCompositionText",
+            Self::DeleteWordBackward => "deleteWordBackward",
+            Self::DeleteWordForward => "deleteWordForward",
+            Self::DeleteSoftLineBackward => "deleteSoftLineBackward",
+            Self::DeleteSoftLineForward => "deleteSoftLineForward",
+            Self::DeleteHardLineBackward => "deleteHardLineBackward",
+            Self::DeleteHardLineForward => "deleteHardLineForward",
+            Self::DeleteByCut => "deleteByCut",
+            Self::DeleteContentBackward => "deleteContentBackward",
+            Self::DeleteContentForward => "deleteContentForward",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlitzBeforeInputEvent {
+    pub input_type: BlitzInputType,
+    pub data: Option<String>,
+    pub is_composing: bool,
+    /// The current value of the editable target, prior to the pending edit.
+    pub value: String,
 }
 
 #[derive(Clone, Debug)]
