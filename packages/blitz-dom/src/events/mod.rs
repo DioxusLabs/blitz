@@ -106,6 +106,14 @@ fn map_dom_event_to_ui_event(
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
+        DomEventData::AnimationStart(_) => None,
+        DomEventData::AnimationIteration(_) => None,
+        DomEventData::AnimationEnd(_) => None,
+        DomEventData::AnimationCancel(_) => None,
+        DomEventData::TransitionRun(_) => None,
+        DomEventData::TransitionStart(_) => None,
+        DomEventData::TransitionEnd(_) => None,
+        DomEventData::TransitionCancel(_) => None,
         DomEventData::Resize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
@@ -357,6 +365,16 @@ pub(crate) fn handle_dom_event(
             // Handled elsewhere
         }
         DomEventData::Resize(_) => {
+            // Do nothing (no default action)
+        }
+        DomEventData::AnimationStart(_)
+        | DomEventData::AnimationIteration(_)
+        | DomEventData::AnimationEnd(_)
+        | DomEventData::AnimationCancel(_)
+        | DomEventData::TransitionRun(_)
+        | DomEventData::TransitionStart(_)
+        | DomEventData::TransitionEnd(_)
+        | DomEventData::TransitionCancel(_) => {
             // Do nothing (no default action)
         }
         DomEventData::Wheel(event) => {
