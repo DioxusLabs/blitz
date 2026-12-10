@@ -229,7 +229,7 @@ impl AnimationDriver {
 
         // Events are dispatched in the tree order of their targets, with those of an element
         // before those of its pseudo-elements. Those of removed elements have no tree order,
-        // and go first. The sort keeps each animation's own events in the order they happened.
+        // and go last. The sort keeps each animation's own events in the order they happened.
         if events.len() > 1 {
             let in_document = |node_id: NodeId| {
                 let node = document.nodes.get(node_id);
@@ -238,7 +238,7 @@ impl AnimationDriver {
             events.sort_by(|a, b| {
                 match (in_document(a.target), in_document(b.target)) {
                     (true, true) => document.compare_document_order(a.target, b.target),
-                    (a_in_document, b_in_document) => a_in_document.cmp(&b_in_document),
+                    (a_in_document, b_in_document) => b_in_document.cmp(&a_in_document),
                 }
                 .then_with(|| pseudo_element_order(&a.data).cmp(&pseudo_element_order(&b.data)))
             });
