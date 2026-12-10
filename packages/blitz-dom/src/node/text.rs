@@ -138,36 +138,50 @@ impl TextInputData {
         })
     }
 
+    /// The text's extent along the input's scroll axis in CSS pixels, relative to the content
+    /// box. A single line starts where `text-align` put it, which is left of the content box when
+    /// overflowing RTL text is aligned to its right edge.
+    fn scroll_extent(&self) -> Option<(f32, f32)> {
+        let size = self.metrics()?;
+        if self.is_multiline {
+            return Some((0.0, size.height));
+        }
+        let layout = self.editor.try_layout()?;
+        let start = layout
+            .lines()
+            .next()
+            .map_or(0.0, |line| line.metrics().offset / layout.scale());
+        Some((start, start + size.width))
+    }
+
     /// Recompute [`Self::scroll_offset`] so that the caret stays visible within the input's
     /// content box.
     ///
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
     pub fn clamp_scroll_offset(&mut self, content_box_width: f32, content_box_height: f32) {
-        let Some(size) = self.metrics() else {
+        let Some((content_start, content_end)) = self.scroll_extent() else {
             return;
         };
         // Convert the caret from device pixels to CSS pixels to match the text size.
         let scale = self.editor.get_scale();
 
-        // The caret geometry relative to the start of the text content.
+        // The caret geometry relative to the content box.
         let Some(caret) = self.editor.cursor_geometry(1.5) else {
             return;
         };
 
-        // Caret bounds and content/viewport extents along the scrolling axis (CSS pixels).
-        let (caret_start, caret_end, content, viewport) = if self.is_multiline {
+        // Caret bounds and viewport extent along the scrolling axis (CSS pixels).
+        let (caret_start, caret_end, viewport) = if self.is_multiline {
             (
                 caret.y0 as f32 / scale,
                 caret.y1 as f32 / scale,
-                size.height,
                 content_box_height,
             )
         } else {
             (
                 caret.x0 as f32 / scale,
                 caret.x1 as f32 / scale,
-                size.width,
                 content_box_width,
             )
         };
@@ -182,29 +196,30 @@ impl TextInputData {
             offset = caret_start;
         }
 
-        // Never scroll past the content, and never scroll into negative space. The content
-        // extent includes the caret so that a caret at the very end remains fully visible
-        // (its rendered width extends slightly past the text).
-        let max_offset = (content.max(caret_end) - viewport).max(0.0);
-        self.scroll_offset = offset.clamp(0.0, max_offset);
+        // Never scroll past the content. The content extent includes the caret so that a caret
+        // at the very end remains fully visible (its rendered width extends slightly past the
+        // text).
+        let min_offset = content_start.min(0.0);
+        let max_offset = (content_end.max(caret_end) - viewport).max(0.0);
+        self.scroll_offset = offset.clamp(min_offset, max_offset);
     }
 
-    /// The maximum valid value of [`Self::scroll_offset`] (in CSS pixels) given the input's
-    /// content box, i.e. the extent by which the text content overflows the content box along
-    /// the input's scroll axis.
+    /// The range of valid values of [`Self::scroll_offset`] (in CSS pixels) given the input's
+    /// content box. It always contains zero and extends by however far the text content
+    /// overflows the content box at either end of the input's scroll axis.
     ///
     /// `content_box_width` and `content_box_height` are the dimensions of the input's content
     /// box in CSS (unscaled) pixels.
-    pub fn max_scroll_offset(&self, content_box_width: f32, content_box_height: f32) -> f32 {
-        let Some(size) = self.metrics() else {
-            return 0.0;
+    pub fn scroll_range(&self, content_box_width: f32, content_box_height: f32) -> (f32, f32) {
+        let Some((start, end)) = self.scroll_extent() else {
+            return (0.0, 0.0);
         };
-        let (content, viewport) = if self.is_multiline {
-            (size.height, content_box_height)
+        let viewport = if self.is_multiline {
+            content_box_height
         } else {
-            (size.width, content_box_width)
+            content_box_width
         };
-        (content - viewport).max(0.0)
+        (start.min(0.0), (end - viewport).max(0.0))
     }
 
     /// Scroll the input's text content by `delta` CSS pixels along its scroll axis (horizontal
@@ -219,14 +234,14 @@ impl TextInputData {
         content_box_width: f32,
         content_box_height: f32,
     ) -> f32 {
-        let max_offset = self.max_scroll_offset(content_box_width, content_box_height);
-        if max_offset <= 0.0 {
+        let (min_offset, max_offset) = self.scroll_range(content_box_width, content_box_height);
+        if min_offset >= max_offset {
             return delta;
         }
 
         // Match the sign convention used for block scrolling: a positive delta decreases the
         // scroll offset.
-        let new_offset = (self.scroll_offset - delta).clamp(0.0, max_offset);
+        let new_offset = (self.scroll_offset - delta).clamp(min_offset, max_offset);
         let consumed = self.scroll_offset - new_offset;
         self.scroll_offset = new_offset;
         delta - consumed

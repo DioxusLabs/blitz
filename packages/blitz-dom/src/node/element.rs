@@ -1147,7 +1147,8 @@ mod tests {
 
         let content_box_width = 200.0;
         let content_box_height = 30.0;
-        let max = data.max_scroll_offset(content_box_width, content_box_height);
+        let (min, max) = data.scroll_range(content_box_width, content_box_height);
+        assert_eq!(min, 0.0);
         assert!(max > 0.0, "test text should overflow the content box");
 
         // Scrolling up (positive delta decreases offset) while already at the top is a no-op and
