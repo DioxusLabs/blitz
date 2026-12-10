@@ -159,6 +159,19 @@ fn key_named(key: NamedKey) -> UiEvent {
     )))
 }
 
+fn key_backspace() -> UiEvent {
+    #[cfg(target_os = "macos")]
+    {
+        UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "deleteBackward:".into(),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        key_named(NamedKey::Backspace)
+    }
+}
+
 fn dispatch_event_log(
     harness: &mut Harness,
     events: impl IntoIterator<Item = UiEvent>,
@@ -261,7 +274,7 @@ fn text_input_change_on_blur_only_when_value_changed() {
         &mut harness,
         click_txt
             .into_iter()
-            .chain([key_char("x"), key_named(NamedKey::Backspace)])
+            .chain([key_char("x"), key_backspace()])
             .chain(click_other),
     );
     assert!(!log.iter().any(|(name, _, _)| *name == "change"));
