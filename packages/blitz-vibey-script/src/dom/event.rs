@@ -381,6 +381,15 @@ pub(crate) fn create_event_for_dom_event(
             define_value(&event, "inputType", js_str("insertText"), context);
         }
 
+        DomEventData::Submit(submit) => {
+            let submitter = match submit.submitter {
+                Some(node_id) => super::node_wrapper(ctx, node_id, context).into(),
+                None => JsValue::null(),
+            };
+            define_value(&event, "submitter", submitter, context);
+            set_event_interface(ctx, &event, "SubmitEvent", context);
+        }
+
         _ => {}
     }
 

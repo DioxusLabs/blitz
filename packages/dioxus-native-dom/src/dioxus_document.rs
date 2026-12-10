@@ -12,7 +12,8 @@ use blitz_dom::{
     EventHandler, Node, ns,
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
-use dioxus_html::{PlatformEventData, set_event_converter};
+use blitz_traits::net::{Entry, EntryValue};
+use dioxus_html::{FormValue, PlatformEventData, set_event_converter};
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
 use std::cell::RefCell;
@@ -374,6 +375,26 @@ impl EventHandler for DioxusEventHandler<'_> {
                 value: data.value.clone(),
                 values: vec![],
             })),
+
+            DomEventData::Submit(data) => {
+                let entries = doc
+                    .inner()
+                    .construct_form_entry_list(event.target, data.submitter);
+                let values = entries
+                    .iter()
+                    .map(|Entry { name, value }| {
+                        let form_value = match value {
+                            EntryValue::String(s) => FormValue::Text(s.clone()),
+                            EntryValue::File(_) | EntryValue::EmptyFile => FormValue::File(None),
+                        };
+                        (name.clone(), form_value)
+                    })
+                    .collect();
+                Some(wrap_event_data(NativeFormData {
+                    value: String::new(),
+                    values,
+                }))
+            }
 
             // TODO: Implement IME handling
             DomEventData::Ime(_) => None,

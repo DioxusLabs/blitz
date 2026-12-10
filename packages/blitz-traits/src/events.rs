@@ -242,6 +242,8 @@ pub enum DomEventKind {
     TransitionEnd,
     TransitionCancel,
 
+    Submit,
+
     AppleStandardKeybinding,
 }
 impl DomEventKind {
@@ -311,6 +313,8 @@ impl FromStr for DomEventKind {
             "transitionstart" => Ok(Self::TransitionStart),
             "transitionend" => Ok(Self::TransitionEnd),
             "transitioncancel" => Ok(Self::TransitionCancel),
+
+            "submit" => Ok(Self::Submit),
             _ => Err(()),
         }
     }
@@ -381,6 +385,8 @@ pub enum DomEventData {
     TransitionStart(BlitzTransitionEvent),
     TransitionEnd(BlitzTransitionEvent),
     TransitionCancel(BlitzTransitionEvent),
+
+    Submit(BlitzSubmitEvent),
 
     AppleStandardKeybinding(SmolStr),
 }
@@ -457,6 +463,8 @@ impl DomEventData {
             Self::TransitionEnd { .. } => "transitionend",
             Self::TransitionCancel { .. } => "transitioncancel",
 
+            Self::Submit { .. } => "submit",
+
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
     }
@@ -522,6 +530,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => DomEventKind::TransitionStart,
             Self::TransitionEnd { .. } => DomEventKind::TransitionEnd,
             Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
+
+            Self::Submit { .. } => DomEventKind::Submit,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -589,6 +599,8 @@ impl DomEventData {
             Self::TransitionEnd { .. } => false,
             Self::TransitionCancel { .. } => false,
 
+            Self::Submit { .. } => true,
+
             Self::AppleStandardKeybinding { .. } => true,
         }
     }
@@ -654,6 +666,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => true,
             Self::TransitionEnd { .. } => true,
             Self::TransitionCancel { .. } => true,
+
+            Self::Submit { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => false,
         }
@@ -1243,6 +1257,11 @@ impl BlitzKeyEvent {
 #[derive(Clone, Debug)]
 pub struct BlitzInputEvent {
     pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BlitzSubmitEvent {
+    pub submitter: Option<NodeId>,
 }
 
 #[derive(Clone, Debug)]
