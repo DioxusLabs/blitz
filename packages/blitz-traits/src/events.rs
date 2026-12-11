@@ -1132,6 +1132,7 @@ impl Default for MouseEventButtons {
 impl From<MouseEventButton> for MouseEventButtons {
     fn from(value: MouseEventButton) -> Self {
         match value {
+            MouseEventButton::None => Self::None,
             MouseEventButton::Main => Self::Primary,
             MouseEventButton::Auxiliary => Self::Auxiliary,
             MouseEventButton::Secondary => Self::Secondary,
@@ -1146,9 +1147,12 @@ impl From<MouseEventButton> for MouseEventButtons {
 ///
 /// [MDN Documentation](https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/button)
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(i8)]
 pub enum MouseEventButton {
-    /// Main button pressed, usually the left button or the un-initialized state
+    /// No button changed state (for example, a buttonless pointer move)
     #[default]
+    None = -1,
+    /// Main button pressed, usually the left button
     Main = 0,
     /// Auxiliary button pressed, usually the wheel button or the middle button (if present)
     Auxiliary = 1,
