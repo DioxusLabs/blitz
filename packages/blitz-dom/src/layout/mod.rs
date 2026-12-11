@@ -23,7 +23,7 @@ use stylo_taffy::TaffyStyloStyle;
 use taffy::{
     AxisStaticEdge, AxisStaticPosition, BlockContext, CalcHandle, CoreStyle as _,
     DetailedLayoutInfo, FlexDirection, LayoutContainingBlock, LayoutPartialTree, MaybeMath as _,
-    NodeId, OofCandidate, ResolveOrZero, RoundTree, RunMode, TraversePartialTree, TraverseTree,
+    NodeId, OofCandidate, ResolveOrZero, RunMode, TraversePartialTree, TraverseTree,
     compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
     compute_leaf_layout, compute_oof_layout, prelude::*,
 };
@@ -35,6 +35,7 @@ pub(crate) mod list;
 pub(crate) mod multicol;
 pub(crate) mod paint_tree;
 pub(crate) mod replaced;
+pub(crate) mod round;
 pub(crate) mod table;
 #[cfg(feature = "writing-mode")]
 pub(crate) mod writing_mode;
@@ -948,31 +949,6 @@ impl taffy::LayoutGridContainer for LayoutPassState<'_> {
         if let Some(element) = node.element_data_mut() {
             element.detailed_layout_info = DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
         }
-    }
-}
-
-impl RoundTree for LayoutPassState<'_> {
-    fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
-        *self.node_from_id(node_id).unrounded_layout()
-    }
-
-    fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
-        self.clamp_node_scroll_offset(dom_node_id(node_id));
-    }
-
-    fn is_out_of_flow(&self, node_id: NodeId) -> bool {
-        self.node_from_id(node_id)
-            .out_of_flow
-            .load(core::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn hoisted_child_count(&self, node_id: NodeId) -> usize {
-        self.node_from_id(node_id).hoisted_children.borrow().len()
-    }
-
-    fn get_hoisted_child_id(&self, node_id: NodeId, index: usize) -> NodeId {
-        taffy_node_id(self.node_from_id(node_id).hoisted_children.borrow()[index])
     }
 }
 

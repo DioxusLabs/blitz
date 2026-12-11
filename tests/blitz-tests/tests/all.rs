@@ -43,6 +43,7 @@ mod form_change_event;
 mod fragment_navigation;
 mod harness_smoke;
 mod hidden_checkbox_input;
+mod hidpi_border_rounding;
 mod hit_inline_embedded_box;
 mod hit_test_dropped_nodes;
 mod hoisted_child_removal;
