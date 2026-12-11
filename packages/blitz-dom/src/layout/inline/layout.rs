@@ -167,6 +167,7 @@ impl LayoutPassState<'_> {
         min_y: f32,
         container_pb: taffy::Rect<f32>,
         oof_candidates: &mut OofCandidates,
+        perform_layout: bool,
     ) {
         let PendingFloat {
             node_id,
@@ -186,20 +187,22 @@ impl LayoutPassState<'_> {
             false,
         );
 
-        let location = taffy::Point {
-            x: pos.x + margin.left + container_pb.left,
-            y: pos.y + margin.top + container_pb.top,
-        };
-        let layout = self.nodes[node_id].unrounded_layout_mut();
-        layout.size = output.size;
-        layout.location = location;
-        layout.margin = margin;
+        if perform_layout {
+            let location = taffy::Point {
+                x: pos.x + margin.left + container_pb.left,
+                y: pos.y + margin.top + container_pb.top,
+            };
+            let layout = self.nodes[node_id].unrounded_layout_mut();
+            layout.size = output.size;
+            layout.location = location;
+            layout.margin = margin;
 
-        // Translate anchors from item-relative to container-relative
-        // coordinates and collect candidates bubbled from the float's subtree
-        if !output.oof_candidates.is_empty() {
-            output.oof_candidates.translate(location);
-            oof_candidates.append(&mut output.oof_candidates);
+            // Translate anchors from item-relative to container-relative
+            // coordinates and collect candidates bubbled from the float's subtree
+            if !output.oof_candidates.is_empty() {
+                output.oof_candidates.translate(location);
+                oof_candidates.append(&mut output.oof_candidates);
+            }
         }
     }
 
@@ -517,8 +520,20 @@ impl LayoutPassState<'_> {
             ..inputs
         };
 
+        let perform_layout = inputs.run_mode == RunMode::PerformLayout;
+
         // Update inline boxes
         let inline_box_count = inline_layout.layout.inline_boxes().len();
+
+        // Measure passes must not leave measure-time state (inline box sizes, line breaks)
+        // in the persistent inline layout: painting uses that state, and a cache hit on a
+        // later full layout pass would not recompute it. Snapshot it here and restore it
+        // before returning. Skip the clone on pure horizontal measures without inline boxes
+        // (which don't break lines) and before the first layout pass (no lines to preserve).
+        let needs_layout_snapshot = !perform_layout
+            && !inline_layout.layout.is_empty()
+            && (inputs.axis != RequestedAxis::Horizontal || inline_box_count > 0);
+        let saved_layout = needs_layout_snapshot.then(|| inline_layout.layout.clone());
         for index in 0..inline_box_count {
             inline_layout.layout.edit_inline_box(index, |ibox| {
                 let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
@@ -740,7 +755,10 @@ impl LayoutPassState<'_> {
         if inputs.run_mode == taffy::RunMode::ComputeSize
             && inputs.axis == RequestedAxis::Horizontal
         {
-            // Put layout back
+            // Restore the pre-measure inline layout state and put the layout back
+            if let Some(saved) = saved_layout {
+                inline_layout.layout = saved;
+            }
             self.nodes[node_id]
                 .data
                 .downcast_element_mut()
@@ -879,6 +897,7 @@ impl LayoutPassState<'_> {
                                     min_y,
                                     container_pb,
                                     &mut oof_candidates,
+                                    perform_layout,
                                 );
                             }
                             has_active_floats = true;
@@ -953,6 +972,7 @@ impl LayoutPassState<'_> {
                                 min_y,
                                 container_pb,
                                 &mut oof_candidates,
+                                perform_layout,
                             );
 
                             let min_y = state.line_y() / scale as f64;
@@ -1077,18 +1097,114 @@ impl LayoutPassState<'_> {
                 final_size.height - content_box_inset.vertical_axis_sum() - measured_size.height;
             taffy::compute_block_align_content_offset(align_content, free_space)
         };
-        inline_layout.block_offset = block_offset;
+        if perform_layout {
+            inline_layout.block_offset = block_offset;
+        }
         let line_box_top = container_pb.top + block_offset;
 
-        // Store sizes and positions of inline boxes. Walking a line's items builds every
-        // glyph run on it, so lines are only walked when there are boxes to find.
-        let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
-        let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
-        for line in lines.into_iter().flatten() {
-            for item in line.items() {
-                if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
-                    let node = &self.nodes[NodeId::from_u64(ibox.id)];
-                    let style = self.child_layout_style(node);
+        // Store sizes and positions of inline boxes, floats, and out-of-flow anchors.
+        // Measure passes must not overwrite stored child layouts. Walking a line's items
+        // builds every glyph run on it, so lines are only walked when there are boxes to find.
+        let mut span_cb_flags = StyleFlags::empty();
+        if perform_layout {
+            let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
+            let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
+            for line in lines.into_iter().flatten() {
+                for item in line.items() {
+                    if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
+                        let node = &self.nodes[NodeId::from_u64(ibox.id)];
+                        let style = self.child_layout_style(node);
+                        let padding = style
+                            .padding()
+                            .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
+                        let border = style
+                            .border()
+                            .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
+                        let margin = style
+                            .margin()
+                            .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
+
+                        let position = style.position();
+
+                        // Resolve relative inset offsets against the containing block
+                        // (the content box of the inline container).
+                        let container_content_size = final_size - content_box_inset.sum_axes();
+                        let inset_style = style.inset();
+                        let inset = taffy::Rect {
+                            left: inset_style
+                                .left
+                                .maybe_resolve(container_content_size.width, resolve_calc_value),
+                            right: inset_style
+                                .right
+                                .maybe_resolve(container_content_size.width, resolve_calc_value),
+                            top: inset_style
+                                .top
+                                .maybe_resolve(container_content_size.height, resolve_calc_value),
+                            bottom: inset_style
+                                .bottom
+                                .maybe_resolve(container_content_size.height, resolve_calc_value),
+                        };
+                        let box_inputs =
+                            inline_box_inputs(style.size().width, margin, child_inputs);
+                        drop(style);
+
+                        // Re-measure the box to get its border-box size (this hits the layout
+                        // cache). The size cannot be recovered from `ibox` dimensions as the
+                        // space reserved in the line is clamped to be non-negative.
+                        let mut output =
+                            self.compute_child_layout(taffy::NodeId::from(ibox.id), box_inputs);
+                        let size = output.size;
+                        let node = &mut self.nodes[NodeId::from_u64(ibox.id)];
+
+                        let is_relative = position == taffy::Position::Relative;
+                        let inset_offset = if is_relative {
+                            taffy::Point {
+                                x: if container_direction == Direction::Rtl {
+                                    inset.right.map(|x| -x).or(inset.left).unwrap_or(0.0)
+                                } else {
+                                    inset.left.or(inset.right.map(|x| -x)).unwrap_or(0.0)
+                                },
+                                y: inset.top.or(inset.bottom.map(|x| -x)).unwrap_or(0.0),
+                            }
+                        } else {
+                            taffy::Point::ZERO
+                        };
+
+                        let layout = node.unrounded_layout_mut();
+                        layout.size = size;
+                        layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+                        layout.location.x =
+                            (ibox.x / scale) + margin.left + container_pb.left + inset_offset.x;
+                        // Parley positions the margin box; offset to the border box even
+                        // when a negative top margin makes it extend above the margin box.
+                        layout.location.y =
+                            (ibox.y / scale) + margin.top + line_box_top + inset_offset.y;
+                        layout.padding = padding; //.map(|p| p / scale);
+                        layout.border = border; //.map(|p| p / scale);
+                        layout.margin = margin;
+
+                        // Translate anchors from item-relative to container-relative
+                        // coordinates and collect candidates bubbled from the box's subtree
+                        if !output.oof_candidates.is_empty() {
+                            let location = layout.location;
+                            output.oof_candidates.translate(location);
+                            oof_candidates.append(&mut output.oof_candidates);
+                        }
+                    }
+                }
+            }
+
+            // Parley no longer stores absolute boxes in its lines; anchor them at the caret
+            // for their position in the text. Floats have already been placed during line breaking.
+            let mut preceding_inline_index = None;
+            for (order, inline_box) in inline_layout.boxes.iter().enumerate() {
+                span_cb_flags |= self.inline_span_cb_flags(node_id, inline_box.node_id);
+                if inline_box.kind == InlineLayoutBoxKind::Inline {
+                    preceding_inline_index = Some(inline_box.text_index);
+                    continue;
+                }
+                let style = self.child_layout_style(&self.nodes[inline_box.node_id]);
+                if inline_box.kind == InlineLayoutBoxKind::Floated {
                     let padding = style
                         .padding()
                         .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
@@ -1098,195 +1214,106 @@ impl LayoutPassState<'_> {
                     let margin = style
                         .margin()
                         .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
-
-                    let position = style.position();
-
-                    // Resolve relative inset offsets against the containing block
-                    // (the content box of the inline container).
-                    let container_content_size = final_size - content_box_inset.sum_axes();
-                    let inset_style = style.inset();
-                    let inset = taffy::Rect {
-                        left: inset_style
-                            .left
-                            .maybe_resolve(container_content_size.width, resolve_calc_value),
-                        right: inset_style
-                            .right
-                            .maybe_resolve(container_content_size.width, resolve_calc_value),
-                        top: inset_style
-                            .top
-                            .maybe_resolve(container_content_size.height, resolve_calc_value),
-                        bottom: inset_style
-                            .bottom
-                            .maybe_resolve(container_content_size.height, resolve_calc_value),
-                    };
-                    let box_inputs = inline_box_inputs(style.size().width, margin, child_inputs);
                     drop(style);
-
-                    // Re-measure the box to get its border-box size (this hits the layout
-                    // cache). The size cannot be recovered from `ibox` dimensions as the
-                    // space reserved in the line is clamped to be non-negative.
-                    let mut output =
-                        self.compute_child_layout(taffy::NodeId::from(ibox.id), box_inputs);
-                    let size = output.size;
-                    let node = &mut self.nodes[NodeId::from_u64(ibox.id)];
-
-                    let is_relative = position == taffy::Position::Relative;
-                    let inset_offset = if is_relative {
-                        taffy::Point {
-                            x: if container_direction == Direction::Rtl {
-                                inset.right.map(|x| -x).or(inset.left).unwrap_or(0.0)
-                            } else {
-                                inset.left.or(inset.right.map(|x| -x)).unwrap_or(0.0)
-                            },
-                            y: inset.top.or(inset.bottom.map(|x| -x)).unwrap_or(0.0),
-                        }
-                    } else {
-                        taffy::Point::ZERO
-                    };
-
-                    let layout = node.unrounded_layout_mut();
-                    layout.size = size;
-                    layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
-                    layout.location.x =
-                        (ibox.x / scale) + margin.left + container_pb.left + inset_offset.x;
-                    // Parley positions the margin box; offset to the border box even
-                    // when a negative top margin makes it extend above the margin box.
-                    layout.location.y =
-                        (ibox.y / scale) + margin.top + line_box_top + inset_offset.y;
-                    layout.padding = padding; //.map(|p| p / scale);
-                    layout.border = border; //.map(|p| p / scale);
+                    let layout = self.nodes[inline_box.node_id].unrounded_layout_mut();
+                    layout.padding = padding;
+                    layout.border = border;
                     layout.margin = margin;
-
-                    // Translate anchors from item-relative to container-relative
-                    // coordinates and collect candidates bubbled from the box's subtree
-                    if !output.oof_candidates.is_empty() {
-                        let location = layout.location;
-                        output.oof_candidates.translate(location);
-                        oof_candidates.append(&mut output.oof_candidates);
-                    }
+                    continue;
                 }
-            }
-        }
 
-        // Parley no longer stores absolute boxes in its lines; anchor them at the caret
-        // for their position in the text. Floats have already been placed during line breaking.
-        let mut span_cb_flags = StyleFlags::empty();
-        let mut preceding_inline_index = None;
-        for (order, inline_box) in inline_layout.boxes.iter().enumerate() {
-            if inputs.run_mode == RunMode::PerformLayout {
-                span_cb_flags |= self.inline_span_cb_flags(node_id, inline_box.node_id);
-            }
-            if inline_box.kind == InlineLayoutBoxKind::Inline {
-                preceding_inline_index = Some(inline_box.text_index);
-                continue;
-            }
-            let style = self.child_layout_style(&self.nodes[inline_box.node_id]);
-            if inline_box.kind == InlineLayoutBoxKind::Floated {
-                let padding = style
-                    .padding()
-                    .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
-                let border = style
-                    .border()
-                    .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
-                let margin = style
-                    .margin()
-                    .resolve_or_zero(child_inputs.parent_size, resolve_calc_value);
+                let position = style.position();
+                let item_direction = style.direction();
+                // Inline formatting contexts have no `justify-items`/`align-items` for an
+                // `auto` self-alignment to defer to, so it behaves as `normal`.
+                let justify_self =
+                    OofItemStyle::justify_self(&style).unwrap_or(taffy::AlignItems::NORMAL);
+                let align_self =
+                    OofItemStyle::align_self(&style).unwrap_or(taffy::AlignItems::NORMAL);
+
+                // The static position of an absolutely positioned box depends on the
+                // display its hypothetical box would have had (the display specified
+                // before position:absolute blockified it): inline-level boxes sit at
+                // their position within the line, while block-level boxes start at the
+                // content-box left edge of their containing block.
+                let is_inline_level =
+                    style.style.get_box().original_display.outside() == DisplayOutside::Inline;
+
                 drop(style);
-                let layout = self.nodes[inline_box.node_id].unrounded_layout_mut();
-                layout.padding = padding;
-                layout.border = border;
-                layout.margin = margin;
-                continue;
-            }
 
-            let position = style.position();
-            let item_direction = style.direction();
-            // Inline formatting contexts have no `justify-items`/`align-items` for an
-            // `auto` self-alignment to defer to, so it behaves as `normal`.
-            let justify_self =
-                OofItemStyle::justify_self(&style).unwrap_or(taffy::AlignItems::NORMAL);
-            let align_self = OofItemStyle::align_self(&style).unwrap_or(taffy::AlignItems::NORMAL);
-
-            // The static position of an absolutely positioned box depends on the
-            // display its hypothetical box would have had (the display specified
-            // before position:absolute blockified it): inline-level boxes sit at
-            // their position within the line, while block-level boxes start at the
-            // content-box left edge of their containing block.
-            let is_inline_level =
-                style.style.get_box().original_display.outside() == DisplayOutside::Inline;
-
-            drop(style);
-
-            let Some((line, caret_x)) = inline_layout.layout.primary_caret(inline_box.text_index)
-            else {
-                continue;
-            };
-            let line_has_in_flow_content = !is_inline_level
-                && (preceding_inline_index.is_some_and(|index| line.text_range().contains(&index))
-                    || line.runs().any(|run| {
-                        run.text_range().start < inline_box.text_index && run.advance() > 0.0
-                    }));
-
-            // The static-position rectangle
-            // (https://www.w3.org/TR/css-position-3/#staticpos-rect):
-            // - An inline-level box's rectangle is zero-width at its position
-            //   within the line and spans the line box in the block axis.
-            // - A block-level box's rectangle spans the containing block's content
-            //   box in the inline axis and is zero-height at the top of the line
-            //   box, or below it if in-flow content precedes it on the line (its
-            //   hypothetical box would start a new line after that content).
-            let line_metrics = line.metrics();
-            let line_top = (line_metrics.block_min_coord / scale) + line_box_top;
-            let line_bottom = (line_metrics.block_max_coord / scale) + line_box_top;
-            let (inline_area, block_area) = if is_inline_level {
-                let x = (caret_x / scale) + container_pb.left;
-                (
-                    taffy::Line { start: x, end: x },
-                    taffy::Line {
-                        start: line_top,
-                        end: line_bottom,
-                    },
-                )
-            } else {
-                let y = if line_has_in_flow_content {
-                    line_bottom
-                } else {
-                    line_top
+                let Some((line, caret_x)) =
+                    inline_layout.layout.primary_caret(inline_box.text_index)
+                else {
+                    continue;
                 };
-                (
-                    taffy::Line {
-                        start: container_pb.left,
-                        end: final_size.width - container_pb.right,
-                    },
-                    taffy::Line { start: y, end: y },
-                )
-            };
+                let line_has_in_flow_content = !is_inline_level
+                    && (preceding_inline_index
+                        .is_some_and(|index| line.text_range().contains(&index))
+                        || line.runs().any(|run| {
+                            run.text_range().start < inline_box.text_index && run.advance() > 0.0
+                        }));
 
-            oof_candidates.push(OofCandidate {
-                node: crate::taffy_node_id(inline_box.node_id),
-                order: order as u32,
-                position,
-                static_position: taffy::Point {
-                    x: AxisStaticPosition::from_alignment(
-                        justify_self.resolve_self_relative(
-                            item_direction,
-                            container_direction,
-                            true,
+                // The static-position rectangle
+                // (https://www.w3.org/TR/css-position-3/#staticpos-rect):
+                // - An inline-level box's rectangle is zero-width at its position
+                //   within the line and spans the line box in the block axis.
+                // - A block-level box's rectangle spans the containing block's content
+                //   box in the inline axis and is zero-height at the top of the line
+                //   box, or below it if in-flow content precedes it on the line (its
+                //   hypothetical box would start a new line after that content).
+                let line_metrics = line.metrics();
+                let line_top = (line_metrics.block_min_coord / scale) + line_box_top;
+                let line_bottom = (line_metrics.block_max_coord / scale) + line_box_top;
+                let (inline_area, block_area) = if is_inline_level {
+                    let x = (caret_x / scale) + container_pb.left;
+                    (
+                        taffy::Line { start: x, end: x },
+                        taffy::Line {
+                            start: line_top,
+                            end: line_bottom,
+                        },
+                    )
+                } else {
+                    let y = if line_has_in_flow_content {
+                        line_bottom
+                    } else {
+                        line_top
+                    };
+                    (
+                        taffy::Line {
+                            start: container_pb.left,
+                            end: final_size.width - container_pb.right,
+                        },
+                        taffy::Line { start: y, end: y },
+                    )
+                };
+
+                oof_candidates.push(OofCandidate {
+                    node: crate::taffy_node_id(inline_box.node_id),
+                    order: order as u32,
+                    position,
+                    static_position: taffy::Point {
+                        x: AxisStaticPosition::from_alignment(
+                            justify_self.resolve_self_relative(
+                                item_direction,
+                                container_direction,
+                                true,
+                            ),
+                            inline_area,
+                            container_direction.is_rtl(),
                         ),
-                        inline_area,
-                        container_direction.is_rtl(),
-                    ),
-                    y: AxisStaticPosition::from_alignment(
-                        align_self.resolve_self_relative(
-                            item_direction,
-                            container_direction,
+                        y: AxisStaticPosition::from_alignment(
+                            align_self.resolve_self_relative(
+                                item_direction,
+                                container_direction,
+                                false,
+                            ),
+                            block_area,
                             false,
                         ),
-                        block_area,
-                        false,
-                    ),
-                },
-            });
+                    },
+                });
+            }
         }
 
         // println!("INLINE LAYOUT FOR {:?}. max_advance: {:?}", node_id, max_advance);
@@ -1307,11 +1334,14 @@ impl LayoutPassState<'_> {
             .flatten()
             .map(line_baseline);
 
-        if inputs.run_mode == RunMode::PerformLayout {
+        if perform_layout {
             inline_layout.span_cb_flags = span_cb_flags;
         }
 
-        // Put layout back
+        // Restore the pre-measure inline layout state and put the layout back
+        if let Some(saved) = saved_layout {
+            inline_layout.layout = saved;
+        }
         self.nodes[node_id]
             .data
             .downcast_element_mut()
