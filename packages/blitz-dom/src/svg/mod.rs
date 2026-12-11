@@ -16,7 +16,9 @@ use markup5ever::{local_name, ns};
 use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::computed_values::overflow_x::T as Overflow;
 use style::properties::ComputedValues;
-use style::values::computed::{Length, LengthPercentage};
+use style::values::computed::svg::SVGPaintKind;
+use style::values::computed::{CSSPixelLength, Length, LengthPercentage, Rotate, TransformBox};
+use style::values::generics::transform::{Scale, Translate};
 
 use crate::node::{ElementData, SpecialElementData, SvgIntrinsicDimensions};
 use crate::{BaseDocument, CopyStyleGetters, resolve_2d_transform};
@@ -407,6 +409,9 @@ impl BaseDocument {
                 layout.bbox = bbox;
             }
         }
+        if !matches!(layout.kind, SvgLayoutKind::NotRendered) {
+            layout.transform = self.resolve_svg_transform(id, &layout, viewport);
+        }
         layout.has_blending = !matches!(layout.kind, SvgLayoutKind::NotRendered)
             && (children_blending
                 || self.nodes[id].primary_styles().is_some_and(|style| {
@@ -423,6 +428,120 @@ impl BaseDocument {
         }
         result
     }
+
+    /// Resolve an SVG element's local transform against the reference box
+    /// selected by `transform-box` (CSS Transforms 1 §5).
+    fn resolve_svg_transform(
+        &self,
+        id: NodeId,
+        layout: &SvgLayout,
+        viewport: SvgViewport,
+    ) -> Affine {
+        let Some(style) = self.nodes[id].primary_styles() else {
+            return Affine::IDENTITY;
+        };
+        let box_styles = style.get_box();
+        if box_styles.transform.0.is_empty()
+            && matches!(box_styles.translate, Translate::None)
+            && matches!(box_styles.rotate, Rotate::None)
+            && matches!(box_styles.scale, Scale::None)
+        {
+            return Affine::IDENTITY;
+        }
+        let ref_rect = match box_styles.transform_box {
+            TransformBox::ViewBox => Rect::new(0.0, 0.0, viewport.width, viewport.height),
+            TransformBox::ContentBox | TransformBox::FillBox => {
+                let bbox = match &layout.kind {
+                    SvgLayoutKind::Viewport {
+                        content_transform, ..
+                    } => layout
+                        .bbox
+                        .map(|b| content_transform.transform_rect_bbox(b)),
+                    _ => layout.bbox,
+                };
+                bbox.unwrap_or(Rect::ZERO)
+            }
+            TransformBox::BorderBox | TransformBox::StrokeBox => {
+                self.svg_stroke_bbox(id, layout).unwrap_or(Rect::ZERO)
+            }
+        };
+        let zoom = style.effective_zoom.value() as f64;
+        let reference_box = euclid::default::Rect::new(
+            euclid::default::Point2D::new(
+                CSSPixelLength::new((ref_rect.x0 * zoom) as f32),
+                CSSPixelLength::new((ref_rect.y0 * zoom) as f32),
+            ),
+            euclid::default::Size2D::new(
+                CSSPixelLength::new((ref_rect.width() * zoom) as f32),
+                CSSPixelLength::new((ref_rect.height() * zoom) as f32),
+            ),
+        );
+        let Some(transform) = resolve_2d_transform(box_styles, reference_box) else {
+            return Affine::IDENTITY;
+        };
+        if zoom == 1.0 {
+            transform
+        } else {
+            let [m11, m12, m21, m22, m41, m42] = transform.as_coeffs();
+            Affine::new([m11, m12, m21, m22, m41 / zoom, m42 / zoom])
+        }
+    }
+
+    /// The stroke bounding box of an SVG element in its own user space.
+    fn svg_stroke_bbox(&self, id: NodeId, layout: &SvgLayout) -> Option<Rect> {
+        match &layout.kind {
+            SvgLayoutKind::NotRendered => None,
+            SvgLayoutKind::Shape { path, stroke } => {
+                let stroked = stroke.as_ref().filter(|_| {
+                    self.nodes[id].primary_styles().is_some_and(|style| {
+                        style.get_inherited_svg().stroke.kind != SVGPaintKind::None
+                    })
+                });
+                let Some(s) = stroked else {
+                    return layout.bbox;
+                };
+                // Per SVG 2, stroke-dasharray does not contribute to the stroke bounding box.
+                let solid = Stroke::new(s.width)
+                    .with_caps(s.start_cap)
+                    .with_join(s.join)
+                    .with_miter_limit(s.miter_limit);
+                let outline = kurbo::stroke(
+                    path.iter(),
+                    &solid,
+                    &kurbo::StrokeOpts::default(),
+                    geometry::TOLERANCE,
+                );
+                if outline.elements().is_empty() {
+                    layout.bbox
+                } else {
+                    union(layout.bbox, Some(kurbo::Shape::bounding_box(&outline)))
+                }
+            }
+            SvgLayoutKind::Group => self.svg_children_stroke_bbox(id),
+            SvgLayoutKind::Viewport {
+                content_transform, ..
+            } => self
+                .svg_children_stroke_bbox(id)
+                .map(|b| content_transform.transform_rect_bbox(b)),
+            SvgLayoutKind::Switch { child } => {
+                child.and_then(|c| self.svg_child_stroke_bbox_in_parent(c))
+            }
+        }
+    }
+
+    fn svg_children_stroke_bbox(&self, parent_id: NodeId) -> Option<Rect> {
+        let mut bbox = None;
+        for &child in &self.nodes[parent_id].children {
+            bbox = union(bbox, self.svg_child_stroke_bbox_in_parent(child));
+        }
+        bbox
+    }
+
+    fn svg_child_stroke_bbox_in_parent(&self, child_id: NodeId) -> Option<Rect> {
+        let child_layout = self.nodes[child_id].element_data()?.svg_layout()?;
+        let bbox = self.svg_stroke_bbox(child_id, child_layout)?;
+        Some(child_layout.transform.transform_rect_bbox(bbox))
+    }
 }
 
 /// Lay out an element itself (not its children).
@@ -432,10 +551,6 @@ fn layout_own(element: &ElementData, style: &ComputedValues, viewport: SvgViewpo
     if style.clone_display().is_none() || is_resource_container(tag) || !conditions_pass(element) {
         return SvgLayout::not_rendered();
     }
-    // SVG content transforms about the user-space origin (the UA stylesheet
-    // sets `transform-origin: 0 0`), so the reference box is empty.
-    let transform =
-        resolve_2d_transform(style.get_box(), euclid::default::Rect::zero()).unwrap_or_default();
 
     let kind = if *tag == local_name!("g") || *tag == local_name!("a") {
         SvgLayoutKind::Group
@@ -455,7 +570,7 @@ fn layout_own(element: &ElementData, style: &ComputedValues, viewport: SvgViewpo
         _ => None,
     };
     SvgLayout {
-        transform,
+        transform: Affine::IDENTITY,
         bbox,
         kind,
         has_blending: false,
