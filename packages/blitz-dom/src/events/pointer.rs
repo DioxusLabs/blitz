@@ -560,6 +560,8 @@ pub(crate) fn handle_pointerup(
     default_prevented: bool,
     timestamp: Timestamp,
 ) {
+    let down_target = doc.mousedown_node_id.take();
+
     if doc.devtools().highlight_hover {
         let mut node = doc.get_node(target).unwrap();
         if event.button == MouseEventButton::Secondary {
@@ -596,23 +598,74 @@ pub(crate) fn handle_pointerup(
         doc.shell_provider.request_redraw();
     }
 
+    let up_target = doc
+        .nodes
+        .get(target)
+        .is_some_and(|n| n.flags.is_in_document())
+        .then_some(target);
+    let click_target = resolve_click_target(doc, down_target, up_target);
+
     if do_click {
         match event.button {
             MouseEventButton::Main => {
-                if event.is_finger() {
-                    doc.focus_nearest_focussable_ancestor_at(target, timestamp);
+                if let Some(click_target) = click_target {
+                    if event.is_finger() {
+                        doc.focus_nearest_focussable_ancestor_at(click_target, timestamp);
+                    }
+                    doc.queue_ua_event(click_target, DomEventData::Click(event.clone()), timestamp);
                 }
-                doc.queue_ua_event(target, DomEventData::Click(event.clone()), timestamp);
             }
             MouseEventButton::Secondary => {
-                doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
-                doc.queue_ua_event(target, DomEventData::ContextMenu(event.clone()), timestamp);
+                if let Some(click_target) = click_target {
+                    doc.queue_ua_event(
+                        click_target,
+                        DomEventData::AuxClick(event.clone()),
+                        timestamp,
+                    );
+                }
+                if let Some(up_target) = up_target {
+                    doc.queue_ua_event(
+                        up_target,
+                        DomEventData::ContextMenu(event.clone()),
+                        timestamp,
+                    );
+                }
             }
             MouseEventButton::Auxiliary | MouseEventButton::Fourth | MouseEventButton::Fifth => {
-                doc.queue_ua_event(target, DomEventData::AuxClick(event.clone()), timestamp);
+                if let Some(click_target) = click_target {
+                    doc.queue_ua_event(
+                        click_target,
+                        DomEventData::AuxClick(event.clone()),
+                        timestamp,
+                    );
+                }
             }
         }
     }
+}
+
+fn resolve_click_target(
+    doc: &BaseDocument,
+    down_target: Option<NodeId>,
+    up_target: Option<NodeId>,
+) -> Option<NodeId> {
+    let down_id =
+        down_target.filter(|&id| doc.nodes.get(id).is_some_and(|n| n.flags.is_in_document()))?;
+    let up_id =
+        up_target.filter(|&id| doc.nodes.get(id).is_some_and(|n| n.flags.is_in_document()))?;
+    if down_id == up_id {
+        return Some(up_id);
+    }
+
+    let down_chain = doc.node_chain(down_id);
+    let up_chain = doc.node_chain(up_id);
+    down_chain
+        .iter()
+        .rev()
+        .zip(up_chain.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(&id, _)| id)
+        .last()
 }
 
 pub(crate) fn handle_click(
