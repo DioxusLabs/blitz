@@ -1200,3 +1200,70 @@ fn submit_event_cancelable_in_js() {
     );
     assert!(nav.0.lock().unwrap().is_empty());
 }
+
+#[test]
+fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    use keyboard_types::{Code, Key, Location, Modifiers};
+
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <html><body>
+            <input id="inp" autofocus value="a">
+            <div id="log"></div>
+            <script>
+                const inp = document.getElementById("inp");
+                const log = document.getElementById("log");
+                const entries = [];
+                inp.focus();
+                inp.addEventListener("beforeinput", (e) => {
+                    entries.push([
+                        e instanceof InputEvent,
+                        e.type,
+                        e.inputType,
+                        e.data,
+                        e.isComposing,
+                        e.cancelable,
+                        e.dataTransfer === null,
+                        Array.isArray(e.getTargetRanges()),
+                    ].join(","));
+                    if (e.data === "x") {
+                        e.preventDefault();
+                    }
+                    log.textContent = entries.join("|");
+                });
+                inp.addEventListener("input", () => {
+                    entries.push("input:" + inp.value);
+                    log.textContent = entries.join("|");
+                });
+            </script>
+        </body></html>
+        "#,
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    doc.inner_mut().resolve_frame(Default::default());
+    let inp_id = doc.inner().query_selector("#inp").unwrap().unwrap();
+    doc.inner_mut().set_focus_to(inp_id);
+
+    let key_down = |ch: &str| {
+        UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+            key: Key::Character(ch.into()),
+            code: Code::Unidentified,
+            modifiers: Modifiers::empty(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: Some(ch.into()),
+        }))
+    };
+
+    doc.handle_ui_event(key_down("x"));
+    doc.handle_ui_event(key_down("b"));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true,beforeinput,insertText,x,false,true,true,true|true,beforeinput,insertText,b,false,true,true,true|input:ba"
+    );
+}

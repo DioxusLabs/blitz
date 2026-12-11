@@ -376,6 +376,37 @@ pub(crate) fn create_event_for_dom_event(
             set_event_interface(ctx, &event, "TransitionEvent", context);
         }
 
+        DomEventData::BeforeInput(before_input) => {
+            let data = match &before_input.data {
+                Some(data) => js_str(data),
+                None => JsValue::null(),
+            };
+            define_value(&event, "data", data, context);
+            define_value(
+                &event,
+                "inputType",
+                js_str(before_input.input_type.as_str()),
+                context,
+            );
+            define_value(
+                &event,
+                "isComposing",
+                JsValue::from(before_input.is_composing),
+                context,
+            );
+            define_value(&event, "dataTransfer", JsValue::null(), context);
+            define_method(
+                &event,
+                "getTargetRanges",
+                0,
+                |_this, _args, context| {
+                    Ok(boa_engine::object::builtins::JsArray::new(context)?.into())
+                },
+                context,
+            );
+            set_event_interface(ctx, &event, "InputEvent", context);
+        }
+
         DomEventData::Input(input) => {
             define_value(&event, "data", js_str(&input.value), context);
             define_value(&event, "inputType", js_str("insertText"), context);
