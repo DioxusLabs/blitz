@@ -136,6 +136,28 @@ pub struct ElementData {
     pub transform: Option<Box<Affine>>,
 }
 
+/// Reference box used by [`OverflowClip`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverflowClipBox {
+    ContentBox,
+    PaddingBox,
+    BorderBox,
+}
+
+/// Resolved overflow clip geometry for a node, computed when final layout is stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverflowClip {
+    /// Which axes clip descendants (`x`, `y`). At least one is `true`.
+    pub clipped_axes: crate::Point<bool>,
+    /// Clip rectangle in node-local CSS pixels (relative to border-box origin),
+    /// expanded by `overflow-clip-margin` when applicable.
+    pub rect: KurboRect,
+    /// Reference box for `overflow-clip-margin` (always `PaddingBox` for scroll containers).
+    pub visual_box: OverflowClipBox,
+    /// Outward `overflow-clip-margin` offset in CSS pixels (`0.0` for scroll containers).
+    pub margin: f32,
+}
+
 /// Taffy layout output state (cache, layouts, scroll offset and overflow).
 ///
 /// Lazily boxed on [`ElementData`] / [`DocumentData`]: inline-level elements
@@ -148,6 +170,7 @@ pub struct LayoutData {
     pub final_layout: Layout,
     pub scroll_offset: crate::Point<f64>,
     pub scrollable_overflow: KurboRect,
+    pub overflow_clip: Option<OverflowClip>,
     /// The writing mode this node's layout algorithm ran in (the root takes it from `<body>`),
     /// recorded by the layout pass for CSSOM geometry lookups.
     #[cfg(feature = "writing-mode")]
@@ -162,6 +185,7 @@ impl LayoutData {
             final_layout: Layout::new(),
             scroll_offset: crate::Point::ZERO,
             scrollable_overflow: KurboRect::ZERO,
+            overflow_clip: None,
             #[cfg(feature = "writing-mode")]
             writing_mode: stylo_taffy::WritingMode::empty(),
         }

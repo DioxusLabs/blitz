@@ -40,7 +40,7 @@ use taffy::{Cache, prelude::Layout};
 use thin_vec::ThinVec;
 
 use super::stylo_data::{ComputedStyleRef, StyloData};
-use super::{Attribute, DocumentData, ElementData, LayoutData};
+use super::{Attribute, DocumentData, ElementData, LayoutData, OverflowClip, OverflowClipBox};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayOuter {
@@ -300,6 +300,99 @@ impl Node {
     #[inline]
     pub fn final_layout(&self) -> &Layout {
         &self.layout_data().final_layout
+    }
+
+    #[inline]
+    pub fn overflow_clip(&self) -> Option<OverflowClip> {
+        self.layout_data().overflow_clip
+    }
+
+    /// Resolve this node's overflow clip box from its styles and `layout`.
+    /// Returns `None` when the node does not clip descendants.
+    pub(crate) fn compute_overflow_clip(&self, layout: &Layout) -> Option<OverflowClip> {
+        if self.is_root_element() {
+            return None;
+        }
+        let styles = self.primary_styles()?;
+        let box_style = styles.get_box();
+        let contain_paint = box_style
+            .slow_clone_contain()
+            .contains(style::values::computed::Contain::PAINT)
+            && {
+                let display = styles.clone_display();
+                let is_internal_table_box_other_than_cell = display.outside()
+                    == DisplayOutside::InternalTable
+                    && display.inside() != DisplayInside::TableCell;
+                !display.is_inline_flow() && !is_internal_table_box_other_than_cell
+            };
+        let element = self.element_data();
+        let clips_both_axes = element.and_then(|e| e.raster_image_data()).is_some()
+            || element.and_then(|e| e.sub_doc_data()).is_some()
+            || element.and_then(|e| e.text_input_data()).is_some()
+            || contain_paint;
+        let clipped_axes = if clips_both_axes {
+            crate::Point { x: true, y: true }
+        } else {
+            crate::Point {
+                x: box_style.overflow_x != Overflow::Visible,
+                y: box_style.overflow_y != Overflow::Visible,
+            }
+        };
+        if !clipped_axes.x && !clipped_axes.y {
+            return None;
+        }
+
+        let is_replaced = element.is_some_and(|e| {
+            #[cfg(feature = "svg")]
+            if e.svg_data().is_some() {
+                return true;
+            }
+            e.raster_image_data().is_some()
+        });
+        let is_scroll_container = !is_replaced
+            && (box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable());
+        let (visual_box, margin) = if is_scroll_container {
+            (OverflowClipBox::PaddingBox, 0.0)
+        } else {
+            use style::values::generics::box_::OverflowClipMarginBox;
+            let ocm = styles.get_margin().overflow_clip_margin;
+            let visual_box = match ocm.visual_box {
+                OverflowClipMarginBox::ContentBox => OverflowClipBox::ContentBox,
+                OverflowClipMarginBox::PaddingBox => OverflowClipBox::PaddingBox,
+                OverflowClipMarginBox::BorderBox => OverflowClipBox::BorderBox,
+            };
+            (visual_box, ocm.offset.px())
+        };
+
+        let size = layout.size;
+        let offset = margin as f64;
+        let rect = match visual_box {
+            OverflowClipBox::BorderBox => KurboRect::new(
+                -offset,
+                -offset,
+                size.width as f64 + offset,
+                size.height as f64 + offset,
+            ),
+            OverflowClipBox::PaddingBox => KurboRect::new(
+                layout.border.left as f64 - offset,
+                layout.border.top as f64 - offset,
+                (size.width - layout.border.right) as f64 + offset,
+                (size.height - layout.border.bottom) as f64 + offset,
+            ),
+            OverflowClipBox::ContentBox => KurboRect::new(
+                (layout.border.left + layout.padding.left) as f64 - offset,
+                (layout.border.top + layout.padding.top) as f64 - offset,
+                (size.width - layout.border.right - layout.padding.right) as f64 + offset,
+                (size.height - layout.border.bottom - layout.padding.bottom) as f64 + offset,
+            ),
+        };
+
+        Some(OverflowClip {
+            clipped_axes,
+            rect,
+            visual_box,
+            margin,
+        })
     }
 
     #[inline]
@@ -1625,63 +1718,14 @@ impl Node {
             taffy::Point { x: 0.0, y: 0.0 }
         };
 
-        // Descendants are clipped to the overflow clip edge (padding box for scroll containers,
-        // or the `overflow-clip-margin` box for `overflow: clip` / `contain: paint`) on clipped
-        // axes. Root element overflow propagates to the viewport instead of clipping its box.
-        let clips_point = !self.is_root_element()
-            && self.primary_styles().is_some_and(|style| {
-                use style::values::computed::Contain;
-                use style::values::generics::box_::OverflowClipMarginBox;
-                use style::values::specified::box_::{DisplayInside, DisplayOutside};
-
-                let box_style = style.get_box();
-                let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
-                    let display = style.clone_display();
-                    let is_internal_table_box_other_than_cell = display.outside()
-                        == DisplayOutside::InternalTable
-                        && display.inside() != DisplayInside::TableCell;
-                    !display.is_inline_flow() && !is_internal_table_box_other_than_cell
-                };
-                let clip_x = contain_paint || box_style.overflow_x != Overflow::Visible;
-                let clip_y = contain_paint || box_style.overflow_y != Overflow::Visible;
-                if !clip_x && !clip_y {
-                    return false;
-                }
-                let is_scroll_container =
-                    box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable();
-                let (left, top, right, bottom) = if is_scroll_container {
-                    (
-                        layout.border.left,
-                        layout.border.top,
-                        size.width - layout.border.right,
-                        size.height - layout.border.bottom,
-                    )
-                } else {
-                    let ocm = style.get_margin().overflow_clip_margin;
-                    let offset = ocm.offset.px();
-                    match ocm.visual_box {
-                        OverflowClipMarginBox::BorderBox => {
-                            (-offset, -offset, size.width + offset, size.height + offset)
-                        }
-                        OverflowClipMarginBox::PaddingBox => (
-                            layout.border.left - offset,
-                            layout.border.top - offset,
-                            size.width - layout.border.right + offset,
-                            size.height - layout.border.bottom + offset,
-                        ),
-                        OverflowClipMarginBox::ContentBox => (
-                            layout.border.left + layout.padding.left - offset,
-                            layout.border.top + layout.padding.top - offset,
-                            size.width - layout.border.right - layout.padding.right + offset,
-                            size.height - layout.border.bottom - layout.padding.bottom + offset,
-                        ),
-                    }
-                };
-                let local_x = x - self.scroll_offset().x as f32;
-                let local_y = y - self.scroll_offset().y as f32;
-                (clip_x && (local_x < left || local_x > right))
-                    || (clip_y && (local_y < top || local_y > bottom))
-            });
+        // Descendants are clipped to the resolved overflow clip box (computed alongside
+        // `final_layout`) on clipped axes.
+        let clips_point = self.overflow_clip().is_some_and(|clip| {
+            let local_x = (x - self.scroll_offset().x as f32) as f64;
+            let local_y = (y - self.scroll_offset().y as f32) as f64;
+            (clip.clipped_axes.x && (local_x < clip.rect.x0 || local_x > clip.rect.x1))
+                || (clip.clipped_axes.y && (local_y < clip.rect.y0 || local_y > clip.rect.y1))
+        });
 
         if !clips_point {
             // Positive z_index hoisted children

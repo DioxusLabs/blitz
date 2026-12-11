@@ -957,8 +957,12 @@ impl RoundTree for LayoutPassState<'_> {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
-        self.clamp_node_scroll_offset(dom_node_id(node_id));
+        let dom_id = dom_node_id(node_id);
+        let overflow_clip = self.doc.nodes[dom_id].compute_overflow_clip(layout);
+        let layout_data = self.doc.nodes[dom_id].layout_data_mut();
+        layout_data.final_layout = *layout;
+        layout_data.overflow_clip = overflow_clip;
+        self.clamp_node_scroll_offset(dom_id);
     }
 
     fn is_out_of_flow(&self, node_id: NodeId) -> bool {
