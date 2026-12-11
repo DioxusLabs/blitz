@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::kurbo_css::CssBox;
+use super::kurbo_css::{CssBox, CssBoxKind};
 use crate::blend::convert_blend_mode;
 use crate::color::{Color, ToColorColor};
 use crate::debug_overlay::render_debug_overlay;
@@ -37,6 +37,7 @@ use style::{
     },
     values::{
         computed::{CSSPixelLength, Contain, Overflow},
+        generics::box_::OverflowClipMarginBox,
         specified::box_::{DisplayInside, DisplayOutside},
         specified::image::ImageRendering,
     },
@@ -369,6 +370,31 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         }
     }
 
+    /// The box and outward margin (in device pixels) for `overflow-clip-margin`.
+    /// Only applies when the element clips without establishing a scroll container.
+    fn overflow_clip_margin(&self, node: &Node, styles: &ComputedValues) -> (CssBoxKind, f64) {
+        let box_style = styles.get_box();
+        let is_replaced = node.element_data().is_some_and(|e| {
+            #[cfg(feature = "svg")]
+            if e.svg_data().is_some() {
+                return true;
+            }
+            e.raster_image_data().is_some()
+        });
+        let is_scroll_container = !is_replaced
+            && (box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable());
+        if is_scroll_container {
+            return (CssBoxKind::PaddingBox, 0.0);
+        }
+        let ocm = styles.get_margin().overflow_clip_margin;
+        let kind = match ocm.visual_box {
+            OverflowClipMarginBox::ContentBox => CssBoxKind::ContentBox,
+            OverflowClipMarginBox::PaddingBox => CssBoxKind::PaddingBox,
+            OverflowClipMarginBox::BorderBox => CssBoxKind::BorderBox,
+        };
+        (kind, ocm.offset.px() as f64 * self.scale)
+    }
+
     fn draw_text_mask(
         &self,
         scene: &mut impl PaintScene,
@@ -389,10 +415,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         }
         let cx = self.element_cx(node, *node.final_layout(), transform, None);
         let clipped_axes = self.clipped_axes(node, &styles);
+        let (clip_box_kind, clip_margin) = self.overflow_clip_margin(node, &styles);
         let clip = if cx.text_input.is_some() {
             cx.frame.text_input_clip_shape()
         } else {
-            overflow_clip_shape(&cx.frame, clipped_axes)
+            overflow_clip_shape(&cx.frame, clipped_axes, clip_box_kind, clip_margin)
         };
         let pushed = self.layer_manager.maybe_push_layer(
             scene,
@@ -493,6 +520,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
         let clipped_axes = self.clipped_axes(node, &styles);
         let should_clip = clipped_axes.x || clipped_axes.y;
+        let (clip_box_kind, clip_margin) = if should_clip {
+            self.overflow_clip_margin(node, &styles)
+        } else {
+            (CssBoxKind::PaddingBox, 0.0)
+        };
         let is_text_input = node
             .element_data()
             .and_then(|el| el.text_input_data())
@@ -561,7 +593,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         let clip_area = content_box_size.width * content_box_size.height;
         let overflow_area =
             node.scrollable_overflow().width() * node.scrollable_overflow().height();
-        if should_clip && clip_area < 0.01 && overflow_area < 0.01 {
+        if should_clip && clip_margin == 0.0 && clip_area < 0.01 && overflow_area < 0.01 {
             return;
         }
 
@@ -582,7 +614,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             let clip_box = if is_text_input {
                 cx.frame.text_input_clip_shape()
             } else {
-                overflow_clip_shape(&cx.frame, clipped_axes)
+                overflow_clip_shape(&cx.frame, clipped_axes, clip_box_kind, clip_margin)
             };
             clip_rect.intersect(screen_transform.transform_rect_bbox(clip_box.bounding_box()))
         } else {
@@ -709,7 +741,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                         let clip = if is_text_input {
                             &cx.frame.text_input_clip_shape()
                         } else {
-                            &overflow_clip_shape(&cx.frame, clipped_axes)
+                            &overflow_clip_shape(
+                                &cx.frame,
+                                clipped_axes,
+                                clip_box_kind,
+                                clip_margin,
+                            )
                         };
 
                         // Clip layer if box requires clipping. Opacity set to 1.0
@@ -1572,15 +1609,17 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
 /// that f32 path coordinates keep the clipped edges exact.
 const UNCLIPPED_REACH: f64 = 1.0e6;
 
-/// The overflow clip shape of a frame: its padding box, opened out along any axis
-/// that does not clip.
+/// The overflow clip shape of a frame: the clip reference box expanded by
+/// `overflow-clip-margin`, opened out along any axis that does not clip.
 fn overflow_clip_shape(
     frame: &CssBox,
     clipped_axes: BlitzPoint<bool>,
+    clip_box: CssBoxKind,
+    clip_margin: f64,
 ) -> anyrender::NonUniformRoundedRect {
     match clipped_axes {
         BlitzPoint { x: true, y: false } => {
-            let rect = frame.padding_box();
+            let rect = frame.expanded_rect(clip_box, clip_margin);
             Rect::new(
                 rect.x0,
                 rect.y0 - UNCLIPPED_REACH,
@@ -1590,7 +1629,7 @@ fn overflow_clip_shape(
             .into()
         }
         BlitzPoint { x: false, y: true } => {
-            let rect = frame.padding_box();
+            let rect = frame.expanded_rect(clip_box, clip_margin);
             Rect::new(
                 rect.x0 - UNCLIPPED_REACH,
                 rect.y0,
@@ -1599,6 +1638,6 @@ fn overflow_clip_shape(
             )
             .into()
         }
-        _ => frame.padding_box_shape(),
+        _ => frame.expanded_box_shape(clip_box, clip_margin),
     }
 }

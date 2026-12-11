@@ -242,6 +242,64 @@ impl CssBox {
         self.box_shape(CssBoxKind::ContentBox)
     }
 
+    pub(crate) fn expanded_rect(&self, kind: CssBoxKind, offset: f64) -> Rect {
+        self.rect(kind).inflate(offset, offset)
+    }
+
+    /// The box of `kind` expanded outwards by `offset` (in device pixels), with corner radii
+    /// adjusted using the cumulative offset from the border edge (matching CSS
+    /// `overflow-clip-margin` and outer `box-shadow` spread).
+    pub(crate) fn expanded_box_shape(
+        &self,
+        kind: CssBoxKind,
+        offset: f64,
+    ) -> NonUniformRoundedRect {
+        if offset == 0.0 {
+            return self.box_shape(kind);
+        }
+        let rect = self.expanded_rect(kind, offset);
+        if !self.has_border_radius() {
+            return rect.into();
+        }
+        let inward = match kind {
+            CssBoxKind::BorderBox => Insets::ZERO,
+            CssBoxKind::PaddingBox => self.border_width,
+            CssBoxKind::ContentBox => add_insets(self.border_width, self.padding_width),
+        };
+        let spread_axis = |r: f64, s: f64| {
+            if s <= 0.0 {
+                (r + s).max(0.0)
+            } else if r < s {
+                r + s * (1.0 + (r / s - 1.0).powi(3))
+            } else {
+                r + s
+            }
+        };
+        let corner_radii = |r: Vec2, corner: Corner| {
+            if r.x <= 0.0 || r.y <= 0.0 {
+                return Vec2::ZERO;
+            }
+            let inset = get_corner_insets(inward, corner);
+            let rx = spread_axis(r.x, offset - inset.x);
+            let ry = spread_axis(r.y, offset - inset.y);
+            if rx <= 0.0 || ry <= 0.0 {
+                Vec2::ZERO
+            } else {
+                Vec2::new(rx, ry)
+            }
+        };
+        NonUniformRoundedRect::new(
+            rect,
+            anyrender::NonUniformRoundedRectRadii {
+                top_left: corner_radii(self.border_radii.top_left, Corner::TopLeft),
+                top_right: corner_radii(self.border_radii.top_right, Corner::TopRight),
+                bottom_right: corner_radii(self.border_radii.bottom_right, Corner::BottomRight),
+                bottom_left: corner_radii(self.border_radii.bottom_left, Corner::BottomLeft),
+            },
+        )
+        .scale_overlapping_radii()
+    }
+
     fn box_shape(&self, kind: CssBoxKind) -> NonUniformRoundedRect {
         use Corner::*;
         let rect = self.rect(kind);

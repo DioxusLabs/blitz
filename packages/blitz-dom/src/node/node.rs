@@ -1625,105 +1625,154 @@ impl Node {
             taffy::Point { x: 0.0, y: 0.0 }
         };
 
-        // Positive z_index hoisted children
-        if matches_hoisted_content {
-            if let Some(hoisted) = &self.stacking_context {
-                for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
-                    let Some(child) = self.tree().get(hoisted_child.node_id) else {
-                        continue;
-                    };
-                    let pos = hoisted_child.position(self.tree(), self.id);
-                    let x = x - pos.x;
-                    let y = y - pos.y;
-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
-                        return Some(hit);
+        // Descendants are clipped to the overflow clip edge (padding box for scroll containers,
+        // or the `overflow-clip-margin` box for `overflow: clip` / `contain: paint`) on clipped
+        // axes. Root element overflow propagates to the viewport instead of clipping its box.
+        let clips_point = !self.is_root_element()
+            && self.primary_styles().is_some_and(|style| {
+                use style::values::computed::Contain;
+                use style::values::generics::box_::OverflowClipMarginBox;
+                use style::values::specified::box_::{DisplayInside, DisplayOutside};
+
+                let box_style = style.get_box();
+                let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
+                    let display = style.clone_display();
+                    let is_internal_table_box_other_than_cell = display.outside()
+                        == DisplayOutside::InternalTable
+                        && display.inside() != DisplayInside::TableCell;
+                    !display.is_inline_flow() && !is_internal_table_box_other_than_cell
+                };
+                let clip_x = contain_paint || box_style.overflow_x != Overflow::Visible;
+                let clip_y = contain_paint || box_style.overflow_y != Overflow::Visible;
+                if !clip_x && !clip_y {
+                    return false;
+                }
+                let is_scroll_container =
+                    box_style.overflow_x.is_scrollable() || box_style.overflow_y.is_scrollable();
+                let (left, top, right, bottom) = if is_scroll_container {
+                    (
+                        layout.border.left,
+                        layout.border.top,
+                        size.width - layout.border.right,
+                        size.height - layout.border.bottom,
+                    )
+                } else {
+                    let ocm = style.get_margin().overflow_clip_margin;
+                    let offset = ocm.offset.px();
+                    match ocm.visual_box {
+                        OverflowClipMarginBox::BorderBox => {
+                            (-offset, -offset, size.width + offset, size.height + offset)
+                        }
+                        OverflowClipMarginBox::PaddingBox => (
+                            layout.border.left - offset,
+                            layout.border.top - offset,
+                            size.width - layout.border.right + offset,
+                            size.height - layout.border.bottom + offset,
+                        ),
+                        OverflowClipMarginBox::ContentBox => (
+                            layout.border.left + layout.padding.left - offset,
+                            layout.border.top + layout.padding.top - offset,
+                            size.width - layout.border.right - layout.padding.right + offset,
+                            size.height - layout.border.bottom - layout.padding.bottom + offset,
+                        ),
+                    }
+                };
+                let local_x = x - self.scroll_offset().x as f32;
+                let local_y = y - self.scroll_offset().y as f32;
+                (clip_x && (local_x < left || local_x > right))
+                    || (clip_y && (local_y < top || local_y > bottom))
+            });
+
+        if !clips_point {
+            // Positive z_index hoisted children
+            if matches_hoisted_content {
+                if let Some(hoisted) = &self.stacking_context {
+                    for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
+                        let Some(child) = self.tree().get(hoisted_child.node_id) else {
+                            continue;
+                        };
+                        let pos = hoisted_child.position(self.tree(), self.id);
+                        let x = x - pos.x;
+                        let y = y - pos.y;
+                        if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
+                            return Some(hit);
+                        }
                     }
                 }
             }
-        }
 
-        // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
-        for child_id in self.paint_children.borrow().iter().flatten().rev() {
-            let Some(child) = self.tree().get(*child_id) else {
-                continue;
-            };
-            let child_position = child.position();
-            let mut child_x = x;
-            let mut child_y = y;
-            if child_position.is_absolutely_positioned() {
-                // Fixed-position children of the root element are positioned
-                // against the viewport and do not scroll with it. (A fixed box
-                // whose containing block is a transformed ancestor scrolls with
-                // that ancestor like any other out-of-flow box.)
-                if child_position == Position::Fixed && self.is_root_element() {
-                    child_x -= self.scroll_offset().x as f32;
-                    child_y -= self.scroll_offset().y as f32;
-                    let viewport_scroll = self.tree().viewport_scroll();
-                    child_x -= viewport_scroll.x as f32;
-                    child_y -= viewport_scroll.y as f32;
+            // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
+            for child_id in self.paint_children.borrow().iter().flatten().rev() {
+                let Some(child) = self.tree().get(*child_id) else {
+                    continue;
+                };
+                let child_position = child.position();
+                let mut child_x = x;
+                let mut child_y = y;
+                if child_position.is_absolutely_positioned() {
+                    // Fixed-position children of the root element are positioned
+                    // against the viewport and do not scroll with it. (A fixed box
+                    // whose containing block is a transformed ancestor scrolls with
+                    // that ancestor like any other out-of-flow box.)
+                    if child_position == Position::Fixed && self.is_root_element() {
+                        child_x -= self.scroll_offset().x as f32;
+                        child_y -= self.scroll_offset().y as f32;
+                        let viewport_scroll = self.tree().viewport_scroll();
+                        child_x -= viewport_scroll.x as f32;
+                        child_y -= viewport_scroll.y as f32;
+                    }
+                } else if let Some(offset) = child.lifted_paint_offset(self.id) {
+                    child_x -= offset.x;
+                    child_y -= offset.y;
                 }
-            } else if let Some(offset) = child.lifted_paint_offset(self.id) {
-                child_x -= offset.x;
-                child_y -= offset.y;
+                if let Some(hit) = child.hit_inner(child_x, child_y, scale, scrollbar) {
+                    return Some(hit);
+                }
             }
-            if let Some(hit) = child.hit_inner(child_x, child_y, scale, scrollbar) {
-                return Some(hit);
-            }
-        }
 
-        // Negative z_index hoisted children
-        if matches_hoisted_content {
-            if let Some(hoisted) = &self.stacking_context {
-                for hoisted_child in hoisted.neg_z_hoisted_children().rev() {
-                    let Some(child) = self.tree().get(hoisted_child.node_id) else {
-                        continue;
-                    };
-                    let pos = hoisted_child.position(self.tree(), self.id);
-                    let x = x - pos.x;
-                    let y = y - pos.y;
-                    if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
-                        return Some(hit);
+            // Negative z_index hoisted children
+            if matches_hoisted_content {
+                if let Some(hoisted) = &self.stacking_context {
+                    for hoisted_child in hoisted.neg_z_hoisted_children().rev() {
+                        let Some(child) = self.tree().get(hoisted_child.node_id) else {
+                            continue;
+                        };
+                        let pos = hoisted_child.position(self.tree(), self.id);
+                        let x = x - pos.x;
+                        let y = y - pos.y;
+                        if let Some(hit) = child.hit_inner(x, y, scale, scrollbar) {
+                            return Some(hit);
+                        }
                     }
                 }
             }
-        }
 
-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
-        let clips_point = self.primary_styles().is_some_and(|style| {
-            let x = x - self.scroll_offset().x as f32;
-            let y = y - self.scroll_offset().y as f32;
-            (style.clone_overflow_x() != Overflow::Visible
-                && (x < layout.border.left || x > size.width - layout.border.right))
-                || (style.clone_overflow_y() != Overflow::Visible
-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
-        });
+            // Inline children
+            if self.flags.is_inline_root() {
+                let x = x - content_box_offset.x;
+                let y = y - content_box_offset.y;
+                let element_data = &self.element_data().unwrap();
+                if let Some(ild) = element_data.inline_layout_data.as_ref() {
+                    let layout = &ild.layout;
+                    let scale = layout.scale();
+                    let y = y - ild.block_offset;
 
-        // Inline children
-        if self.flags.is_inline_root() {
-            let x = x - content_box_offset.x;
-            let y = y - content_box_offset.y;
-            let element_data = &self.element_data().unwrap();
-            if let Some(ild) = element_data.inline_layout_data.as_ref() {
-                let layout = &ild.layout;
-                let scale = layout.scale();
-                let y = y - ild.block_offset;
-
-                if !clips_point
-                    && let Some((cluster, _side)) =
+                    if let Some((cluster, _side)) =
                         Cluster::from_point_exact(layout, x * scale, y * scale)
-                {
-                    let node_id = cluster.style().brush.id;
-                    if let Some(text_node) = self.tree().get(node_id)
-                        && !text_node.primary_styles().is_some_and(|style| {
-                            style.clone_pointer_events() == PointerEvents::None
-                        })
                     {
-                        return Some(HitResult {
-                            node_id,
-                            x,
-                            y,
-                            is_text: true,
-                        });
+                        let node_id = cluster.style().brush.id;
+                        if let Some(text_node) = self.tree().get(node_id)
+                            && !text_node.primary_styles().is_some_and(|style| {
+                                style.clone_pointer_events() == PointerEvents::None
+                            })
+                        {
+                            return Some(HitResult {
+                                node_id,
+                                x,
+                                y,
+                                is_text: true,
+                            });
+                        }
                     }
                 }
             }
