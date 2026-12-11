@@ -231,7 +231,7 @@ impl LayoutPassState<'_> {
             height: viewport.height.to_f32_px(),
         };
         let root_wm = self.layout_wm_of(dom_node_id(root));
-        let scale = self.rounding_scale();
+        let scale = self.doc.viewport.scale();
         self.physicalise_and_round_inner(root, root_wm, viewport, Point::ZERO, Point::ZERO, scale);
     }
 
@@ -256,7 +256,7 @@ impl LayoutPassState<'_> {
         );
         let size = unrounded.size;
         let (layout, pos, rounded_pos_px, content_box_subpixel_offset) =
-            super::round_node_layout(unrounded, parent_pos, rounded_parent_pos_px, scale);
+            super::round::round_node_layout(unrounded, parent_pos, rounded_parent_pos_px, scale);
 
         // `unrounded_layout` is left in the placer's writing mode: Taffy's cache may skip re-placing
         // this node on a later layout, and only `final_layout` is read downstream.
