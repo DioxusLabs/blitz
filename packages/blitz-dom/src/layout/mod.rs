@@ -28,6 +28,7 @@ pub(crate) mod construct;
 pub(crate) mod damage;
 pub(crate) mod inline;
 pub(crate) mod list;
+pub(crate) mod multicol;
 pub(crate) mod paint_tree;
 pub(crate) mod replaced;
 pub(crate) mod table;
@@ -628,14 +629,22 @@ impl LayoutPassState<'_> {
                     return self.compute_inline_layout(dom_node_id(node_id), inputs, block_ctx);
                 }
 
+                let display = node.taffy_display();
+                if matches!(display, Display::Block | Display::FlowRoot)
+                    && self.is_multicol_container(node_id)
+                {
+                    return self.compute_multicol_layout(node_id, inputs);
+                }
+
                 // The default CSS file will set
-                match node.taffy_display() {
+                match display {
                     Display::Block => compute_block_layout(self, node_id, inputs, block_ctx),
                     Display::FlowRoot => compute_block_layout(self, node_id, inputs, None),
                     Display::Flex => {
                         #[cfg(feature = "writing-mode")]
                         {
-                            self.current_align_axis_is_inline = node.is_column_flex_container();
+                            self.current_align_axis_is_inline =
+                                self.node_from_id(node_id).is_column_flex_container();
                         }
                         compute_flexbox_layout(self, node_id, inputs)
                     }
