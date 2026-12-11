@@ -74,7 +74,6 @@ pub(crate) fn compute_multicol_layout(
     let LayoutInput {
         known_dimensions,
         parent_size,
-        available_space,
         run_mode,
         ..
     } = inputs;
@@ -146,46 +145,17 @@ pub(crate) fn compute_multicol_layout(
         .or(style_size)
         .maybe_max(padding_border_size);
 
-    // The container's width. If it is not definite then it is computed from the intrinsic
-    // widths of a multi-column container: those of a single column if only `column-width` is
-    // set, and otherwise those of `column-count` columns and the gaps between them.
+    // The container's width. If it is not definite then it is computed from its intrinsic widths.
     let outer_width = definite_size.width.unwrap_or_else(|| {
         let gap =
             column_gap.resolve_or_zero(None, |val, basis| tree.resolve_calc_value(val, basis));
-        let mut intrinsic_width = |available_width: AvailableSpace| {
-            let count = column_count.unwrap_or(1);
-            let column_width = match column_width {
-                Some(width) if available_width != AvailableSpace::MaxContent => return width,
-                Some(width) => width,
-                None => {
-                    let strip_inputs = LayoutInput {
-                        run_mode: RunMode::ComputeSize,
-                        axis: RequestedAxis::Horizontal,
-                        known_dimensions: Size::NONE,
-                        available_space: Size {
-                            width: available_width,
-                            height: available_space.height,
-                        },
-                        ..inputs
-                    };
-                    let strip = compute_block_layout(tree, node_id, strip_inputs, None);
-                    (strip.size.width - content_box_inset.width).max(0.0)
-                }
-            };
-            column_width * count as f32 + gap * (count - 1) as f32
-        };
-        let content_width = match available_space.width {
-            AvailableSpace::Definite(available_width) => {
-                let available_width = available_width - content_box_inset.width;
-                let max_content = intrinsic_width(AvailableSpace::MaxContent);
-                if max_content <= available_width {
-                    max_content
-                } else {
-                    intrinsic_width(AvailableSpace::MinContent).max(available_width)
-                }
-            }
-            available_width => intrinsic_width(available_width),
-        };
+        let content_width = intrinsic_content_width(
+            tree,
+            node_id,
+            inputs,
+            (column_count, column_width, gap),
+            content_box_inset.width,
+        );
         (content_width + content_box_inset.width)
             .maybe_clamp(min_size.width, max_size.width)
             .max(padding_border_size.width)
@@ -200,20 +170,11 @@ pub(crate) fn compute_multicol_layout(
         });
     }
 
-    // The used column count and width
-    // <https://drafts.csswg.org/css-multicol/#pseudo-algorithm>
     let content_width = (outer_width - content_box_inset.width).max(0.0);
     let gap = column_gap.resolve_or_zero(Some(content_width), |val, basis| {
         tree.resolve_calc_value(val, basis)
     });
-    let column_count = match column_width {
-        Some(width) => {
-            let fitting = ((content_width + gap) / (width + gap).max(f32::EPSILON)).floor();
-            (fitting.max(1.0) as usize).min(column_count.unwrap_or(usize::MAX))
-        }
-        None => column_count.unwrap_or(1),
-    };
-    let column_width = ((content_width + gap) / column_count as f32 - gap).max(0.0);
+    let (column_count, column_width) = used_columns(content_width, gap, column_count, column_width);
 
     // Lay out the children as a single strip. This is always a full layout (even when only
     // the container's size has been requested) because the positions of the children are
@@ -233,52 +194,17 @@ pub(crate) fn compute_multicol_layout(
     let mut output = compute_block_layout(tree, node_id, strip_inputs, None);
     let strip_height = output.size.height;
 
-    // The block-axis extent of each in-flow child within the strip
-    let child_count = tree.child_count(node_id);
-    let mut items: Vec<Line<f32>> = Vec::with_capacity(child_count);
-    for index in 0..child_count {
-        let child_id = tree.get_child_id(node_id, index);
-        if is_in_flow_block_child(tree, child_id) {
-            let layout = tree.get_unrounded_layout(child_id);
-            let start = layout.location.y;
-            items.push(Line {
-                start,
-                end: start + layout.size.height,
-            });
-        }
-    }
-    // The last child's margin is not adjacent to a column break, so it is not truncated
-    if let Some(last_id) = (0..child_count)
-        .rev()
-        .map(|index| tree.get_child_id(node_id, index))
-        .find(|child_id| is_in_flow_block_child(tree, *child_id))
-    {
-        let margin_bottom = tree.get_unrounded_layout(last_id).margin.bottom;
-        items.last_mut().unwrap().end += margin_bottom.max(0.0);
-    }
-
-    // Cut the strip into columns. Columns are balanced: their height is the smallest which
-    // fits the content into `column_count` columns, unless the container's height limits it
-    // to less than that (in which case there may be additional overflow columns).
+    // Cut the strip into columns. Columns are balanced unless the container's height limits
+    // them to less than the balanced height (in which case there may be overflow columns).
+    let items = child_extents(tree, node_id);
     let content_top = padding.top + border.top;
     let strip_end = items.last().map(|item| item.end).unwrap_or(content_top);
-    let mut column_height = strip_end - content_top;
-    if column_count > 1 {
-        let mut too_small = 0.0;
-        for _ in 0..24 {
-            let height = (too_small + column_height) / 2.0;
-            if column_starts(&items, content_top, height).len() <= column_count {
-                column_height = height;
-            } else {
-                too_small = height;
-            }
-        }
-    }
     let max_column_height = definite_size
         .height
         .or(max_size.height)
         .map(|height| (height - content_box_inset.height).max(0.0));
-    let column_height = column_height.maybe_min(max_column_height);
+    let column_height =
+        balanced_column_height(&items, content_top, column_count).maybe_min(max_column_height);
     let starts = column_starts(&items, content_top, column_height);
 
     let content_height = items
@@ -321,7 +247,143 @@ pub(crate) fn compute_multicol_layout(
             y: content_top - starts[index],
         }
     };
+    shift_into_columns(tree, node_id, &mut output, column_offset);
+
+    // Approximate the scrollable overflow by growing the strip's inline extent to cover all
+    // of the columns and shrinking its block extent by the amount that the content got shorter.
+    let overflow = output.scrollable_overflow_rect;
+    let mut rect = overflow.rect();
+    let inline_growth = (starts.len() - 1) as f32 * column_stride;
+    match direction {
+        Direction::Ltr => rect.right += inline_growth,
+        Direction::Rtl => {
+            rect.right += size_delta.width;
+            rect.left = (rect.left - (inline_growth - size_delta.width)).min(0.0);
+        }
+    }
+    rect.bottom = (rect.bottom - (strip_end - content_top - content_height)).max(0.0);
+    output.scrollable_overflow_rect = ScrollableOverflow::new(rect, overflow.is_reversed());
+
+    output
+}
+
+/// The intrinsic width of a multi-column container's content box: that of a single column if
+/// only `column-width` is set, and otherwise that of `column-count` columns and the gaps between
+/// them. A definite available width gives the fit-content width.
+fn intrinsic_content_width(
+    tree: &mut impl LayoutMulticolContainer,
+    node_id: NodeId,
+    inputs: LayoutInput,
+    (column_count, column_width, gap): (Option<usize>, Option<f32>, f32),
+    content_box_inset_width: f32,
+) -> f32 {
+    let mut intrinsic_width = |available_width: AvailableSpace| {
+        let count = column_count.unwrap_or(1);
+        let column_width = match column_width {
+            Some(width) if available_width != AvailableSpace::MaxContent => return width,
+            Some(width) => width,
+            None => {
+                let strip_inputs = LayoutInput {
+                    run_mode: RunMode::ComputeSize,
+                    axis: RequestedAxis::Horizontal,
+                    known_dimensions: Size::NONE,
+                    available_space: Size {
+                        width: available_width,
+                        height: inputs.available_space.height,
+                    },
+                    ..inputs
+                };
+                let strip = compute_block_layout(tree, node_id, strip_inputs, None);
+                (strip.size.width - content_box_inset_width).max(0.0)
+            }
+        };
+        column_width * count as f32 + gap * (count - 1) as f32
+    };
+    match inputs.available_space.width {
+        AvailableSpace::Definite(available_width) => {
+            let available_width = available_width - content_box_inset_width;
+            let max_content = intrinsic_width(AvailableSpace::MaxContent);
+            if max_content <= available_width {
+                max_content
+            } else {
+                intrinsic_width(AvailableSpace::MinContent).max(available_width)
+            }
+        }
+        available_width => intrinsic_width(available_width),
+    }
+}
+
+/// The used column count and column width of a multi-column container
+/// <https://drafts.csswg.org/css-multicol/#pseudo-algorithm>
+fn used_columns(
+    content_width: f32,
+    gap: f32,
+    column_count: Option<usize>,
+    column_width: Option<f32>,
+) -> (usize, f32) {
+    let column_count = match column_width {
+        Some(width) => {
+            let fitting = ((content_width + gap) / (width + gap).max(f32::EPSILON)).floor();
+            (fitting.max(1.0) as usize).min(column_count.unwrap_or(usize::MAX))
+        }
+        None => column_count.unwrap_or(1),
+    };
+    let column_width = ((content_width + gap) / column_count as f32 - gap).max(0.0);
+    (column_count, column_width)
+}
+
+/// The block-axis extent of each in-flow child within the strip
+fn child_extents(tree: &impl LayoutMulticolContainer, node_id: NodeId) -> Vec<Line<f32>> {
+    let child_count = tree.child_count(node_id);
+    let mut items: Vec<Line<f32>> = Vec::with_capacity(child_count);
+    let mut last_margin_bottom = 0.0;
     for index in 0..child_count {
+        let child_id = tree.get_child_id(node_id, index);
+        if is_in_flow_block_child(tree, child_id) {
+            let layout = tree.get_unrounded_layout(child_id);
+            let start = layout.location.y;
+            items.push(Line {
+                start,
+                end: start + layout.size.height,
+            });
+            last_margin_bottom = layout.margin.bottom;
+        }
+    }
+    // The last child's margin is not adjacent to a column break, so it is not truncated
+    if let Some(last) = items.last_mut() {
+        last.end += last_margin_bottom.max(0.0);
+    }
+    items
+}
+
+/// The smallest column height which fits the children into `column_count` columns
+fn balanced_column_height(items: &[Line<f32>], content_top: f32, column_count: usize) -> f32 {
+    let strip_end = items.last().map(|item| item.end).unwrap_or(content_top);
+    let mut column_height = strip_end - content_top;
+    if column_count > 1 {
+        let mut too_small = 0.0;
+        for _ in 0..24 {
+            let height = (too_small + column_height) / 2.0;
+            if column_starts(items, content_top, height).len() <= column_count {
+                column_height = height;
+            } else {
+                too_small = height;
+            }
+        }
+    }
+    column_height
+}
+
+/// Move the children and the static positions of the out-of-flow descendants of a container
+/// from their position in the strip to their position in the container. `column_offset` gives
+/// the offset to apply to content at a given block-axis position in the strip.
+fn shift_into_columns(
+    tree: &mut impl LayoutMulticolContainer,
+    node_id: NodeId,
+    output: &mut LayoutOutput,
+    column_offset: impl Fn(f32) -> Point<f32>,
+) {
+    for index in 0..tree.child_count(node_id) {
         let child_id = tree.get_child_id(node_id, index);
         let child_style = tree.get_block_child_style(child_id);
         // Out-of-flow children are positioned later from `oof_candidates`
@@ -343,23 +405,6 @@ pub(crate) fn compute_multicol_layout(
         candidate.static_position.y.area.start += offset.y;
         candidate.static_position.y.area.end += offset.y;
     }
-
-    // Approximate the scrollable overflow by growing the strip's inline extent to cover all
-    // of the columns and shrinking its block extent by the amount that the content got shorter.
-    let overflow = output.scrollable_overflow_rect;
-    let mut rect = overflow.rect();
-    let inline_growth = (starts.len() - 1) as f32 * column_stride;
-    match direction {
-        Direction::Ltr => rect.right += inline_growth,
-        Direction::Rtl => {
-            rect.right += size_delta.width;
-            rect.left = (rect.left - (inline_growth - size_delta.width)).min(0.0);
-        }
-    }
-    rect.bottom = (rect.bottom - (strip_end - content_top - content_height)).max(0.0);
-    output.scrollable_overflow_rect = ScrollableOverflow::new(rect, overflow.is_reversed());
-
-    output
 }
 
 /// Whether a child of a block container is an in-flow, non-floated box
