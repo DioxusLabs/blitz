@@ -765,7 +765,7 @@ impl BaseDocument {
         tracing::info!("Fetching image {url}");
         self.pending_images
             .insert(url.as_str().to_string(), vec![waiting]);
-        let mut request = self.build_request(url);
+        let mut request = self.build_request(url.clone());
         request.headers.insert(
             http::header::ACCEPT,
             http::HeaderValue::from_static("image/*, */*;q=0.8"),
@@ -777,6 +777,7 @@ impl BaseDocument {
                 self.tx.clone(),
                 self.id(),
                 None, // Don't pass node_id, we'll handle it via pending_images
+                url,
                 self.shell_provider.clone(),
                 ImageHandler::new(image_type, self.font_ctx.clone()),
             ),
@@ -1461,9 +1462,9 @@ impl BaseDocument {
                                 self.tx.clone(),
                                 self.id,
                                 Some(node_id),
+                                resolved_href,
                                 self.shell_provider.clone(),
                                 StylesheetHandler {
-                                    source_url: resolved_href,
                                     guard: self.guard.clone(),
                                     net_provider: self.net_provider.clone(),
                                     abort_signal: self.abort_signal.clone(),
@@ -1660,23 +1661,19 @@ impl BaseDocument {
         let resource = match res.result {
             Ok(resource) => resource,
             Err(err) => {
-                if let Some(url) = res.resolved_url.as_ref() {
-                    let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(
-                        url = url.as_str(),
-                        waiting_nodes = waiting_nodes.len(),
-                        error = err.as_str(),
-                        "Resource load failed"
-                    );
-                    #[cfg(not(feature = "tracing"))]
-                    let _ = (waiting_nodes, err);
-                } else {
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(error = err.as_str(), "Resource load failed (no url)");
-                    #[cfg(not(feature = "tracing"))]
-                    let _ = err;
-                }
+                let waiting_nodes = self
+                    .pending_images
+                    .remove(&res.request_url)
+                    .unwrap_or_default();
+                #[cfg(feature = "tracing")]
+                tracing::warn!(
+                    url = res.request_url.as_str(),
+                    waiting_nodes = waiting_nodes.len(),
+                    error = err.as_str(),
+                    "Resource load failed"
+                );
+                #[cfg(not(feature = "tracing"))]
+                let _ = (waiting_nodes, err);
                 return;
             }
         };
@@ -1697,23 +1694,13 @@ impl BaseDocument {
             Resource::Image(_kind, width, height, image_data) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
-
-                let Some(url) = res.resolved_url.as_ref() else {
-                    return;
-                };
-
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(&res.request_url, image);
             }
             #[cfg(feature = "svg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Svg(svg);
-
-                let Some(url) = res.resolved_url.as_ref() else {
-                    return;
-                };
-
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(&res.request_url, image);
             }
             Resource::DocumentSrc(html) => {
                 let Some(node_id) = res.node_id else {
@@ -1772,18 +1759,19 @@ impl BaseDocument {
 
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
-    fn apply_loaded_image(&mut self, url: &str, image: ImageData) {
+    fn apply_loaded_image(&mut self, request_url: &str, image: ImageData) {
         // Get all nodes waiting for this image
-        let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
+        let waiting_nodes = self.pending_images.remove(request_url).unwrap_or_default();
 
         #[cfg(feature = "tracing")]
         tracing::info!(
-            "Image {url} loaded, applying to {} nodes",
+            "Image {request_url} loaded, applying to {} nodes",
             waiting_nodes.len()
         );
 
         // Cache the image
-        self.image_cache.insert(url.to_string(), image.clone());
+        self.image_cache
+            .insert(request_url.to_string(), image.clone());
 
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
@@ -4318,6 +4306,7 @@ mod font_face_override_tests {
         let response = ResourceLoadResponse {
             request_id: 0,
             node_id: None,
+            request_url: String::from("test://aliased-family"),
             resolved_url: Some(String::from("test://aliased-family")),
             result: Ok(Resource::Font(
                 blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),

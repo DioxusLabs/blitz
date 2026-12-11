@@ -132,6 +132,7 @@ impl BaseDocument {
             self.tx.clone(),
             self.id(),
             Some(node_id),
+            url.clone(),
             self.shell_provider.clone(),
             DocumentSrcHandler,
         );
