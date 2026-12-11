@@ -723,7 +723,7 @@ impl<'a> TElement for BlitzNode<'a> {
     where
         F: FnMut(&AtomIdent),
     {
-        todo!()
+        // Custom states (`:state()`) need custom elements, which aren't supported.
     }
 
     fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {

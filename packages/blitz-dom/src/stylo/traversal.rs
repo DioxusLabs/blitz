@@ -53,6 +53,10 @@ impl crate::document::BaseDocument {
         let mut animation_driver = AnimationDriver::new(now, self.frame_time);
         animation_driver.advance(&self.animations, &mut self.nodes);
 
+        // `:has()` anchors are found by walking up from the changed elements,
+        // which the traversal's snapshot-based invalidation does not do.
+        self.invalidate_relative_selectors_for_snapshots();
+
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
             traversal_flags: TraversalFlags::empty(),
