@@ -961,7 +961,13 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     styles.insert(StyleProperty::LetterSpacing(parley_style.letter_spacing));
     styles.insert(StyleProperty::WordBreak(parley_style.word_break));
     styles.insert(StyleProperty::OverflowWrap(parley_style.overflow_wrap));
-    styles.insert(StyleProperty::TextWrapMode(parley_style.text_wrap_mode));
+    // A single-line input's value never wraps, even when it overflows the content box.
+    let text_wrap_mode = if is_multiline {
+        parley_style.text_wrap_mode
+    } else {
+        parley::TextWrapMode::NoWrap
+    };
+    styles.insert(StyleProperty::TextWrapMode(text_wrap_mode));
     styles.insert(StyleProperty::WhiteSpaceCollapse(
         parley_style.white_space_collapse,
     ));
@@ -969,8 +975,8 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     editor.set_alignment(alignment);
     editor.set_base_direction(base_direction);
 
-    // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
-    // layout knows its width.
+    // A single-line input never wraps, so its text is laid out now to measure it. Both kinds are
+    // laid out again once layout knows their content width, which `text-align` aligns against.
     if !is_multiline {
         editor.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
     }

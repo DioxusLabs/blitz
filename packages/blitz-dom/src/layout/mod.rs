@@ -5,6 +5,7 @@
 //! This is slower, yes, but happens fast enough that it's not a huge issue.
 
 use crate::node::{ComputedStyleRef, ImageData, NodeData, SpecialElementData};
+use crate::text::parley::stylo_to_parley;
 use crate::{document::BaseDocument, dom_node_id, node::Node, taffy_node_id};
 use blitz_traits::node_id::NodeId as DomNodeId;
 use markup5ever::{LocalName, local_name};
@@ -260,6 +261,52 @@ impl LayoutPassState<'_> {
         }
     }
 
+    /// Gives a text input's editor its final content-box width, so that `text-align` and
+    /// line breaking (for a textarea) apply against the box the text is painted in.
+    fn set_text_input_wrap_width(
+        &mut self,
+        node_id: NodeId,
+        inputs: &taffy::tree::LayoutInput,
+        output: &taffy::tree::LayoutOutput,
+    ) {
+        if inputs.run_mode != RunMode::PerformLayout {
+            return;
+        }
+        let doc = &mut *self.doc;
+        let node = &mut doc.nodes[dom_node_id(node_id)];
+        let pb = {
+            let style = node.layout_style();
+            style
+                .padding()
+                .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
+                + style
+                    .border()
+                    .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
+        };
+        let content_width = (output.size.width - pb.horizontal_axis_sum()).max(0.0);
+        // `text-align` and `direction` changes don't rebuild the box, so pick them up here.
+        let alignment_and_direction = node.primary_styles().map(|s| {
+            (
+                stylo_to_parley::text_align(s.clone_text_align()),
+                stylo_to_parley::base_direction(s.clone_direction(), s.clone_unicode_bidi()),
+            )
+        });
+        if let Some(input) = node
+            .data
+            .downcast_element_mut()
+            .and_then(|el| el.text_input_data_mut())
+        {
+            if let Some((alignment, direction)) = alignment_and_direction {
+                input.editor.set_alignment(alignment);
+                input.editor.set_base_direction(direction);
+            }
+            input.set_wrap_width(Some(content_width));
+            input
+                .editor
+                .refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
+        }
+    }
+
     fn dispatch_child_layout(
         &mut self,
         node_id: NodeId,
@@ -319,7 +366,6 @@ impl LayoutPassState<'_> {
                 // })
             }
             NodeData::Element(element_data) | NodeData::AnonymousBlock(element_data) => {
-                // TODO: deduplicate with single-line text input
                 if *element_data.name.local == *"textarea" {
                     let rows = element_data
                         .attr(local_name!("rows"))
@@ -341,31 +387,7 @@ impl LayoutPassState<'_> {
                             height: resolved_line_height.unwrap_or(16.0) * rows,
                         },
                     );
-                    if inputs.run_mode == RunMode::PerformLayout {
-                        let pb = {
-                            let style = node.layout_style();
-                            style
-                                .padding()
-                                .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
-                                + style
-                                    .border()
-                                    .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
-                        };
-                        let content_width = (output.size.width - pb.horizontal_axis_sum()).max(0.0);
-                        let doc = &mut *self.doc;
-                        let node = &mut doc.nodes[dom_node_id(node_id)];
-                        if let Some(input) = node
-                            .data
-                            .downcast_element_mut()
-                            .and_then(|el| el.text_input_data_mut())
-                        {
-                            input.set_wrap_width(Some(content_width));
-                            input.editor.refresh_layout(
-                                &mut doc.font_ctx.lock().unwrap(),
-                                &mut doc.layout_ctx,
-                            );
-                        }
-                    }
+                    self.set_text_input_wrap_width(node_id, &inputs, &output);
                     return output;
                 }
 
@@ -399,7 +421,7 @@ impl LayoutPassState<'_> {
                             );
                         }
                         None | Some("text" | "password" | "email" | "tel" | "url" | "search") => {
-                            return compute_leaf_layout(
+                            let output = compute_leaf_layout(
                                 inputs,
                                 &node.layout_style(),
                                 resolve_calc_value,
@@ -412,6 +434,8 @@ impl LayoutPassState<'_> {
                                     height: resolved_line_height.unwrap_or(16.0),
                                 },
                             );
+                            self.set_text_input_wrap_width(node_id, &inputs, &output);
+                            return output;
                         }
                         _ => {}
                     }
