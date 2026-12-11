@@ -8,7 +8,7 @@ mod node;
 pub(crate) mod scrollbar;
 mod serialize;
 mod stylo_data;
-#[cfg(feature = "svg")]
+#[cfg(any(feature = "svg-usvg", feature = "svg-native"))]
 mod svg;
 mod text;
 
@@ -29,6 +29,8 @@ pub use node::*;
 pub use parley_web::Affinity;
 pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
 pub use stylo_data::ComputedStyleRef;
-#[cfg(feature = "svg")]
-pub use svg::{SvgImageData, SvgIntrinsicDimensions};
+#[cfg(feature = "svg-usvg")]
+pub use svg::SvgImageData;
+#[cfg(any(feature = "svg-usvg", feature = "svg-native"))]
+pub use svg::{SvgIntrinsicDimensions, SvgTransform, SvgViewBox};
 pub use text::{GeneratedTextInputEvent, TextInputData};
