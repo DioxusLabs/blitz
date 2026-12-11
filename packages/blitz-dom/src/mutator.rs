@@ -1403,9 +1403,9 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.tx.clone(),
             self.doc.id(),
             Some(node.id),
+            url.clone(),
             self.doc.shell_provider.clone(),
             StylesheetHandler {
-                source_url: url.clone(),
                 guard: self.doc.guard.clone(),
                 net_provider: self.doc.net_provider.clone(),
                 abort_signal: self.doc.abort_signal.clone(),

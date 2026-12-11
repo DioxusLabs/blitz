@@ -13,7 +13,7 @@ use style::{
     shared_lock::{Locked, SharedRwLockReadGuard},
     stylesheets::{
         CssRule, DocumentStyleSheet, ImportRule, Origin, Stylesheet, StylesheetInDocument,
-        StylesheetLoader as ServoStylesheetLoader, UrlExtraData,
+        StylesheetLoader as ServoStylesheetLoader,
         import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition},
     },
     values::{CssUrl, SourceLocation},
@@ -62,6 +62,7 @@ pub enum Resource {
 pub(crate) struct ResourceHandler<T: Send + Sync + 'static> {
     doc_id: usize,
     request_id: usize,
+    request_url: Url,
     node_id: Option<NodeId>,
     tx: Sender<DocumentEvent>,
     shell_provider: Arc<dyn ShellProvider>,
@@ -73,6 +74,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         tx: Sender<DocumentEvent>,
         doc_id: usize,
         node_id: Option<NodeId>,
+        request_url: Url,
         shell_provider: Arc<dyn ShellProvider>,
         data: T,
     ) -> Self {
@@ -80,6 +82,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         Self {
             request_id: REQUEST_ID_COUNTER.fetch_add(1, Ao::Relaxed),
             doc_id,
+            request_url,
             node_id,
             tx,
             shell_provider,
@@ -91,13 +94,21 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         tx: Sender<DocumentEvent>,
         doc_id: usize,
         node_id: Option<NodeId>,
+        request_url: Url,
         shell_provider: Arc<dyn ShellProvider>,
         data: T,
     ) -> Box<dyn NetHandler>
     where
         ResourceHandler<T>: NetHandler,
     {
-        Box::new(Self::new(tx, doc_id, node_id, shell_provider, data)) as _
+        Box::new(Self::new(
+            tx,
+            doc_id,
+            node_id,
+            request_url,
+            shell_provider,
+            data,
+        )) as _
     }
 
     pub(crate) fn request_id(&self) -> usize {
@@ -108,6 +119,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         let response = ResourceLoadResponse {
             request_id: self.request_id,
             node_id: self.node_id,
+            request_url: self.request_url.to_string(),
             resolved_url: Some(resolved_url),
             result,
         };
@@ -120,12 +132,12 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
 pub struct ResourceLoadResponse {
     pub request_id: usize,
     pub node_id: Option<NodeId>,
+    pub request_url: String,
     pub resolved_url: Option<String>,
     pub result: Result<Resource, String>,
 }
 
 pub struct StylesheetHandler {
-    pub source_url: Url,
     pub guard: SharedRwLock,
     pub net_provider: Arc<dyn NetProvider>,
     pub abort_signal: Option<AbortSignal>,
@@ -142,7 +154,7 @@ impl NetHandler for ResourceHandler<StylesheetHandler> {
 
         let sheet = Stylesheet::from_bytes(
             &bytes,
-            self.data.source_url.clone().into(),
+            self.request_url.clone().into(),
             None,
             None,
             Origin::Author,
@@ -230,9 +242,9 @@ impl ServoStylesheetLoader for StylesheetLoader {
                 self.tx.clone(),
                 self.doc_id,
                 None, // node_id
+                url.as_ref().clone(),
                 self.shell_provider.clone(),
                 NestedStylesheetHandler {
-                    url: url.clone(),
                     loader: StylesheetLoader {
                         import_depth: self.import_depth + 1,
                         ..self.clone()
@@ -252,7 +264,6 @@ impl ServoStylesheetLoader for StylesheetLoader {
 struct NestedStylesheetHandler {
     loader: StylesheetLoader,
     lock: SharedRwLock,
-    url: ServoArc<Url>,
     media: ServoArc<Locked<MediaList>>,
     import_rule: ServoArc<Locked<ImportRule>>,
     net_provider: Arc<dyn NetProvider>,
@@ -265,7 +276,7 @@ impl NetHandler for ResourceHandler<NestedStylesheetHandler> {
 
         let sheet = ServoArc::new(Stylesheet::from_bytes(
             &bytes,
-            UrlExtraData(self.data.url.clone()),
+            self.request_url.clone().into(),
             None,
             None,
             Origin::Author,
@@ -431,11 +442,12 @@ pub(crate) fn fetch_font_face_rules<'a>(
             if let Some((url, format)) = preferred_font_source(source_list) {
                 network_provider.fetch(
                     doc_id,
-                    stamped_request(url, abort_signal),
+                    stamped_request(url.clone(), abort_signal),
                     ResourceHandler::boxed(
                         tx.clone(),
                         doc_id,
                         node_id,
+                        url,
                         shell_provider.clone(),
                         FontFaceHandler { format, overrides },
                     ),
@@ -567,6 +579,10 @@ impl ImageHandler {
 }
 
 impl NetHandler for ResourceHandler<ImageHandler> {
+    fn error(self: Box<Self>, url: String, error: String) {
+        self.respond(url, Err(error));
+    }
+
     fn bytes(self: Box<Self>, resolved_url: String, bytes: Bytes) {
         let result = self.data.parse(bytes);
         self.respond(resolved_url, result)
@@ -615,7 +631,7 @@ impl ImageHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use style::stylesheets::AllowImportRules;
+    use style::stylesheets::{AllowImportRules, UrlExtraData};
 
     /// The source picked from the `src` list of each `@font-face` rule in `css`
     fn preferred_sources(css: &str) -> Vec<Option<(String, FontFaceSourceFormatKeyword)>> {

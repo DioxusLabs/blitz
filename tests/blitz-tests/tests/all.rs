@@ -85,6 +85,7 @@ mod pre_overflow_scroll;
 mod pseudo_document_order;
 mod pseudo_element_flow_classification;
 mod pseudo_element_update;
+mod redirected_image;
 mod rem_after_viewport_change;
 mod render_blocking_stylesheet;
 mod resize_observer;
