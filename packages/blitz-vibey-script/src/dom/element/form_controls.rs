@@ -73,7 +73,7 @@ pub(super) fn get_value(this: &JsValue, _: &[JsValue], context: &mut Context) ->
         doc.get_node(node_id)
             .and_then(|node| node.element_data())
             .map(|element| match element.text_input_data() {
-                Some(input_data) => input_data.editor.raw_text().to_string(),
+                Some(input_data) => input_data.raw_text().to_string(),
                 None => element
                     .attrs()
                     .iter()
@@ -163,8 +163,8 @@ fn utf16_to_byte(text: &str, utf16_offset: usize) -> usize {
 /// The current selection of the node's text editor as UTF-16 offsets
 fn selection_utf16_range(doc: &blitz_dom::BaseDocument, node_id: NodeId) -> Option<(usize, usize)> {
     let input = doc.get_node(node_id)?.element_data()?.text_input_data()?;
-    let text = input.editor.raw_text();
-    let range = input.editor.raw_selection().text_range();
+    let text = input.raw_text();
+    let range = input.selection_byte_range();
     Some((
         byte_to_utf16(text, range.start),
         byte_to_utf16(text, range.end),
@@ -178,12 +178,21 @@ fn set_selection_utf16_range(
     start: usize,
     end: usize,
 ) {
-    doc.with_text_input(node_id, |mut driver| {
-        let text = driver.editor.raw_text().to_string();
-        let start_byte = utf16_to_byte(&text, start);
-        let end_byte = utf16_to_byte(&text, start.max(end));
-        driver.select_byte_range(start_byte, end_byte);
-    });
+    let Some((start_byte, end_byte)) = doc
+        .get_node(node_id)
+        .and_then(|node| node.element_data())
+        .and_then(|el| el.text_input_data())
+        .map(|input| {
+            let text = input.raw_text();
+            (
+                utf16_to_byte(text, start),
+                utf16_to_byte(text, start.max(end)),
+            )
+        })
+    else {
+        return;
+    };
+    doc.set_text_input_selection_byte_range(node_id, start_byte, end_byte);
 }
 
 pub(super) fn get_selection_start(
