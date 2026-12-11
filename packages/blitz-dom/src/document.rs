@@ -3285,6 +3285,28 @@ impl BaseDocument {
         self.text_selection.clear();
     }
 
+    /// Select all the text in the document, from the start of its first inline root to the
+    /// end of its last one (what Ctrl+A does outside a text input). Returns false if the
+    /// document has no text to select.
+    pub fn select_all_text(&mut self) -> bool {
+        let mut inline_roots = Vec::new();
+        self.collect_all_inline_roots_in_subtree(self.root_node().id, &mut inline_roots);
+        let text_len = |node_id: NodeId| {
+            self.get_node(node_id)
+                .and_then(|node| node.element_data())
+                .and_then(|element| element.inline_layout_data.as_ref())
+                .map_or(0, |layout| layout.text.len())
+        };
+        let mut with_text = inline_roots.into_iter().filter(|&id| text_len(id) > 0);
+        let Some(first) = with_text.next() else {
+            return false;
+        };
+        let last = with_text.next_back().unwrap_or(first);
+        self.set_text_selection(first, 0, last, text_len(last));
+        self.shell_provider.request_redraw();
+        true
+    }
+
     /// Update the selection focus point (used during mouse drag to extend selection).
     pub fn update_selection_focus(&mut self, focus_node: NodeId, focus_offset: usize) {
         // For anonymous blocks, store parent+sibling_index; otherwise store node directly
