@@ -121,12 +121,9 @@ pub fn attr_test_needs_scripts(doc: &BaseDocument) -> bool {
 /// and execute its scripts
 pub fn run_document_scripts(ctx: &ThreadCtx, document: BaseDocument) -> ScriptDocument {
     // The runner drives timers manually via `pump_timers`, so the background
-    // timer wakeup thread is unnecessary. Timers run on virtual time: there is
-    // no external event source, so `pump_timers` fast-forwards the clock to
-    // each timer deadline instead of sleeping until it.
+    // timer wakeup thread is unnecessary.
     let mut script_document = ScriptDocument::from_base_document(document)
         .without_timer_thread()
-        .with_virtual_time()
         .with_fetcher(WptScriptFetcher::new(ctx.wpt_dir.clone()));
     script_document.execute_scripts();
     script_document
@@ -136,9 +133,9 @@ pub fn run_document_scripts(ctx: &ThreadCtx, document: BaseDocument) -> ScriptDo
 /// there are no more timers due within `budget`. `check` runs once before any
 /// timer fires and again after each timer poll.
 ///
-/// The document runs on virtual time (see [`run_document_scripts`]): instead
-/// of sleeping until the next timer deadline, the clock is fast-forwarded to
-/// it, so timers fire in deadline order without wall-clock waiting. `budget`
+/// The runner's clock is virtual: instead of sleeping until the next timer
+/// deadline, the document is polled at it, so timers fire in deadline order
+/// without wall-clock waiting. `budget`
 /// bounds both virtual time and (as a backstop for timer callbacks which
 /// reschedule themselves indefinitely, e.g. rAF loops) real time.
 pub fn pump_timers<T>(
@@ -167,15 +164,14 @@ fn pump<T>(
     mut check: impl FnMut(&mut ScriptDocument) -> Option<T>,
 ) -> Option<T> {
     let real_deadline = Instant::now() + budget;
-    let virtual_deadline = document.clock_now() + budget;
+    let virtual_deadline = document.script_time() + budget;
     loop {
         if let Some(result) = check(document) {
             return Some(result);
         }
         match next_deadline(document) {
             Some(deadline) if deadline <= virtual_deadline && Instant::now() < real_deadline => {
-                document.advance_clock_to(deadline);
-                document.poll(None);
+                document.poll(deadline, None);
             }
             // Budget expired, or nothing pending
             _ => return None,

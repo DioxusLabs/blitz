@@ -573,6 +573,7 @@ mod tests {
     use crate::{DioxusDocument, DocumentConfig};
     use blitz_dom::Document as _;
     use blitz_dom::LocalName;
+    use blitz_traits::time::Timestamp;
     use dioxus_core::prelude::*;
     use dioxus_vdom::ScopeId;
     use std::{cell::Cell, rc::Rc};
@@ -662,7 +663,7 @@ mod tests {
         for value in [true, false, true, false] {
             on.set(value);
             doc.vdom.mark_dirty(ScopeId::APP);
-            doc.poll(None);
+            doc.poll(Timestamp::ZERO, None);
 
             let expected = value.then_some("true");
             assert_eq!(attr(&doc, "#input", "disabled").as_deref(), expected);

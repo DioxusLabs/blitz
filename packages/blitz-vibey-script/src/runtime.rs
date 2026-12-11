@@ -74,7 +74,7 @@ impl ScriptRuntime {
             state.fetcher = Some(fetcher);
         }
         // Share the runtime's clock with boa so that `Date` observes the same
-        // (possibly virtual) time as timers
+        // time as timers
         let clock = ctx.state.borrow().clock.clone();
         let mut context = Context::builder()
             .module_loader(module_loader.clone())

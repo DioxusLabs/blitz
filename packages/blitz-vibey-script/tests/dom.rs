@@ -179,7 +179,7 @@ fn click_event_listeners() {
         "#,
     );
 
-    let now = doc.clock_now();
+    let now = doc.script_time();
 
     let click_event = {
         let inner = doc.inner();
@@ -223,8 +223,7 @@ fn click_timestamp_is_relative_to_the_document_origin() {
             time_origin,
             ..Default::default()
         },
-    )
-    .with_virtual_time();
+    );
     doc.execute_scripts();
     doc.inner_mut()
         .resolve_frame(time_origin + Duration::from_millis(250));
@@ -272,8 +271,7 @@ fn synthesized_events_inherit_ui_event_timestamp_and_programmatic_uses_frame_tim
             time_origin,
             ..Default::default()
         },
-    )
-    .with_virtual_time();
+    );
     doc.execute_scripts();
     doc.inner_mut()
         .resolve_frame(time_origin + Duration::from_millis(250));
@@ -314,7 +312,7 @@ fn synthesized_events_inherit_ui_event_timestamp_and_programmatic_uses_frame_tim
         .resolve_frame(time_origin + Duration::from_millis(500));
     let target = doc.inner().query_selector("#box").unwrap().unwrap();
     doc.inner_mut().set_focus_to(target);
-    doc.poll(None);
+    doc.poll(time_origin + Duration::from_millis(500), None);
     assert_eq!(
         text_of_selector(&doc, "#out"),
         "focus:300,click:340,input:340,change:340,focus:500"
@@ -345,7 +343,7 @@ fn click_events_bubble_and_stop_propagation() {
         "#,
     );
 
-    let now = doc.clock_now();
+    let now = doc.script_time();
 
     let click_event = {
         let inner = doc.inner();
@@ -400,11 +398,33 @@ fn timers_run_on_poll() {
         "#,
     );
 
+    let start = doc.script_time();
+    assert!(!doc.poll(start + Duration::from_millis(4), None));
     assert_eq!(text_of_selector(&doc, "#out"), "pending");
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    let ran = doc.poll(None);
-    assert!(ran);
+    assert!(doc.poll(start + Duration::from_millis(5), None));
     assert_eq!(text_of_selector(&doc, "#out"), "timer ran with args");
+}
+
+#[test]
+fn timers_keep_their_delay_when_the_clock_is_rebased() {
+    let mut doc = doc_from_html(
+        r#"
+        <div id="out">pending</div>
+        <script>
+            setTimeout(() => {
+                document.getElementById("out").textContent = "ran";
+            }, 100);
+        </script>
+        "#,
+    );
+
+    // As when the document is attached to an embedder whose clock is already running
+    let now = Timestamp::from_duration(Duration::from_secs(200));
+    doc.inner_mut().rebase_clock(now);
+    assert!(!doc.poll(now + Duration::from_millis(99), None));
+    assert_eq!(text_of_selector(&doc, "#out"), "pending");
+    assert!(doc.poll(now + Duration::from_millis(100), None));
+    assert_eq!(text_of_selector(&doc, "#out"), "ran");
 }
 
 #[test]
@@ -422,8 +442,8 @@ fn request_animation_frame_runs_on_poll() {
         "#,
     );
 
-    std::thread::sleep(std::time::Duration::from_millis(30));
-    doc.poll(None);
+    let now = doc.script_time() + Duration::from_millis(16);
+    doc.poll(now, None);
     assert_eq!(text_of_selector(&doc, "#out"), "frame");
 }
 
@@ -470,7 +490,7 @@ fn checkbox_click_fires_input_and_change_events() {
     // (as would happen before rendering in a windowed application)
     doc.inner_mut().resolve_at_time_origin();
 
-    let now = doc.clock_now();
+    let now = doc.script_time();
 
     let click_event = {
         let inner = doc.inner();
@@ -525,7 +545,7 @@ fn on_event_idl_properties_are_dispatched() {
         "#,
     );
 
-    let now = doc.clock_now();
+    let now = doc.script_time();
 
     let click_event = {
         let inner = doc.inner();
@@ -640,7 +660,7 @@ fn event_get_modifier_state() {
         </body></html>
         "#,
     );
-    let now = doc.clock_now();
+    let now = doc.script_time();
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();

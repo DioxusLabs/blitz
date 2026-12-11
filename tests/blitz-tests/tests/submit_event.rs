@@ -6,6 +6,7 @@ use blitz_test_harness::{key_event, mouse_pointer_event};
 use blitz_traits::events::{DomEvent, DomEventData, EventState, KeyState, UiEvent, UiEventData};
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use dioxus_core::prelude::*;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -204,13 +205,13 @@ fn dioxus_onsubmit_receives_values_and_can_cancel_navigation() {
 
     // Submit via Enter in the focused text input.
     doc.handle_ui_event(key_enter());
-    doc.poll(None);
+    doc.poll(Timestamp::ZERO, None);
 
     // Submit via clicking the submit button.
     let ev = mouse_pointer_event(20.0, 20.0);
     doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
     doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
-    doc.poll(None);
+    doc.poll(Timestamp::ZERO, None);
 
     let expected = vec![
         ("username".to_string(), "alice".to_string()),
