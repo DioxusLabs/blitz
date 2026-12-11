@@ -30,24 +30,6 @@ pub(crate) fn open_external_url(url: &Url) -> bool {
     }
 }
 
-fn url_to_route(url: &Url) -> String {
-    let path = if url.path().is_empty() {
-        "/"
-    } else {
-        url.path()
-    };
-    let mut route = path.to_string();
-    if let Some(query) = url.query() {
-        route.push('?');
-        route.push_str(query);
-    }
-    if let Some(fragment) = url.fragment() {
-        route.push('#');
-        route.push_str(fragment);
-    }
-    route
-}
-
 impl NavigationProvider for DioxusNativeNavigationProvider {
     fn navigate_to(&self, options: NavigationOptions) {
         if options.method != Method::GET {
@@ -55,10 +37,16 @@ impl NavigationProvider for DioxusNativeNavigationProvider {
         }
         match options.url.scheme() {
             "dioxus" => {
+                let route = &options.url[url::Position::BeforePath..];
+                let route = if route.starts_with('/') {
+                    route.to_string()
+                } else {
+                    format!("/{route}")
+                };
                 self.proxy.send_event(BlitzShellEvent::embedder_event(
                     DioxusNativeEvent::Navigate {
                         source_document: options.source_document,
-                        route: url_to_route(&options.url),
+                        route,
                     },
                 ));
             }
