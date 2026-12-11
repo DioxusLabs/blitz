@@ -629,22 +629,21 @@ impl LayoutPassState<'_> {
                     return self.compute_inline_layout(dom_node_id(node_id), inputs, block_ctx);
                 }
 
-                let display = node.taffy_display();
-                if matches!(display, Display::Block | Display::FlowRoot)
-                    && self.is_multicol_container(node_id)
-                {
-                    return self.compute_multicol_layout(node_id, inputs);
-                }
-
                 // The default CSS file will set
-                match display {
-                    Display::Block => compute_block_layout(self, node_id, inputs, block_ctx),
-                    Display::FlowRoot => compute_block_layout(self, node_id, inputs, None),
+                match node.taffy_display() {
+                    display @ (Display::Block | Display::FlowRoot) => {
+                        if self.is_multicol_container(node_id) {
+                            self.compute_multicol_layout(node_id, inputs)
+                        } else {
+                            // A flow-root does not participate in its parent's block context
+                            let block_ctx = block_ctx.filter(|_| display == Display::Block);
+                            compute_block_layout(self, node_id, inputs, block_ctx)
+                        }
+                    }
                     Display::Flex => {
                         #[cfg(feature = "writing-mode")]
                         {
-                            self.current_align_axis_is_inline =
-                                self.node_from_id(node_id).is_column_flex_container();
+                            self.current_align_axis_is_inline = node.is_column_flex_container();
                         }
                         compute_flexbox_layout(self, node_id, inputs)
                     }
