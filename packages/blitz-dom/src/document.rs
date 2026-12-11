@@ -752,7 +752,8 @@ impl BaseDocument {
     /// in which case `node_id` is queued for it. Callers check `image_cache` first.
     pub(crate) fn fetch_image(&mut self, url: url::Url, node_id: NodeId, image_type: ImageType) {
         let waiting = (node_id, image_type);
-        if let Some(waiting_list) = self.pending_images.get_mut(url.as_str()) {
+        let request_url = url.as_str().to_string();
+        if let Some(waiting_list) = self.pending_images.get_mut(&request_url) {
             #[cfg(feature = "tracing")]
             tracing::info!("Image {url} already pending, queueing node {node_id}");
             if !waiting_list.contains(&waiting) {
@@ -764,7 +765,7 @@ impl BaseDocument {
         #[cfg(feature = "tracing")]
         tracing::info!("Fetching image {url}");
         self.pending_images
-            .insert(url.as_str().to_string(), vec![waiting]);
+            .insert(request_url.clone(), vec![waiting]);
         let mut request = self.build_request(url);
         request.headers.insert(
             http::header::ACCEPT,
@@ -778,7 +779,7 @@ impl BaseDocument {
                 self.id(),
                 None, // Don't pass node_id, we'll handle it via pending_images
                 self.shell_provider.clone(),
-                ImageHandler::new(image_type, self.font_ctx.clone()),
+                ImageHandler::with_request_url(image_type, self.font_ctx.clone(), request_url),
             ),
         );
     }
@@ -1660,7 +1661,7 @@ impl BaseDocument {
         let resource = match res.result {
             Ok(resource) => resource,
             Err(err) => {
-                if let Some(url) = res.resolved_url.as_ref() {
+                if let Some(url) = res.request_url.as_ref().or(res.resolved_url.as_ref()) {
                     let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
                     #[cfg(feature = "tracing")]
                     tracing::warn!(
@@ -1698,22 +1699,24 @@ impl BaseDocument {
                 // Create the ImageData and cache it
                 let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
 
-                let Some(url) = res.resolved_url.as_ref() else {
+                let Some(request_url) = res.request_url.as_deref().or(res.resolved_url.as_deref())
+                else {
                     return;
                 };
 
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(request_url, res.resolved_url.as_deref(), image);
             }
             #[cfg(feature = "svg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Svg(svg);
 
-                let Some(url) = res.resolved_url.as_ref() else {
+                let Some(request_url) = res.request_url.as_deref().or(res.resolved_url.as_deref())
+                else {
                     return;
                 };
 
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(request_url, res.resolved_url.as_deref(), image);
             }
             Resource::DocumentSrc(html) => {
                 let Some(node_id) = res.node_id else {
@@ -1772,18 +1775,30 @@ impl BaseDocument {
 
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
-    fn apply_loaded_image(&mut self, url: &str, image: ImageData) {
+    fn apply_loaded_image(
+        &mut self,
+        request_url: &str,
+        resolved_url: Option<&str>,
+        image: ImageData,
+    ) {
         // Get all nodes waiting for this image
-        let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
+        let waiting_nodes = self.pending_images.remove(request_url).unwrap_or_default();
 
         #[cfg(feature = "tracing")]
         tracing::info!(
-            "Image {url} loaded, applying to {} nodes",
+            "Image {request_url} loaded, applying to {} nodes",
             waiting_nodes.len()
         );
 
         // Cache the image
-        self.image_cache.insert(url.to_string(), image.clone());
+        self.image_cache
+            .insert(request_url.to_string(), image.clone());
+        if let Some(final_url) = resolved_url
+            && final_url != request_url
+        {
+            self.image_cache
+                .insert(final_url.to_string(), image.clone());
+        }
 
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
@@ -4318,6 +4333,7 @@ mod font_face_override_tests {
         let response = ResourceLoadResponse {
             request_id: 0,
             node_id: None,
+            request_url: None,
             resolved_url: Some(String::from("test://aliased-family")),
             result: Ok(Resource::Font(
                 blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),

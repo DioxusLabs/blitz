@@ -613,8 +613,9 @@ impl BaseDocument {
                         // Start fetch and track as pending
                         #[cfg(feature = "tracing")]
                         tracing::info!("Fetching image {url_str}");
+                        let request_url = url_str.to_string();
                         self.pending_images
-                            .insert(url_str.to_string(), vec![(node_id, kind.image_type(idx))]);
+                            .insert(request_url.clone(), vec![(node_id, kind.image_type(idx))]);
 
                         self.net_provider.fetch(
                             doc_id,
@@ -627,7 +628,11 @@ impl BaseDocument {
                                 doc_id,
                                 None, // Don't pass node_id, we'll handle via pending_images
                                 self.shell_provider.clone(),
-                                ImageHandler::new(kind.image_type(idx), self.font_ctx.clone()),
+                                ImageHandler::with_request_url(
+                                    kind.image_type(idx),
+                                    self.font_ctx.clone(),
+                                    request_url,
+                                ),
                             ),
                         );
 
