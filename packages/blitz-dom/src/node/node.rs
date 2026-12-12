@@ -6,7 +6,6 @@ use blitz_traits::events::{
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
-use euclid::{Point2D, Rect, Size2D};
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
 use markup5ever::{LocalName, local_name};
@@ -29,7 +28,6 @@ use style::selector_parser::RestyleDamage;
 use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
-use style::values::computed::CSSPixelLength;
 use style::values::computed::Display as StyloDisplay;
 use style::values::computed::Rotate;
 use style::values::generics::transform::{Scale, Translate};
@@ -474,17 +472,14 @@ impl Node {
 
     pub fn set_transform(&mut self, scale: f32) -> Option<Affine> {
         let transform = self.primary_styles().and_then(|s| {
-            let size = self.final_layout().size;
-            let reference_box = Rect::new(
-                Point2D::new(CSSPixelLength::new(0.0), CSSPixelLength::new(0.0)),
-                Size2D::new(
-                    CSSPixelLength::new(size.width),
-                    CSSPixelLength::new(size.height),
-                ),
+            let box_styles = s.get_box();
+            let reference_box = crate::stylo_to_kurbo::css_transform_reference_box(
+                self.final_layout(),
+                box_styles.transform_box,
             );
             // Resolve the transform in CSS pixels, then convert it to device-pixel space
             // (S * T * S^-1): translation components are scaled, linear components are not.
-            crate::resolve_2d_transform(s.get_box(), reference_box).map(|t| {
+            crate::resolve_2d_transform(box_styles, reference_box).map(|t| {
                 let scale = scale as f64;
                 let [m11, m12, m21, m22, m41, m42] = t.as_coeffs();
                 Affine::new([m11, m12, m21, m22, m41 * scale, m42 * scale])
@@ -901,24 +896,12 @@ impl Node {
         self.element_data_mut().and_then(|el| el.sub_doc_data_mut())
     }
 
-    pub fn text_input_v_centering_offset(&self, scale: f64) -> f64 {
-        // For single-line inputs, add an offset to vertically center the text input layout
-        // within the content box of it's node.
-        if let Some(input_data) = self
-            .data
-            .downcast_element()
+    pub fn text_input_v_centering_offset(&self) -> f64 {
+        self.element_data()
             .and_then(|el| el.text_input_data())
-        {
-            if !input_data.is_multiline {
-                let content_box_height = self.final_layout().content_box_height();
-                let input_height = input_data.editor.try_layout().unwrap().height() / scale as f32;
-                let y_offset = ((content_box_height - input_height) / 2.0).max(0.0);
-
-                return y_offset as f64;
-            }
-        }
-
-        0.0
+            .map_or(0.0, |input| {
+                f64::from(input.vertical_centering_offset(self.final_layout().content_box_height()))
+            })
     }
 }
 

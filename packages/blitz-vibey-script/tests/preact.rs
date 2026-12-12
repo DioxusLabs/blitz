@@ -5,7 +5,7 @@ use blitz_traits::events::EventDispatchSource;
 use std::path::PathBuf;
 
 use blitz_dom::{Document, DocumentConfig, NodeId};
-use blitz_traits::events::{BlitzKeyEvent, DomEvent, KeyState, UiEvent};
+use blitz_traits::events::{BlitzKeyEvent, DomEvent, KeyState, UiEvent, UiEventData};
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use url::Url;
@@ -38,7 +38,7 @@ fn load_todomvc() -> ScriptDocument {
 /// editors, checkbox state, ...) as would happen before rendering each frame
 /// in a windowed application.
 fn resolve(doc: &mut ScriptDocument) {
-    doc.inner_mut().resolve(0.0);
+    doc.inner_mut().resolve_at_time_origin();
 }
 
 fn query(doc: &ScriptDocument, selector: &str) -> Option<NodeId> {
@@ -68,6 +68,7 @@ fn enter_key() -> BlitzKeyEvent {
 
 fn click(doc: &mut ScriptDocument, selector: &str) {
     resolve(doc);
+    let now = doc.clock_now();
     let event = {
         let inner = doc.inner();
         let node_id = inner
@@ -81,6 +82,7 @@ fn click(doc: &mut ScriptDocument, selector: &str) {
                 .unwrap()
                 .synthetic_click_event(Modifiers::empty()),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(event);
@@ -98,7 +100,7 @@ fn add_todo(doc: &mut ScriptDocument, text: &str) {
     // Focus the input and press Enter
     let input_id = query(doc, ".new-todo").expect("new-todo input");
     doc.inner_mut().set_focus_to(input_id);
-    doc.handle_ui_event(UiEvent::KeyDown(enter_key()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(enter_key())));
 }
 
 #[test]

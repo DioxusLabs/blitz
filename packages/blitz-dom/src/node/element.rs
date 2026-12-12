@@ -9,10 +9,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use crate::stylo::PresentationalHints;
+use crate::stylo::author_parser_context;
 use style::Atom;
-use style::parser::ParserContext;
 use style::properties::{Importance, PropertyDeclaration, PropertyId, SourcePropertyDeclaration};
-use style::stylesheets::{DocumentStyleSheet, Origin, UrlExtraData};
+use style::stylesheets::{DocumentStyleSheet, UrlExtraData};
 use style::values::computed::Display as StyloDisplay;
 use style::{
     properties::{PropertyDeclarationBlock, parse_style_attribute},
@@ -21,7 +21,6 @@ use style::{
     stylesheets::CssRuleType,
 };
 use style_dom::ElementState;
-use style_traits::ParsingMode;
 use taffy::{Cache, prelude::Layout};
 use thin_vec::ThinVec;
 use url::Url;
@@ -488,6 +487,7 @@ impl ElementData {
                 });
         }
 
+        data.flush_required_state();
         data.flush_open_state();
 
         data
@@ -522,6 +522,32 @@ impl ElementData {
                 .map(|attr| &*attr.value)
         };
         href(ns!()).or_else(|| href(ns!(xlink)))
+    }
+
+    pub(crate) fn flush_required_state(&mut self) {
+        if self.name.ns != ns!(html)
+            || !matches!(
+                self.name.local,
+                local_name!("input") | local_name!("select") | local_name!("textarea")
+            )
+        {
+            return;
+        }
+
+        let mut required = self.attrs.get(&crate::qual_name!("required")).is_some();
+        if required
+            && self.name.local == local_name!("input")
+            && let Some(ty) = self.attrs.get(&crate::qual_name!("type"))
+        {
+            required = ![
+                "hidden", "range", "color", "submit", "image", "reset", "button",
+            ]
+            .iter()
+            .any(|name| ty.value.eq_ignore_ascii_case(name));
+        }
+
+        self.element_state.set(ElementState::REQUIRED, required);
+        self.element_state.set(ElementState::OPTIONAL_, !required);
     }
 
     pub fn can_be_disabled(&self) -> bool {
@@ -825,17 +851,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let mut context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
 
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
@@ -892,17 +909,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
             tracing::warn!(property = name, "Unsupported property");

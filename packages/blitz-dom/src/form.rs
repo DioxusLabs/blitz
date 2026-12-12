@@ -6,8 +6,10 @@ use crate::{
     traversal::{AncestorTraverser, TreeTraverser},
 };
 use blitz_traits::{
+    events::{BlitzSubmitEvent, DomEventData},
     navigation::NavigationOptions,
     net::{Body, Entry, EntryValue, FormData, Method},
+    time::Timestamp,
 };
 use core::str::FromStr;
 use std::fmt::Display;
@@ -61,6 +63,30 @@ impl BaseDocument {
         }
     }
 
+    pub(crate) fn queue_submit_form(
+        &mut self,
+        form_id: NodeId,
+        submitter_id: Option<NodeId>,
+        timestamp: Timestamp,
+    ) {
+        self.queue_ua_event(
+            form_id,
+            DomEventData::Submit(BlitzSubmitEvent {
+                submitter: submitter_id,
+            }),
+            timestamp,
+        );
+    }
+
+    /// Construct the form data entry list for `form_id`.
+    pub fn construct_form_entry_list(
+        &self,
+        form_id: NodeId,
+        submitter_id: Option<NodeId>,
+    ) -> FormData {
+        construct_entry_list(self, form_id, submitter_id.unwrap_or(form_id))
+    }
+
     /// Submits a form with the given form node ID and submitter node ID
     ///
     /// # Arguments
@@ -69,7 +95,9 @@ impl BaseDocument {
     ///
     /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm>
     pub fn submit_form(&self, node_id: NodeId, submitter_id: NodeId) {
-        let node = &self.nodes[node_id];
+        let Some(node) = self.get_node(node_id) else {
+            return;
+        };
         let Some(element) = node.element_data() else {
             return;
         };

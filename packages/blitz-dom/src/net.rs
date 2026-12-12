@@ -3,19 +3,17 @@ use selectors::context::QuirksMode;
 use std::sync::atomic::Ordering as Ao;
 use std::{
     io::Cursor,
-    sync::{Arc, atomic::AtomicUsize, mpsc::Sender},
+    sync::{Arc, Mutex, atomic::AtomicUsize, mpsc::Sender},
 };
 use style::{
-    font_face::{
-        FontFaceSourceFormat, FontFaceSourceFormatKeyword, FontStyleRange, Source, SourceList,
-    },
+    font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source, SourceList},
     media_queries::MediaList,
     servo_arc::Arc as ServoArc,
     shared_lock::SharedRwLock,
     shared_lock::{Locked, SharedRwLockReadGuard},
     stylesheets::{
         CssRule, DocumentStyleSheet, ImportRule, Origin, Stylesheet, StylesheetInDocument,
-        StylesheetLoader as ServoStylesheetLoader, UrlExtraData,
+        StylesheetLoader as ServoStylesheetLoader,
         import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition},
     },
     values::{CssUrl, SourceLocation},
@@ -24,8 +22,11 @@ use style::{
 use blitz_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::ShellProvider;
 
+use parley::FontContext;
 use url::Url;
 
+use crate::text::FaceDescriptors;
+pub use crate::text::FontFaceOverrides;
 use crate::{document::DocumentEvent, util::ImageType};
 
 pub(crate) fn stamped_request(url: Url, signal: Option<&AbortSignal>) -> Request {
@@ -36,27 +37,12 @@ pub(crate) fn stamped_request(url: Url, signal: Option<&AbortSignal>) -> Request
     req
 }
 
-/// Carries `@font-face` descriptors from CSS parsing through to font
-/// registration so `parley::Collection::register_fonts` can alias the bytes
-/// under the `font-family` declared in CSS rather than whatever family name
-/// the TTF's own `name` table reports.
-///
-/// All fields are `Option` because each descriptor is independently optional
-/// at the CSS level. Missing fields fall back to the values parley reads
-/// from the font's own metadata.
-#[derive(Clone, Debug, Default)]
-pub struct FontFaceOverrides {
-    /// `font-family` descriptor (the alias the rest of the stylesheet uses).
-    pub family_name: Option<String>,
-    /// `font-weight` descriptor as a single CSS weight (100–900). Stylo
-    /// parses this as a range; we record the lower bound, which equals the
-    /// upper bound in the common single-value case.
-    pub weight: Option<f32>,
-    /// `font-style` descriptor mapped to fontique's `FontStyle`.
-    pub style: Option<parley::fontique::FontStyle>,
-    /// `font-stretch` (`font-width`) descriptor as a single width. Like
-    /// `weight`, we record the lower bound of Stylo's range.
-    pub width: Option<parley::fontique::FontWidth>,
+pub(crate) fn stylesheet_request(mut request: Request) -> Request {
+    // Fetch's default Accept value for a request with the "style" destination.
+    request
+        .headers
+        .insert("accept", "text/css,*/*;q=0.1".parse().unwrap());
+    request
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +62,7 @@ pub enum Resource {
 pub(crate) struct ResourceHandler<T: Send + Sync + 'static> {
     doc_id: usize,
     request_id: usize,
+    request_url: Url,
     node_id: Option<NodeId>,
     tx: Sender<DocumentEvent>,
     shell_provider: Arc<dyn ShellProvider>,
@@ -87,6 +74,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         tx: Sender<DocumentEvent>,
         doc_id: usize,
         node_id: Option<NodeId>,
+        request_url: Url,
         shell_provider: Arc<dyn ShellProvider>,
         data: T,
     ) -> Self {
@@ -94,6 +82,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         Self {
             request_id: REQUEST_ID_COUNTER.fetch_add(1, Ao::Relaxed),
             doc_id,
+            request_url,
             node_id,
             tx,
             shell_provider,
@@ -105,13 +94,21 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         tx: Sender<DocumentEvent>,
         doc_id: usize,
         node_id: Option<NodeId>,
+        request_url: Url,
         shell_provider: Arc<dyn ShellProvider>,
         data: T,
     ) -> Box<dyn NetHandler>
     where
         ResourceHandler<T>: NetHandler,
     {
-        Box::new(Self::new(tx, doc_id, node_id, shell_provider, data)) as _
+        Box::new(Self::new(
+            tx,
+            doc_id,
+            node_id,
+            request_url,
+            shell_provider,
+            data,
+        )) as _
     }
 
     pub(crate) fn request_id(&self) -> usize {
@@ -122,6 +119,7 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
         let response = ResourceLoadResponse {
             request_id: self.request_id,
             node_id: self.node_id,
+            request_url: self.request_url.to_string(),
             resolved_url: Some(resolved_url),
             result,
         };
@@ -134,12 +132,12 @@ impl<T: Send + Sync + 'static> ResourceHandler<T> {
 pub struct ResourceLoadResponse {
     pub request_id: usize,
     pub node_id: Option<NodeId>,
+    pub request_url: String,
     pub resolved_url: Option<String>,
     pub result: Result<Resource, String>,
 }
 
 pub struct StylesheetHandler {
-    pub source_url: Url,
     pub guard: SharedRwLock,
     pub net_provider: Arc<dyn NetProvider>,
     pub abort_signal: Option<AbortSignal>,
@@ -156,7 +154,7 @@ impl NetHandler for ResourceHandler<StylesheetHandler> {
 
         let sheet = Stylesheet::from_bytes(
             &bytes,
-            self.data.source_url.clone().into(),
+            self.request_url.clone().into(),
             None,
             None,
             Origin::Author,
@@ -236,14 +234,17 @@ impl ServoStylesheetLoader for StylesheetLoader {
         let import = ServoArc::new(lock.wrap(import));
         self.net_provider.fetch(
             self.doc_id,
-            stamped_request(url.as_ref().clone(), self.abort_signal.as_ref()),
+            stylesheet_request(stamped_request(
+                url.as_ref().clone(),
+                self.abort_signal.as_ref(),
+            )),
             ResourceHandler::boxed(
                 self.tx.clone(),
                 self.doc_id,
                 None, // node_id
+                url.as_ref().clone(),
                 self.shell_provider.clone(),
                 NestedStylesheetHandler {
-                    url: url.clone(),
                     loader: StylesheetLoader {
                         import_depth: self.import_depth + 1,
                         ..self.clone()
@@ -263,7 +264,6 @@ impl ServoStylesheetLoader for StylesheetLoader {
 struct NestedStylesheetHandler {
     loader: StylesheetLoader,
     lock: SharedRwLock,
-    url: ServoArc<Url>,
     media: ServoArc<Locked<MediaList>>,
     import_rule: ServoArc<Locked<ImportRule>>,
     net_provider: Arc<dyn NetProvider>,
@@ -276,7 +276,7 @@ impl NetHandler for ResourceHandler<NestedStylesheetHandler> {
 
         let sheet = ServoArc::new(Stylesheet::from_bytes(
             &bytes,
-            UrlExtraData(self.data.url.clone()),
+            self.request_url.clone().into(),
             None,
             None,
             Origin::Author,
@@ -427,21 +427,12 @@ pub(crate) fn fetch_font_face_rules<'a>(
                 let descriptor = &font_face.read_with(read_guard).descriptors;
                 let family = descriptor.font_family.as_ref()?;
                 let src = descriptor.src.as_ref()?;
-                // Capture the @font-face descriptors so parley can register
-                // the font under the CSS-declared family name (and weight /
-                // style) rather than whatever metadata the TTF reports.
+                // Capture the @font-face descriptors so the text backend can
+                // register the font under the CSS-declared family name (and
+                // weight / style) rather than whatever metadata the TTF reports.
                 let overrides = FontFaceOverrides {
                     family_name: Some(family.name.to_string()),
-                    weight: descriptor
-                        .font_weight
-                        .as_ref()
-                        .and_then(|range| range.0.compute().map(|w| w.value())),
-                    style: descriptor.font_style.as_ref().map(stylo_to_fontique_style),
-                    width: descriptor.font_width.as_ref().and_then(|range| {
-                        range
-                            .compute()
-                            .map(|w| parley::fontique::FontWidth::from_percentage(w.0.0.to_float()))
-                    }),
+                    descriptors: FaceDescriptors::from_rule(descriptor),
                 };
                 Some((src, overrides))
             }
@@ -451,11 +442,12 @@ pub(crate) fn fetch_font_face_rules<'a>(
             if let Some((url, format)) = preferred_font_source(source_list) {
                 network_provider.fetch(
                     doc_id,
-                    stamped_request(url, abort_signal),
+                    stamped_request(url.clone(), abort_signal),
                     ResourceHandler::boxed(
                         tx.clone(),
                         doc_id,
                         node_id,
+                        url,
                         shell_provider.clone(),
                         FontFaceHandler { format, overrides },
                     ),
@@ -564,29 +556,6 @@ fn font_format_from_extension(url: &Url) -> FontFaceSourceFormatKeyword {
         .map_or(FontFaceSourceFormatKeyword::None, |(_, format)| *format)
 }
 
-/// Translate stylo's `@font-face` `font-style` descriptor into the fontique
-/// `FontStyle` enum used by parley. Stylo encodes Italic and Oblique-with-
-/// angle distinctly; CSS's bare `normal` is parsed as `Oblique(0deg, 0deg)`
-/// by stylo (see the `FontStyle::parse` impl in stylo's `font_face.rs`), so
-/// that pattern is treated as `Normal` here.
-fn stylo_to_fontique_style(style: &FontStyleRange) -> parley::fontique::FontStyle {
-    use parley::fontique::FontStyle as Fq;
-    match style {
-        FontStyleRange::Italic => Fq::Italic,
-        FontStyleRange::Oblique(min, max) => {
-            let angle = min.degrees();
-            // Stylo emits `Oblique(0deg, 0deg)` for the literal CSS `normal`
-            // keyword. Map that back to `Normal` so parley's font matching
-            // doesn't misclassify upright fonts.
-            if angle.is_none_or(|a| a == 0.0) && max.degrees().is_none_or(|a| a == 0.0) {
-                Fq::Normal
-            } else {
-                Fq::Oblique(angle)
-            }
-        }
-    }
-}
-
 /// Handles HTML fetched for an `<iframe>` element's `src`
 pub(crate) struct DocumentSrcHandler;
 
@@ -599,14 +568,21 @@ impl NetHandler for ResourceHandler<DocumentSrcHandler> {
 
 pub struct ImageHandler {
     kind: ImageType,
+    /// The document's font context, which SVG text uses
+    #[cfg_attr(not(feature = "svg"), allow(dead_code))]
+    font_ctx: Arc<Mutex<FontContext>>,
 }
 impl ImageHandler {
-    pub fn new(kind: ImageType) -> Self {
-        Self { kind }
+    pub fn new(kind: ImageType, font_ctx: Arc<Mutex<FontContext>>) -> Self {
+        Self { kind, font_ctx }
     }
 }
 
 impl NetHandler for ResourceHandler<ImageHandler> {
+    fn error(self: Box<Self>, url: String, error: String) {
+        self.respond(url, Err(error));
+    }
+
     fn bytes(self: Box<Self>, resolved_url: String, bytes: Bytes) {
         let result = self.data.parse(bytes);
         self.respond(resolved_url, result)
@@ -637,7 +613,7 @@ impl ImageHandler {
         #[cfg(feature = "svg")]
         let svg_err = {
             use crate::util::parse_svg;
-            match parse_svg(&bytes, None) {
+            match parse_svg(&bytes, &self.font_ctx, None) {
                 Ok(svg) => return Ok(Resource::Svg(self.kind, svg)),
                 Err(e) => e.to_string(),
             }
@@ -655,13 +631,7 @@ impl ImageHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parley::fontique::FontStyle as Fq;
-    use style::stylesheets::AllowImportRules;
-    use style::values::specified::Angle;
-
-    fn oblique(min_deg: f32, max_deg: f32) -> FontStyleRange {
-        FontStyleRange::Oblique(Angle::from_degrees(min_deg), Angle::from_degrees(max_deg))
-    }
+    use style::stylesheets::{AllowImportRules, UrlExtraData};
 
     /// The source picked from the `src` list of each `@font-face` rule in `css`
     fn preferred_sources(css: &str) -> Vec<Option<(String, FontFaceSourceFormatKeyword)>> {
@@ -697,6 +667,62 @@ mod tests {
     impl NetProvider for CountingNetProvider {
         fn fetch(&self, _doc_id: usize, _request: Request, _handler: Box<dyn NetHandler>) {
             self.0.fetch_add(1, Ao::SeqCst);
+        }
+    }
+
+    #[test]
+    fn linked_and_imported_stylesheets_advertise_css() {
+        use crate::{Attribute, BaseDocument, DocumentConfig, qual_name};
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct RecordingNetProvider(Mutex<Vec<Request>>);
+
+        impl NetProvider for RecordingNetProvider {
+            fn fetch(&self, _doc_id: usize, request: Request, _handler: Box<dyn NetHandler>) {
+                self.0.lock().unwrap().push(request);
+            }
+        }
+
+        let net = Arc::new(RecordingNetProvider::default());
+        let mut doc = BaseDocument::new(DocumentConfig {
+            base_url: Some("https://example.com/".into()),
+            net_provider: Some(net.clone()),
+            ..Default::default()
+        });
+        let root = doc.root_node().id;
+        {
+            let mut mutator = doc.mutate();
+            let html = mutator.create_element(qual_name!("html", html), vec![]);
+            let link = mutator.create_element(
+                qual_name!("link", html),
+                vec![
+                    Attribute {
+                        name: qual_name!("rel"),
+                        value: "stylesheet".into(),
+                    },
+                    Attribute {
+                        name: qual_name!("href"),
+                        value: "linked.css".into(),
+                    },
+                ],
+            );
+            mutator.append_children(root, &[html]);
+            mutator.append_children(html, &[link]);
+        }
+        doc.make_stylesheet(r#"@import "imported.css";"#, Origin::Author);
+
+        let requests = net.0.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (request, path) in requests.iter().zip(["/linked.css", "/imported.css"]) {
+            assert_eq!(request.url.path(), path);
+            assert_eq!(
+                request
+                    .headers
+                    .get("accept")
+                    .map(|value| value.to_str().unwrap()),
+                Some("text/css,*/*;q=0.1"),
+            );
         }
     }
 
@@ -822,37 +848,6 @@ mod tests {
                 None,
                 Some(("https://example.com/css/d.eot".to_string(), Kw::Truetype)),
             ]
-        );
-    }
-
-    #[test]
-    fn italic_maps_to_italic() {
-        assert_eq!(stylo_to_fontique_style(&FontStyleRange::Italic), Fq::Italic,);
-    }
-
-    #[test]
-    fn oblique_zero_zero_maps_to_normal() {
-        // Stylo parses bare CSS `normal` as `Oblique(0deg, 0deg)`; the
-        // helper must round-trip that back to `FontStyle::Normal` so
-        // parley's matching doesn't misclassify upright fonts.
-        assert_eq!(stylo_to_fontique_style(&oblique(0.0, 0.0)), Fq::Normal);
-    }
-
-    #[test]
-    fn oblique_single_angle_maps_to_oblique_with_min() {
-        assert_eq!(
-            stylo_to_fontique_style(&oblique(14.0, 14.0)),
-            Fq::Oblique(Some(14.0)),
-        );
-    }
-
-    #[test]
-    fn oblique_range_uses_min_angle() {
-        // For a range, fontique's single-angle representation takes the
-        // lower bound — confirm `min` (not `max`) is what gets through.
-        assert_eq!(
-            stylo_to_fontique_style(&oblique(10.0, 20.0)),
-            Fq::Oblique(Some(10.0)),
         );
     }
 }

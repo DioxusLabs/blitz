@@ -72,6 +72,7 @@ impl BaseDocument {
             incremental: Some(self.incremental_layout),
             abort_signal: Some(abort_signal),
             subdocument_depth: self.subdocument_depth + 1,
+            time_origin: self.frame_time,
             // A sub-document is a separate devtools target with its own provider
             #[cfg(feature = "devtools")]
             devtools_provider: None,
@@ -131,6 +132,7 @@ impl BaseDocument {
             self.tx.clone(),
             self.id(),
             Some(node_id),
+            url.clone(),
             self.shell_provider.clone(),
             DocumentSrcHandler,
         );

@@ -7,7 +7,7 @@
 use blitz_dom::{Document, DocumentConfig, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
-    events::{BlitzKeyEvent, KeyState, UiEvent},
+    events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData},
     shell::{ColorScheme, ShellProvider, Viewport},
 };
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
@@ -49,7 +49,7 @@ fn make_doc() -> (HtmlDocument, Arc<RecordingShell>) {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     (doc, shell)
 }
 
@@ -113,7 +113,7 @@ fn tabbing_to_the_next_node_requests_a_redraw() {
     doc.set_focus_to(first);
     shell.take_redraws();
 
-    doc.handle_ui_event(UiEvent::KeyDown(tab_key_event()));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(tab_key_event())));
 
     assert_eq!(doc.get_focussed_node_id(), Some(node_id(&doc, "#second")));
     assert_eq!(shell.take_redraws(), 1);

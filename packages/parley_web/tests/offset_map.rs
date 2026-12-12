@@ -1,13 +1,13 @@
-//! White space collapsing, `text-transform` and the offset map, driven through Parley's
-//! `StyleRunBuilder` the way a document engine would.
+//! White space collapsing, `text-transform` and the offset map, driven through
+//! `InlineBuilder` the way a document engine would.
 
 use parley::{
-    FloatedBox, FontContext, InlineBox, Layout, LayoutContext, TextStyle, TextWrapMode,
-    WhiteSpaceCollapse,
+    CollapsedSpace, FloatedBox, FontContext, InlineBox, Layout, LayoutContext, TextStyle,
+    TextWrapMode, WhiteSpaceCollapse,
 };
 use parley_web::{
-    Affinity, CaseTransform, TextCase, TextOffsetMap, TextTransform, TextTransformer, WhiteSpace,
-    WhiteSpaceCollapser,
+    Affinity, CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap,
+    TextTransform,
 };
 
 /// The computed styles of a text node that the collapser and transformer read.
@@ -85,58 +85,39 @@ impl Laid {
 fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
     let mut font_cx = FontContext::new();
     let mut layout_cx = LayoutContext::new();
-    let mut builder = layout_cx.style_run_builder(&mut font_cx, 1.0, true);
-    let root_style = builder.push_style(
-        TextStyle {
-            white_space_collapse: WhiteSpaceCollapse::Collapse,
-            ..TextStyle::default()
-        },
-        None,
+    let mut scratch = InlineBuilderScratch::default();
+    let runs = layout_cx.style_run_builder(&mut font_cx, 1.0, true);
+    let root_style = TextStyle {
+        white_space_collapse: WhiteSpaceCollapse::Collapse,
+        ..TextStyle::default()
+    };
+    let mut builder = InlineBuilder::new(
+        runs,
+        &mut scratch,
+        root_style,
+        CaseTransform::NONE,
+        String::new(),
     );
-    let mut collapser = WhiteSpaceCollapser::default();
-    let mut transformer = TextTransformer::default();
     for item in items {
         match *item {
             Item::Text(node, source, style) => {
-                let style_index = builder.push_style(
-                    TextStyle {
-                        white_space_collapse: style.collapse,
-                        text_wrap_mode: style.wrap,
-                        ..TextStyle::default()
-                    },
-                    Some(root_style),
-                );
-                let transform = CaseTransform::new(style.transform, style.collapse, style.lang);
-                let (text, changes) = transformer.transform(
-                    source,
-                    &transform,
-                    collapser.text(),
-                    collapser.has_pending_whitespace(),
-                );
-                let white_space = WhiteSpace {
-                    collapse: style.collapse,
+                let text_style = TextStyle {
+                    white_space_collapse: style.collapse,
+                    text_wrap_mode: style.wrap,
                     collapsed_space: if style.transform.full_width {
-                        "\u{3000}"
+                        CollapsedSpace::IdeographicSpace
                     } else {
-                        " "
+                        CollapsedSpace::Space
                     },
-                    wrap: style.wrap == TextWrapMode::Wrap,
+                    ..TextStyle::default()
                 };
-                collapser.push_text(
-                    &mut builder,
-                    style_index,
-                    Some(root_style),
-                    node,
-                    source,
-                    text,
-                    changes,
-                    white_space,
-                );
+                let transform = CaseTransform::new(style.transform, style.collapse, style.lang);
+                builder.push_span(text_style, transform);
+                builder.push_text(node, source);
+                builder.pop_span();
             }
             Item::InlineBox(node, BoxKind::InFlow) => {
-                collapser.push_inline_box(
-                    &mut builder,
-                    root_style,
+                builder.push_inline_box(
                     node,
                     InlineBox {
                         id: node.into(),
@@ -147,23 +128,21 @@ fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
                         vertical_align: Default::default(),
                     },
                 );
-                transformer.word_break(collapser.text().len());
             }
             Item::InlineBox(node, BoxKind::Floated) => {
-                let index = collapser.push_out_of_flow_box(node);
-                builder.push_floated_box(FloatedBox {
-                    id: node.into(),
-                    index,
-                });
+                builder.push_floated_box(
+                    node,
+                    FloatedBox {
+                        id: node.into(),
+                        index: 0,
+                    },
+                );
             }
-            Item::LineBreak(node) => {
-                collapser.push_line_break(&mut builder, root_style, node);
-                transformer.word_break(collapser.text().len());
-            }
+            Item::LineBreak(node) => builder.push_line_break(node),
         }
     }
-    let (text, map) = collapser.finish();
-    let mut layout = builder.build(&text);
+    let mut layout = Layout::new();
+    let (text, map) = builder.build_into(&mut layout);
     layout.break_all_lines(width);
     Laid { text, layout, map }
 }
