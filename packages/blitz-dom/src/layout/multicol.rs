@@ -2,8 +2,8 @@
 //!
 //! The container's children are laid out by Taffy's block algorithm as a single strip one column
 //! wide, and the strip is then cut into columns between children. Children are never fragmented,
-//! so every child behaves as if it had `break-inside: avoid`, and `column-span`, `column-fill`
-//! and `column-rule` are not supported. Containers whose content is purely inline are not handled
+//! so every child behaves as if it had `break-inside: avoid`, and `column-span` and
+//! `column-fill` are not supported. Containers whose content is purely inline are not handled
 //! here at all (they remain single-column inline roots).
 //!
 //! The algorithm is written against Taffy's tree traits (plus [`LayoutMulticolContainer`]) rather
@@ -315,7 +315,7 @@ fn intrinsic_content_width(
 
 /// The used column count and column width of a multi-column container
 /// <https://drafts.csswg.org/css-multicol/#pseudo-algorithm>
-fn used_columns(
+pub fn used_columns(
     content_width: f32,
     gap: f32,
     column_count: Option<usize>,
