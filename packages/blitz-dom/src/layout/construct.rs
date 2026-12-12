@@ -471,7 +471,7 @@ fn collect_layout_children_with_wrap(
             match crate::util::parse_svg(
                 outer_html.as_bytes(),
                 &doc.font_ctx,
-                Some((&doc.url, &doc.image_cache)),
+                Some((doc.document_base(), &doc.image_cache)),
             ) {
                 Ok(svg) => {
                     doc.get_node_mut(container_node_id)
