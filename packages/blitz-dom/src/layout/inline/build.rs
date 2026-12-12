@@ -13,7 +13,6 @@ use stylo_taffy::CopyStyleGetters;
 use crate::{
     NodeData,
     layout::list::BULLET_FONT_FAMILY,
-    layout::replaced::is_inline_box_element,
     node::{
         InlineLayoutBox, InlineLayoutBoxKind, ListItemLayout, ListItemLayoutPosition, Marker,
         TextBrush, TextLayout,
@@ -173,7 +172,7 @@ pub(crate) fn build_inline_layout_into(
                         builder.pop_span();
                     }
                     (DisplayOutside::Inline, DisplayInside::Flow)
-                        if !is_inline_box_element(tag_name) =>
+                        if !element_data.is_inline_box() =>
                     {
                         if *tag_name == local_name!("br") {
                             // TODO: update span id for br spans
