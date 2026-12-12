@@ -65,6 +65,7 @@ mod lang_attribute;
 mod line_break;
 mod link_cursor;
 mod link_rel_attribute;
+mod list_marker_position;
 mod measure_clobber;
 mod native_pointer_capture;
 mod native_pointer_id;
