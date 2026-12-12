@@ -73,12 +73,18 @@ impl TextTransform {
 }
 
 /// The text transforms (and language) for an element's text content.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CaseTransform {
     text_transform: TextTransform,
     /// Determines which spaces `full-width` maps.
     white_space_collapse: WhiteSpaceCollapse,
     lang: LanguageIdentifier,
+}
+
+impl Default for CaseTransform {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 impl CaseTransform {
@@ -147,7 +153,7 @@ fn casing_language(lang: LanguageIdentifier) -> LanguageIdentifier {
 /// `capitalize` operates on words, which may span multiple text nodes, so the collapsed text
 /// already committed is used as context for word segmentation. Only look-behind is needed:
 /// whether a word boundary precedes a letter never depends on the text that follows it.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct TextTransformer {
     /// The offset in the preceding text of the last forced word boundary.
     context_start: usize,

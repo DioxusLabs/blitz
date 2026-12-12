@@ -33,7 +33,7 @@ exclude = ["sites"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0-beta.6"
+version = "0.3.0-beta.7"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/dioxuslabs/blitz"
 categories = ["gui"]
@@ -42,16 +42,16 @@ rust-version = "1.96.0"
 
 [workspace.dependencies]
 # Blitz dependencies(in-repo)
-blitz = { version = "=0.3.0-beta.6", path = "./packages/blitz" }
-blitz-dom = { version = "=0.3.0-beta.6", path = "./packages/blitz-dom", default-features = false }
-blitz-html = { version = "=0.3.0-beta.6", path = "./packages/blitz-html", default-features = false }
-blitz-net = { version = "=0.3.0-beta.6", path = "./packages/blitz-net", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.6", path = "./packages/blitz-paint", default-features = false }
-blitz-vibey-script = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-script", default-features = false }
-blitz-shell = { version = "=0.3.0-beta.6", path = "./packages/blitz-shell", default-features = false }
-blitz-vibey-cdp-server = { version = "=0.3.0-beta.6", path = "./packages/blitz-vibey-cdp-server", default-features = false }
-blitz-traits = { version = "=0.3.0-beta.6", path = "./packages/blitz-traits", default-features = false }
-stylo_taffy = { version = "=0.3.0-beta.6", path = "./packages/stylo_taffy", default-features = false }
+blitz = { version = "=0.3.0-beta.7", path = "./packages/blitz" }
+blitz-dom = { version = "=0.3.0-beta.7", path = "./packages/blitz-dom", default-features = false }
+blitz-html = { version = "=0.3.0-beta.7", path = "./packages/blitz-html", default-features = false }
+blitz-net = { version = "=0.3.0-beta.7", path = "./packages/blitz-net", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", path = "./packages/blitz-paint", default-features = false }
+blitz-vibey-script = { version = "=0.3.0-beta.7", path = "./packages/blitz-vibey-script", default-features = false }
+blitz-shell = { version = "=0.3.0-beta.7", path = "./packages/blitz-shell", default-features = false }
+blitz-vibey-cdp-server = { version = "=0.3.0-beta.7", path = "./packages/blitz-vibey-cdp-server", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.7", path = "./packages/blitz-traits", default-features = false }
+stylo_taffy = { version = "=0.3.0-beta.7", path = "./packages/stylo_taffy", default-features = false }
 parley_web = { version = "0.1.0", path = "./packages/parley_web", default-features = false }
 dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
 dioxus-native-dom = { version = "0.7.0", path = "./packages/dioxus-native-dom", default-features = false }
@@ -111,21 +111,23 @@ taffy = { version = "0.16.1", default-features = false, features = [
     "calc",
     "detailed_layout_info",
 ] }
+# The font value types shared by the text backends, from Parley's release
+parlance = { version = "0.1.2", default-features = false, features = ["std"] }
 parley = { version = "0.14", default-features = false, features = ["std"] }
-skrifa = { version = "0.49", default-features = false, features = [
+skrifa = { version = "0.50", default-features = false, features = [
     "std",
 ] } # Should match parley and vello versions
 
 # AnyRender
-anyrender = "0.15.0"
-anyrender_serialize = "0.9.0"
-anyrender_skia = "0.13.0"
-anyrender_vello = "0.16.0"
-anyrender_vello_cpu = "0.19.0"
-anyrender_vello_gpu = "0.12.0"
-anyrender_svg = "0.16.0"
+anyrender = "0.16.0"
+anyrender_serialize = "0.10.0"
+anyrender_skia = "0.14.0"
+anyrender_vello = "0.17.0"
+anyrender_vello_cpu = "0.20.0"
+anyrender_vello_gpu = "0.13.0"
+anyrender_svg = { version = "0.17.0", default-features = false }
 wgpu_context = "0.11.0"
-anyrender_tiny_skia = "0.1.0"
+anyrender_tiny_skia = "0.2.0"
 
 # Linebender + Fontations + WGPU + SVG
 color = "0.3"
@@ -133,11 +135,14 @@ linebender_resource_handle = "0.1"
 peniko = "0.6.0"
 kurbo = "0.13.1"
 wgpu = "30"
-usvg = "0.50.0"
+usvg = { version = "0.51.0", default-features = false, features = ["text", "svgz"] }
 svgtypes = "0.16.2" # Should match usvg's version
 
 # Windowing & Input
-winit = { version = "=0.31.0-beta.4" }
+winit = { version = "=0.31.0-beta.5" }
+winit-core = { version = "=0.31.0-beta.5" }
+dpi = "0.1.2"
+raw-window-handle = { version = "0.6.2", features = ["std"] }
 accesskit = "0.25"
 rfd = { version = "0.17.1", default-features = false }
 keyboard-types = "0.8"
@@ -202,6 +207,10 @@ icu_locale_core = { version = "2.3", default-features = false }
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 writeable = { version = "0.6", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
 
 [profile.profile]
 inherits = "release"
@@ -271,7 +280,7 @@ blitz-dom = { workspace = true, features = ["default"] }
 blitz-html = { workspace = true }
 blitz-traits = { workspace = true }
 blitz-paint = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 blitz-net = { workspace = true }
 blitz-vibey-script = { workspace = true }
 blitz = { workspace = true, features = ["net"] }
@@ -296,8 +305,8 @@ color = { workspace = true }
 env_logger = "0.11"
 tracing-subscriber = "0.3"
 vello = "0.12"
-vello_cpu = "0.4"
-vello_gpu = "0.4"
+vello_cpu = "0.5"
+vello_gpu = "0.5"
 wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 

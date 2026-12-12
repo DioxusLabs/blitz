@@ -2,7 +2,10 @@
 
 use std::cell::Cell;
 
-use blitz_traits::events::{BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEventData};
+use blitz_traits::events::{
+    BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEvent, DomEventData,
+};
+use blitz_traits::time::Timestamp;
 use boa_engine::object::JsObject;
 use boa_engine::value::JsValue;
 use boa_engine::{Context, Finalize, JsData, JsResult, Trace};
@@ -106,6 +109,21 @@ pub(crate) fn create_event(
     target: &JsValue,
     context: &mut Context,
 ) -> JsObject {
+    let timestamp = ctx.doc.borrow().frame_time();
+    create_event_at(
+        ctx, event_type, bubbles, cancelable, target, timestamp, context,
+    )
+}
+
+pub(crate) fn create_event_at(
+    ctx: &DomCtx,
+    event_type: &str,
+    bubbles: bool,
+    cancelable: bool,
+    target: &JsValue,
+    timestamp: Timestamp,
+    context: &mut Context,
+) -> JsObject {
     let proto = ctx.state.borrow().protos().event.clone();
     let event = JsObject::from_proto_and_data(Some(proto), EventRef::default());
     define_value(&event, "type", js_str(event_type), context);
@@ -117,12 +135,34 @@ pub(crate) fn create_event(
     define_value(&event, "composed", JsValue::from(false), context);
     define_value(&event, "isTrusted", JsValue::from(true), context);
     define_value(&event, "eventPhase", JsValue::from(2), context);
-    let timestamp = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs_f64() * 1000.0)
-        .unwrap_or(0.0);
-    define_value(&event, "timeStamp", JsValue::from(timestamp), context);
+    let elapsed = timestamp - ctx.doc.borrow().time_origin();
+    define_value(
+        &event,
+        "timeStamp",
+        JsValue::from(elapsed.as_secs_f64() * 1000.0),
+        context,
+    );
     event
+}
+
+/// Make `event` an instance of the interface `name` (a global defined by the bootstrap
+/// script), which is made to inherit from `Event`.
+fn set_event_interface(ctx: &DomCtx, event: &JsObject, name: &str, context: &mut Context) {
+    let global = context.global_object();
+    let Ok(interface) = global.get(boa_engine::JsString::from(name), context) else {
+        return;
+    };
+    let Some(interface) = interface.as_object() else {
+        return;
+    };
+    let Ok(proto) = interface.get(boa_engine::js_string!("prototype"), context) else {
+        return;
+    };
+    let Some(proto) = proto.as_object() else {
+        return;
+    };
+    proto.set_prototype(Some(ctx.state.borrow().protos().event.clone()));
+    event.set_prototype(Some(proto.clone()));
 }
 
 fn add_modifiers(event: &JsObject, mods: Modifiers, context: &mut Context) {
@@ -204,7 +244,22 @@ fn add_pointer_fields(event: &JsObject, data: &BlitzPointerEvent, context: &mut 
     add_modifiers(event, data.mods, context);
 }
 
-fn add_key_fields(event: &JsObject, data: &BlitzKeyEvent, context: &mut Context) {
+fn add_key_fields(
+    event: &JsObject,
+    data: &BlitzKeyEvent,
+    is_keypress: bool,
+    context: &mut Context,
+) {
+    // Legacy fields: `keypress` reports the character, `keydown`/`keyup` the key
+    let char_code = if is_keypress { data.char_code() } else { 0 };
+    let key_code = if is_keypress {
+        char_code
+    } else {
+        data.key_code()
+    };
+    define_value(event, "charCode", JsValue::from(char_code), context);
+    define_value(event, "keyCode", JsValue::from(key_code), context);
+    define_value(event, "which", JsValue::from(key_code), context);
     define_value(event, "key", js_str(&data.key.to_string()), context);
     define_value(event, "code", js_str(&data.code.to_string()), context);
     define_value(
@@ -232,19 +287,24 @@ fn add_key_fields(event: &JsObject, data: &BlitzKeyEvent, context: &mut Context)
 /// type-specific fields (mouse coordinates, key names, etc)
 pub(crate) fn create_event_for_dom_event(
     ctx: &DomCtx,
-    data: &DomEventData,
-    bubbles: bool,
-    cancelable: bool,
-    is_trusted: bool,
+    dom_event: &DomEvent,
     target: &JsValue,
     context: &mut Context,
 ) -> JsObject {
-    let event = create_event(ctx, data.name(), bubbles, cancelable, target, context);
-    if !is_trusted {
+    let event = create_event_at(
+        ctx,
+        dom_event.name(),
+        dom_event.bubbles,
+        dom_event.cancelable,
+        target,
+        dom_event.timestamp,
+        context,
+    );
+    if !dom_event.is_trusted() {
         define_value(&event, "isTrusted", JsValue::from(false), context);
     }
 
-    match data {
+    match &dom_event.data {
         DomEventData::PointerMove(pointer)
         | DomEventData::PointerDown(pointer)
         | DomEventData::PointerUp(pointer)
@@ -265,13 +325,17 @@ pub(crate) fn create_event_for_dom_event(
         | DomEventData::TouchEnd(pointer)
         | DomEventData::TouchCancel(pointer)
         | DomEventData::Click(pointer)
+        | DomEventData::AuxClick(pointer)
         | DomEventData::ContextMenu(pointer)
         | DomEventData::DoubleClick(pointer) => {
             add_pointer_fields(&event, pointer, context);
         }
 
-        DomEventData::KeyPress(key) | DomEventData::KeyDown(key) | DomEventData::KeyUp(key) => {
-            add_key_fields(&event, key, context);
+        DomEventData::KeyPress(key) => {
+            add_key_fields(&event, key, true, context);
+        }
+        DomEventData::KeyDown(key) | DomEventData::KeyUp(key) => {
+            add_key_fields(&event, key, false, context);
         }
 
         DomEventData::Wheel(wheel) => {
@@ -286,9 +350,44 @@ pub(crate) fn create_event_for_dom_event(
             add_modifiers(&event, wheel.mods, context);
         }
 
+        DomEventData::AnimationStart(animation)
+        | DomEventData::AnimationIteration(animation)
+        | DomEventData::AnimationEnd(animation)
+        | DomEventData::AnimationCancel(animation) => {
+            let name = js_str(&animation.animation_name);
+            define_value(&event, "animationName", name, context);
+            let elapsed = JsValue::from(animation.elapsed_time);
+            define_value(&event, "elapsedTime", elapsed, context);
+            let pseudo = js_str(&animation.pseudo_element);
+            define_value(&event, "pseudoElement", pseudo, context);
+            set_event_interface(ctx, &event, "AnimationEvent", context);
+        }
+
+        DomEventData::TransitionRun(transition)
+        | DomEventData::TransitionStart(transition)
+        | DomEventData::TransitionEnd(transition)
+        | DomEventData::TransitionCancel(transition) => {
+            let name = js_str(&transition.property_name);
+            define_value(&event, "propertyName", name, context);
+            let elapsed = JsValue::from(transition.elapsed_time);
+            define_value(&event, "elapsedTime", elapsed, context);
+            let pseudo = js_str(&transition.pseudo_element);
+            define_value(&event, "pseudoElement", pseudo, context);
+            set_event_interface(ctx, &event, "TransitionEvent", context);
+        }
+
         DomEventData::Input(input) => {
             define_value(&event, "data", js_str(&input.value), context);
             define_value(&event, "inputType", js_str("insertText"), context);
+        }
+
+        DomEventData::Submit(submit) => {
+            let submitter = match submit.submitter {
+                Some(node_id) => super::node_wrapper(ctx, node_id, context).into(),
+                None => JsValue::null(),
+            };
+            define_value(&event, "submitter", submitter, context);
+            set_event_interface(ctx, &event, "SubmitEvent", context);
         }
 
         _ => {}

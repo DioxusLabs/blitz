@@ -350,6 +350,9 @@ impl DocumentMutator<'_> {
         }
 
         element.attrs.set(name.clone(), value);
+        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+            element.flush_required_state();
+        }
         element.presentational_hints.take();
         if node_is_in_document {
             devtools!(
@@ -382,6 +385,14 @@ impl DocumentMutator<'_> {
 
         let tag = &element.name.local;
         let attr = &name.local;
+
+        if name.ns == ns!()
+            && *attr == local_name!("media")
+            && matches!(tag.as_ref(), "style" | "link")
+        {
+            self.doc.update_stylesheet_media(node_id, value);
+            return;
+        }
 
         if name.ns == ns!() && *attr == local_name!("id") {
             element.id = Some(Atom::from(value))
@@ -483,6 +494,9 @@ impl DocumentMutator<'_> {
         if !had_attr {
             return;
         }
+        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+            element.flush_required_state();
+        }
         element.presentational_hints.take();
         self.mutations_occurred |= node_is_in_document;
         if node_is_in_document {
@@ -542,6 +556,14 @@ impl DocumentMutator<'_> {
 
         let tag = &element.name.local;
         let attr = &name.local;
+
+        if name.ns == ns!()
+            && *attr == local_name!("media")
+            && matches!(tag.as_ref(), "style" | "link")
+        {
+            self.doc.update_stylesheet_media(node_id, "");
+            return;
+        }
 
         if *attr == local_name!("disabled") && element.can_be_disabled() {
             node.enable();
@@ -1371,6 +1393,7 @@ impl<'doc> DocumentMutator<'doc> {
 
         let rel_attr = node.attr(local_name!("rel"));
         let href_attr = node.attr(local_name!("href"));
+        let media_attr = node.attr(local_name!("media")).map(str::to_owned);
 
         let (Some(rels), Some(href)) = (rel_attr, href_attr) else {
             return;
@@ -1389,16 +1412,23 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.tx.clone(),
             self.doc.id(),
             Some(node.id),
+            url.clone(),
             self.doc.shell_provider.clone(),
             StylesheetHandler {
-                source_url: url.clone(),
                 guard: self.doc.guard.clone(),
                 net_provider: self.doc.net_provider.clone(),
                 abort_signal: self.doc.abort_signal.clone(),
             },
         );
 
-        if is_in_head && !self.doc.net_provider.is_noop() {
+        // Like browsers, fetch a stylesheet whose media doesn't match, but don't block
+        // rendering on it
+        if is_in_head
+            && !self.doc.net_provider.is_noop()
+            && media_attr
+                .as_deref()
+                .is_none_or(|media| self.doc.media_matches(media))
+        {
             self.doc
                 .pending_critical_resources
                 .insert(handler.request_id());
@@ -1406,7 +1436,7 @@ impl<'doc> DocumentMutator<'doc> {
 
         self.doc.net_provider.fetch(
             self.doc.id(),
-            self.doc.build_request(url),
+            crate::net::stylesheet_request(self.doc.build_request(url)),
             Box::new(handler),
         );
     }
@@ -1700,7 +1730,7 @@ mod test {
         mutator.set_attribute(img, qual_name!("src"), "other.png");
         drop(mutator);
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
     }
 
     #[test]
@@ -1736,7 +1766,7 @@ mod test {
         mutator.clear_attribute(stylesheet, qual_name!("href"));
         drop(mutator);
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
     }
 
     #[cfg(feature = "custom-widget")]
@@ -2270,7 +2300,7 @@ mod test {
             mover_id
         };
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         assert_eq!(
             document
                 .get_node(mover_id)
@@ -2286,7 +2316,7 @@ mod test {
             mutator.set_style_property(mover_id, "left", "120px");
         }
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         assert_eq!(
             document
                 .get_node(mover_id)
@@ -2352,7 +2382,7 @@ mod test {
         // Not yet in the rule tree: mutated in place.
         assert!(ServoArc::ptr_eq(&before_resolve, &style_block(&document)));
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         let in_rule_tree = style_block(&document);
         assert!(
             in_rule_tree
@@ -2376,7 +2406,7 @@ mod test {
             assert_ne!(old, new);
         }
 
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         assert_eq!(
             document.get_node(div_id).unwrap().final_layout().size.width,
             200.0
@@ -2502,11 +2532,11 @@ mod test {
         };
 
         let (mut incremental, ids) = new_document();
-        incremental.resolve(0.0);
+        incremental.resolve_at_frame_time();
         let before = snapshot(&incremental);
         for mutate in steps {
             mutate(&mut incremental.mutate(), &ids);
-            incremental.resolve(0.0);
+            incremental.resolve_at_frame_time();
         }
         let after = snapshot(&incremental);
 
@@ -2514,7 +2544,7 @@ mod test {
         for mutate in steps {
             mutate(&mut fresh.mutate(), &ids);
         }
-        fresh.resolve(0.0);
+        fresh.resolve_at_frame_time();
         assert_matches_fresh(&after, &snapshot(&fresh));
         assert_ne!(
             before, after,
@@ -2966,15 +2996,15 @@ mod test {
         };
 
         let (mut incremental, ids) = new_document();
-        incremental.resolve(0.0);
+        incremental.resolve_at_frame_time();
         let before = snapshot(&incremental);
         mutate(&mut incremental.mutate(), &ids);
-        incremental.resolve(0.0);
+        incremental.resolve_at_frame_time();
         let after = snapshot(&incremental);
 
         let (mut fresh, ids) = new_document();
         mutate(&mut fresh.mutate(), &ids);
-        fresh.resolve(0.0);
+        fresh.resolve_at_frame_time();
         assert_matches_fresh(&after, &snapshot(&fresh));
         assert_ne!(
             before, after,

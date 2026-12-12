@@ -3,7 +3,7 @@
 //! none. Mice move focus on pointerdown, fingers on a tap.
 
 use blitz_test_harness::{Harness, HarnessOptions, mouse_pointer_event};
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{UiEvent, UiEventData};
 
 fn harness() -> Harness {
     Harness::from_html_with(
@@ -41,8 +41,8 @@ fn clicking_an_already_focused_button_keeps_focus_without_blur() {
 
     let (x, y) = harness.center_of("#button");
     let events = harness.dispatch_recorded([
-        UiEvent::PointerDown(mouse_pointer_event(x, y)),
-        UiEvent::PointerUp(mouse_pointer_event(x, y)),
+        UiEvent::untimed(UiEventData::PointerDown(mouse_pointer_event(x, y))),
+        UiEvent::untimed(UiEventData::PointerUp(mouse_pointer_event(x, y))),
     ]);
 
     assert_eq!(harness.focused(), Some(button));

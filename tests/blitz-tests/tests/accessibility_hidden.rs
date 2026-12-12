@@ -9,7 +9,7 @@ use test_that::prelude::*;
 fn includes_ordinary_div_as_node() -> TestResult<()> {
     let mut document =
         HtmlDocument::from_html("<html><div></div></html>", default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -29,7 +29,7 @@ fn includes_ordinary_div_as_node() -> TestResult<()> {
 fn excludes_div_with_hidden_attribute() -> TestResult<()> {
     let mut document =
         HtmlDocument::from_html("<html><div hidden></div></html>", default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -50,7 +50,7 @@ fn excludes_div_with_display_none() -> TestResult<()> {
         r#"<html><div style="display: none;"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -71,7 +71,7 @@ fn excludes_div_with_visibility_hidden() -> TestResult<()> {
         r#"<html><div style="visibility: hidden;"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -92,7 +92,7 @@ fn excludes_button_with_visibility_collapse() -> TestResult<()> {
         r#"<html><button id="target" style="visibility: collapse;"></button></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
     let target = NodeId(document.get_element_by_id("target").unwrap().as_u64());
@@ -106,7 +106,7 @@ fn sets_hidden_flag_on_element_with_aria_hidden_attribute() -> TestResult<()> {
         r#"<html><div aria-hidden="true"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -135,7 +135,7 @@ fn excludes_child_element_of_hidden_element() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 

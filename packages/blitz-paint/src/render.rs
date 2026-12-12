@@ -1083,7 +1083,7 @@ impl ElementCx<'_, '_> {
         if let Some(input_data) = self.text_input {
             // For single-line inputs, add an offset to vertically center the text input layout
             // within the content box of it's node.
-            let y_offset = self.node.text_input_v_centering_offset(self.scale);
+            let y_offset = self.node.text_input_v_centering_offset();
             let subpixel_offset = input_data.content_box_subpixel_offset;
             let pos = Point {
                 x: pos.x + subpixel_offset.x as f64,
@@ -1547,7 +1547,6 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
     let border_box = Rect::new(0.0, 0.0, width * scale, height * scale);
     let border = insets_from_taffy_rect(layout.border.map(|p| p as f64 * scale));
     let padding = insets_from_taffy_rect(layout.padding.map(|p| p as f64 * scale));
-    let outline_width = style.get_outline().outline_width.0.to_f64_px() * scale;
 
     // Resolve the radii to a length. need to downscale since the radii are in document pixels
     let resolve_w = CSSPixelLength::new(width as _);
@@ -1566,7 +1565,7 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
         bottom_left: resolve_radii(&s_border.border_bottom_left_radius),
     };
 
-    CssBox::new(border_box, border, padding, outline_width, border_radii)
+    CssBox::new(border_box, border, padding, border_radii)
 }
 
 /// Far enough past any viewport that an unclipped axis never clips, and small enough

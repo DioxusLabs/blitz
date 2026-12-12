@@ -1,6 +1,7 @@
 use blitz_traits::node_id::NodeId;
 use markup5ever::local_name;
 use parley::FontFamily;
+use parley_web::{CaseTransform, InlineBuilder};
 use style::computed_values::list_style_type::T as ListStyleType;
 use style::{
     computed_values::list_style_position::T as ListStylePosition, counter_style::CounterStyle,
@@ -81,7 +82,7 @@ fn node_list_item_child(
         ListStylePosition::Outside => {
             let mut parley_style = stylo_to_parley::style(child_id, &styles);
             // The UA stylesheet gives `::marker` `white-space: pre` (CSS Lists 3
-            // §3.1). Without it the tree builder collapses the trailing space of
+            // §3.1). Without it the builder collapses the trailing space of
             // "1. " away and an outside marker ends flush against the item text.
             parley_style.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
 
@@ -89,24 +90,27 @@ fn node_list_item_child(
                 parley_style.font_family = font_family;
             }
 
-            // Create a parley tree builder
             let mut font_ctx = doc.font_ctx.lock().unwrap();
-            let mut builder = doc.layout_ctx.tree_builder(
-                &mut font_ctx,
-                doc.viewport.scale(),
-                true,
-                &parley_style,
+            let runs = doc
+                .layout_ctx
+                .style_run_builder(&mut font_ctx, doc.viewport.scale(), true);
+            let mut builder = InlineBuilder::new(
+                runs,
+                &mut doc.inline_scratch,
+                parley_style,
+                CaseTransform::NONE,
+                String::new(),
             );
-
             match &marker {
                 Marker::Char(char) => {
                     let mut buf = [0u8; 4];
-                    builder.push_text(char.encode_utf8(&mut buf));
+                    builder.push_generated_text(child_id, char.encode_utf8(&mut buf));
                 }
-                Marker::String(str) => builder.push_text(str),
+                Marker::String(str) => builder.push_generated_text(child_id, str),
             };
 
-            let mut layout = builder.build().0;
+            let mut layout = parley::Layout::new();
+            builder.build_into(&mut layout);
             let width = layout.calculate_content_widths().max;
             layout.break_all_lines(Some(width));
 

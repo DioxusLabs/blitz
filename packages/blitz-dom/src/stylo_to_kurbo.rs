@@ -1,12 +1,45 @@
-use euclid::default::Rect;
+use euclid::default::{Point2D, Rect, Size2D};
 use kurbo::{Affine, Vec2};
 use style::{
     properties::generated::style_structs::Box as BoxStyleStruct,
     values::{
-        computed::{CSSPixelLength, Rotate},
+        computed::{CSSPixelLength, Rotate, TransformBox},
         generics::transform::{Scale, Translate},
     },
 };
+
+/// Compute the transform reference box for an element with a CSS layout box,
+/// in the element's border-box local coordinate space.
+///
+/// Per CSS Transforms 1 §5 (`transform-box`), for elements with an associated
+/// CSS layout box, `content-box` and `fill-box` use the content box, while
+/// `border-box`, `stroke-box`, and `view-box` use the border box.
+pub fn css_transform_reference_box(
+    layout: &taffy::Layout,
+    transform_box: TransformBox,
+) -> Rect<CSSPixelLength> {
+    match transform_box {
+        TransformBox::ContentBox | TransformBox::FillBox => {
+            let left = layout.border.left + layout.padding.left;
+            let top = layout.border.top + layout.padding.top;
+            let width =
+                (layout.size.width - left - layout.border.right - layout.padding.right).max(0.0);
+            let height =
+                (layout.size.height - top - layout.border.bottom - layout.padding.bottom).max(0.0);
+            Rect::new(
+                Point2D::new(CSSPixelLength::new(left), CSSPixelLength::new(top)),
+                Size2D::new(CSSPixelLength::new(width), CSSPixelLength::new(height)),
+            )
+        }
+        TransformBox::BorderBox | TransformBox::StrokeBox | TransformBox::ViewBox => Rect::new(
+            Point2D::new(CSSPixelLength::new(0.0), CSSPixelLength::new(0.0)),
+            Size2D::new(
+                CSSPixelLength::new(layout.size.width),
+                CSSPixelLength::new(layout.size.height),
+            ),
+        ),
+    }
+}
 
 // 6. Current Transformation Matrix
 //
@@ -63,14 +96,24 @@ pub fn resolve_2d_transform(
             .ok()
             // The `has_3d` flag means a 3d function appeared in the list, not that the
             // matrix needs 3d: `translate3d(x, y, 0)` sets it while resolving to a
-            // plain 2d translation.
+            // plain 2d translation, and `scale3d(s, s, s)` sets `m33 = s` without
+            // Z-to-XY coupling or perspective.
             //
             // TODO: support 3D transforms. Outside a 3d rendering context the spec
             // still applies the transform as a painting effect -- its own example
-            // paints `rotateY(50deg)` narrower -- so dropping one is wrong. `is_2d()`
-            // is closer than the flag, not the rule.
+            // paints `rotateY(50deg)` narrower -- so dropping one is wrong.
             // See: https://drafts.csswg.org/css-transforms-2/#3d-transform-rendering
-            .filter(|(t, _has_3d)| t.is_2d())
+            .filter(|(t, _has_3d)| {
+                t.m13 == 0.0
+                    && t.m23 == 0.0
+                    && t.m31 == 0.0
+                    && t.m32 == 0.0
+                    && t.m43 == 0.0
+                    && t.m14 == 0.0
+                    && t.m24 == 0.0
+                    && t.m34 == 0.0
+                    && t.m44 == 1.0
+            })
             .map(|(t, _)| {
                 // See: https://drafts.csswg.org/css-transforms-2/#two-dimensional-subset
                 // And https://docs.rs/kurbo/latest/kurbo/struct.Affine.html#method.new
@@ -91,14 +134,10 @@ pub fn resolve_2d_transform(
     //   - Translating by the inverse of the origin offset
     let transform_origin = &box_styles.transform_origin;
     let origin_translation = Affine::translate(Vec2 {
-        x: transform_origin
-            .horizontal
-            .resolve(reference_box.width())
+        x: (reference_box.origin.x + transform_origin.horizontal.resolve(reference_box.width()))
             .px() as f64,
-        y: transform_origin
-            .vertical
-            .resolve(reference_box.height())
-            .px() as f64,
+        y: (reference_box.origin.y + transform_origin.vertical.resolve(reference_box.height())).px()
+            as f64,
     });
 
     let mut resolved = Affine::IDENTITY;

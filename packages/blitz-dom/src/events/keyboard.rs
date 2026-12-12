@@ -3,11 +3,13 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
     events::{BlitzInputEvent, BlitzKeyEvent, DomEventData},
+    time::Timestamp,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use markup5ever::local_name;
 
 pub(super) enum KeyboardOrTextInputEvent {
+    KeyDown(BlitzKeyEvent),
     KeyPress(BlitzKeyEvent),
     AppleStandardKeyBinding(SmolStr),
 }
@@ -16,14 +18,15 @@ pub(crate) fn handle_key_or_input_event(
     doc: &mut BaseDocument,
     target: NodeId,
     event: KeyboardOrTextInputEvent,
+    timestamp: Timestamp,
 ) {
-    if let KeyboardOrTextInputEvent::KeyPress(event) = &event {
+    if let KeyboardOrTextInputEvent::KeyDown(event) = &event {
         if event.key == Key::Named(NamedKey::Tab) {
             let backwards = event.modifiers.contains(Modifiers::SHIFT);
             if backwards {
-                doc.focus_prev_node();
+                doc.focus_prev_node_at(timestamp);
             } else {
-                doc.focus_next_node();
+                doc.focus_next_node_at(timestamp);
             }
             return;
         }
@@ -51,6 +54,12 @@ pub(crate) fn handle_key_or_input_event(
                 }
             }
         }
+
+        // Text insertion is the default action of the `keypress` event
+        if event.generates_keypress() {
+            doc.queue_ua_event(target, DomEventData::KeyPress(event.clone()), timestamp);
+            return;
+        }
     }
 
     if let Some(node_id) = doc.focus_node_id {
@@ -65,11 +74,17 @@ pub(crate) fn handle_key_or_input_event(
 
         if let Some(input_data) = element_data.text_input_data_mut() {
             let generated_event = match event {
+                KeyboardOrTextInputEvent::KeyDown(blitz_key_event) => input_data
+                    .apply_keydown_event(
+                        &mut doc.font_ctx.lock().unwrap(),
+                        &mut doc.layout_ctx,
+                        &*doc.shell_provider,
+                        blitz_key_event,
+                    ),
                 KeyboardOrTextInputEvent::KeyPress(blitz_key_event) => input_data
                     .apply_keypress_event(
                         &mut doc.font_ctx.lock().unwrap(),
                         &mut doc.layout_ctx,
-                        &*doc.shell_provider,
                         blitz_key_event,
                     ),
                 KeyboardOrTextInputEvent::AppleStandardKeyBinding(command) => input_data
@@ -82,7 +97,7 @@ pub(crate) fn handle_key_or_input_event(
             };
 
             if let Some(generated_event) = generated_event {
-                doc.apply_generated_text_input_event(node_id, generated_event);
+                doc.apply_generated_text_input_event(node_id, generated_event, timestamp);
             }
         }
     }
@@ -93,6 +108,7 @@ impl BaseDocument {
         &mut self,
         node_id: NodeId,
         event: GeneratedTextInputEvent,
+        timestamp: Timestamp,
     ) {
         let node = &mut self.nodes[node_id];
         let element_data = node
@@ -105,29 +121,32 @@ impl BaseDocument {
         match event {
             GeneratedTextInputEvent::Input => {
                 let value = input_data.editor.raw_text().to_string();
-                self.queue_ua_event(node_id, DomEventData::Input(BlitzInputEvent { value }));
+                self.queue_ua_event(
+                    node_id,
+                    DomEventData::Input(BlitzInputEvent { value }),
+                    timestamp,
+                );
                 self.shell_provider.request_redraw();
             }
             GeneratedTextInputEvent::Select | GeneratedTextInputEvent::PreEditChange => {
                 self.shell_provider.request_redraw();
             }
             GeneratedTextInputEvent::Submit => {
-                // TODO: Generate submit event that can be handled by script
-                implicit_form_submission(self, node_id);
+                implicit_form_submission(self, node_id, timestamp);
             }
         }
     }
 }
 
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission
-fn implicit_form_submission(doc: &BaseDocument, text_target: NodeId) {
-    let Some(form_owner_id) = doc.controls_to_form.get(&text_target) else {
+fn implicit_form_submission(doc: &mut BaseDocument, text_target: NodeId, timestamp: Timestamp) {
+    let Some(form_owner_id) = doc.controls_to_form.get(&text_target).copied() else {
         return;
     };
     if doc
         .controls_to_form
         .iter()
-        .filter(|(_control_id, form_id)| *form_id == form_owner_id)
+        .filter(|(_control_id, form_id)| **form_id == form_owner_id)
         .filter_map(|(control_id, _)| doc.nodes[*control_id].element_data())
         .filter(|element_data| {
             element_data.attr(local_name!("type")).is_some_and(|t| {
@@ -154,5 +173,5 @@ fn implicit_form_submission(doc: &BaseDocument, text_target: NodeId) {
         return;
     }
 
-    doc.submit_form(*form_owner_id, *form_owner_id);
+    doc.queue_submit_form(form_owner_id, None, timestamp);
 }

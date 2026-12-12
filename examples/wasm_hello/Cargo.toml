@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 anyrender_vello_gpu = { workspace = true, features = ["webgl"] }
 blitz-dom = { workspace = true, features = ["woff"] }
 blitz-html = { workspace = true }
-blitz-shell = { workspace = true, default-features = false, features = ["tracing"]}
+blitz-shell = { workspace = true, default-features = false, features = ["winit", "tracing"] }
 
 winit = { workspace = true }
 
