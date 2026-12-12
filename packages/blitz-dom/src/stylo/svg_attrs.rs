@@ -83,10 +83,7 @@ fn is_presentation_attribute(tag: &str, name: &str) -> bool {
         // https://svgwg.org/svg2-draft/styling.html#PresentationAttributes
         // Only this list maps to CSS; any other attribute that happens to
         // name a CSS property (`padding`, `background`, `rotate` on <text>,
-        // `scale` on <feDisplacementMap>) stays a plain attribute. The spec's
-        // other presentation attributes (`clip-rule`, `stop-color`,
-        // `marker-*`, `text-anchor`, ...) name properties Stylo only parses
-        // for Gecko, so they are left out until Servo's Stylo supports them.
+        // `scale` on <feDisplacementMap>) stays a plain attribute.
         "alignment-baseline" | "baseline-shift" | "clip-path" | "color" | "cursor"
         | "direction" | "display" | "fill-opacity" | "fill-rule" | "filter" | "font-family"
         | "font-size" | "font-size-adjust" | "font-stretch" | "font-style" | "font-variant"
@@ -96,6 +93,23 @@ fn is_presentation_attribute(tag: &str, name: &str) -> bool {
         | "stroke-opacity" | "stroke-width" | "text-decoration" | "text-overflow"
         | "text-rendering" | "transform-origin" | "unicode-bidi" | "visibility" | "white-space"
         | "word-spacing" | "writing-mode" => true,
+        // Servo's Stylo parses these only while `layout.css.svg-properties.enabled`
+        // is set; with it off `PropertyId::parse` rejects them and nothing is pushed.
+        "clip-rule"
+        | "color-interpolation"
+        | "color-interpolation-filters"
+        | "flood-color"
+        | "flood-opacity"
+        | "lighting-color"
+        | "marker-end"
+        | "marker-mid"
+        | "marker-start"
+        | "paint-order"
+        | "shape-rendering"
+        | "stop-color"
+        | "stop-opacity"
+        | "text-anchor"
+        | "vector-effect" => true,
         // On animation elements `fill` is the animation fill mode.
         "fill" => !matches!(
             tag,
@@ -126,4 +140,40 @@ pub(crate) fn svg_transform_to_css(value: &str) -> Option<String> {
         "matrix({}, {}, {}, {}, {}, {})",
         ts.a, ts.b, ts.c, ts.d, ts.e, ts.f
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use style::properties::LonghandId;
+    use style::servo_arc::Arc as ServoArc;
+    use url::Url;
+
+    /// The longhands an attribute on `tag` maps to.
+    fn hint(tag: &str, name: &str, value: &str) -> Vec<Option<LonghandId>> {
+        let url_data = UrlExtraData(ServoArc::new(Url::parse("about:blank").unwrap()));
+        let mut out = SourcePropertyDeclaration::default();
+        svg_presentation_hint(tag, name, value, &url_data, &mut out);
+        out.declarations
+            .iter()
+            .map(|declaration| declaration.id().as_longhand())
+            .collect()
+    }
+
+    #[test]
+    fn gradient_stop_attributes_map_to_css_once_stylo_parses_them() {
+        style_config::set_pref!("layout.css.svg-properties.enabled", true);
+        assert_eq!(
+            hint("stop", "stop-color", "#0a00b2"),
+            [Some(LonghandId::StopColor)]
+        );
+        assert_eq!(
+            hint("stop", "stop-opacity", "0.5"),
+            [Some(LonghandId::StopOpacity)]
+        );
+        assert_eq!(
+            hint("path", "clip-rule", "evenodd"),
+            [Some(LonghandId::ClipRule)]
+        );
+    }
 }
