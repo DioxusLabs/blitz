@@ -730,6 +730,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                                 };
 
                                 cx.transform = self.scrolled_transform(node, cx.transform);
+                                cx.draw_column_rules(scene);
                                 cx.draw_image(scene);
                                 #[cfg(feature = "svg")]
                                 cx.draw_svg(scene);
