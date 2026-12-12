@@ -54,6 +54,7 @@ mod incremental_oracle;
 mod inline_bfc_padding;
 mod inline_box_baseline;
 mod inline_box_scrollable_overflow;
+mod inline_box_shrink_to_fit;
 mod inline_fragment_rects;
 mod inline_svg_restyle;
 mod inline_svg_serialize;
