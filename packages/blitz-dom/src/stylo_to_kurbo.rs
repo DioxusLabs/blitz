@@ -96,14 +96,24 @@ pub fn resolve_2d_transform(
             .ok()
             // The `has_3d` flag means a 3d function appeared in the list, not that the
             // matrix needs 3d: `translate3d(x, y, 0)` sets it while resolving to a
-            // plain 2d translation.
+            // plain 2d translation, and `scale3d(s, s, s)` sets `m33 = s` without
+            // Z-to-XY coupling or perspective.
             //
             // TODO: support 3D transforms. Outside a 3d rendering context the spec
             // still applies the transform as a painting effect -- its own example
-            // paints `rotateY(50deg)` narrower -- so dropping one is wrong. `is_2d()`
-            // is closer than the flag, not the rule.
+            // paints `rotateY(50deg)` narrower -- so dropping one is wrong.
             // See: https://drafts.csswg.org/css-transforms-2/#3d-transform-rendering
-            .filter(|(t, _has_3d)| t.is_2d())
+            .filter(|(t, _has_3d)| {
+                t.m13 == 0.0
+                    && t.m23 == 0.0
+                    && t.m31 == 0.0
+                    && t.m32 == 0.0
+                    && t.m43 == 0.0
+                    && t.m14 == 0.0
+                    && t.m24 == 0.0
+                    && t.m34 == 0.0
+                    && t.m44 == 1.0
+            })
             .map(|(t, _)| {
                 // See: https://drafts.csswg.org/css-transforms-2/#two-dimensional-subset
                 // And https://docs.rs/kurbo/latest/kurbo/struct.Affine.html#method.new
