@@ -31,6 +31,17 @@ pub struct TextInputData {
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
     /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
     pub content_box_subpixel_offset: taffy::Point<f32>,
+    /// The value of a password input. Its editor holds one [`PASSWORD_MASK`] per character
+    /// instead, so that the value is never laid out or painted, while the caret, selection and
+    /// hit testing work on the editor's text as for any other input.
+    secret: Option<String>,
+}
+
+/// The character a password input shows in place of each character of its value, as browsers do.
+pub const PASSWORD_MASK: char = '\u{2022}';
+
+fn mask(text: &str) -> String {
+    text.chars().map(|_| PASSWORD_MASK).collect()
 }
 
 // FIXME: Implement Clone for PlainEditor
@@ -49,7 +60,100 @@ impl TextInputData {
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
+            secret: None,
         }
+    }
+
+    /// Whether the input masks its value, as `<input type="password">` does.
+    pub fn is_masked(&self) -> bool {
+        self.secret.is_some()
+    }
+
+    /// The value of a masked input, whose editor holds masks instead.
+    pub fn masked_value(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+
+    /// Masks the input's value, or shows it again.
+    pub(crate) fn set_masked(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        masked: bool,
+    ) {
+        if masked == self.is_masked() {
+            return;
+        }
+        let mut driver = self.editor.driver(font_ctx, layout_ctx);
+        driver.clear_compose();
+        if masked {
+            let value = driver.editor.raw_text().to_owned();
+            driver.editor.set_text(&mask(&value));
+            self.secret = Some(value);
+        } else if let Some(value) = self.secret.take() {
+            driver.editor.set_text(&value);
+        }
+        driver.move_to_text_end();
+    }
+
+    /// Runs an edit of the editor's text. In a masked input the edit applies to masks: what it
+    /// removed and inserted is carried over to the value, and what it inserted is masked.
+    fn edit(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        edit: impl FnOnce(
+            &mut Self,
+            &mut FontContext,
+            &mut LayoutContext<TextBrush>,
+        ) -> Option<GeneratedTextInputEvent>,
+    ) -> Option<GeneratedTextInputEvent> {
+        if !self.is_masked() {
+            return edit(self, font_ctx, layout_ctx);
+        }
+        let selection_start = self.editor.raw_selection().text_range().start;
+        let generated = edit(self, font_ctx, layout_ctx);
+        if matches!(generated, Some(GeneratedTextInputEvent::Input)) {
+            self.carry_edit_to_value(font_ctx, layout_ctx, selection_start);
+        }
+        generated
+    }
+
+    /// After an edit of a masked input's editor, which held masks only: every edit replaces
+    /// the text from where the selection started, or from where the caret ends if it went back
+    /// further (a deletion backwards), up to the caret, and leaves the rest as it was.
+    fn carry_edit_to_value(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        selection_start: usize,
+    ) {
+        let Some(secret) = self.secret.as_mut() else {
+            return;
+        };
+        let text = self.editor.raw_text();
+        let caret = self.editor.raw_selection().text_range().end;
+        let start = selection_start.min(caret);
+        let inserted = &text[start..caret];
+        let kept_before = text[..start].chars().count();
+        let kept_after = text[caret..].chars().count();
+
+        let old: Vec<char> = secret.chars().collect();
+        let kept_before = kept_before.min(old.len());
+        let kept_after = kept_after.min(old.len() - kept_before);
+        let value: String = old[..kept_before]
+            .iter()
+            .copied()
+            .chain(inserted.chars())
+            .chain(old[old.len() - kept_after..].iter().copied())
+            .collect();
+
+        let caret = (kept_before + inserted.chars().count()) * PASSWORD_MASK.len_utf8();
+        self.editor.set_text(&mask(&value));
+        *secret = value;
+        self.editor
+            .driver(font_ctx, layout_ctx)
+            .select_byte_range(caret, caret);
     }
 
     pub(crate) fn set_scale(&mut self, scale: f32) {
@@ -115,6 +219,14 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
+        if let Some(secret) = self.secret.as_mut() {
+            if secret != text {
+                *secret = text.to_owned();
+                self.editor.set_text(&mask(text));
+                self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+            }
+            return;
+        }
         if self.editor.text() != text {
             self.editor.set_text(text);
             self.editor.driver(font_ctx, layout_ctx).refresh_layout();
@@ -238,6 +350,17 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
+        self.edit(font_ctx, layout_ctx, |input, font_ctx, layout_ctx| {
+            input.apply_keypress_event_to_editor(font_ctx, layout_ctx, event)
+        })
+    }
+
+    fn apply_keypress_event_to_editor(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        event: BlitzKeyEvent,
+    ) -> Option<GeneratedTextInputEvent> {
         let mut driver = self.editor.driver(font_ctx, layout_ctx);
         match event.key {
             Key::Named(NamedKey::Enter) if self.is_multiline => {
@@ -257,6 +380,18 @@ impl TextInputData {
     /// Apply the default action of a `keydown` event that does not generate a `keypress`
     /// event: navigation, deletion and clipboard shortcuts
     pub(crate) fn apply_keydown_event(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        shell_provider: &dyn ShellProvider,
+        event: BlitzKeyEvent,
+    ) -> Option<GeneratedTextInputEvent> {
+        self.edit(font_ctx, layout_ctx, |input, font_ctx, layout_ctx| {
+            input.apply_keydown_event_to_editor(font_ctx, layout_ctx, shell_provider, event)
+        })
+    }
+
+    fn apply_keydown_event_to_editor(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
@@ -406,6 +541,23 @@ impl TextInputData {
     }
 
     pub(crate) fn apply_apple_standard_keybinding(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        shell_provider: &dyn ShellProvider,
+        command: &str,
+    ) -> Option<GeneratedTextInputEvent> {
+        self.edit(font_ctx, layout_ctx, |input, font_ctx, layout_ctx| {
+            input.apply_apple_standard_keybinding_to_editor(
+                font_ctx,
+                layout_ctx,
+                shell_provider,
+                command,
+            )
+        })
+    }
+
+    fn apply_apple_standard_keybinding_to_editor(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
@@ -802,6 +954,17 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
+        self.edit(font_ctx, layout_ctx, |input, font_ctx, layout_ctx| {
+            input.apply_ime_event_to_editor(font_ctx, layout_ctx, event)
+        })
+    }
+
+    fn apply_ime_event_to_editor(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        event: BlitzImeEvent,
+    ) -> Option<GeneratedTextInputEvent> {
         let editor = &mut self.editor;
         let mut driver = editor.driver(font_ctx, layout_ctx);
 
@@ -820,7 +983,7 @@ impl TextInputData {
                 Some(GeneratedTextInputEvent::Input)
             }
             BlitzImeEvent::Preedit(text, cursor) => {
-                if text.is_empty() {
+                if text.is_empty() || self.secret.is_some() {
                     driver.clear_compose();
                 } else {
                     driver.set_compose(&text, cursor);
@@ -865,6 +1028,211 @@ mod tests {
                 input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Disabled);
                 assert_eq!(input.editor.text(), committed);
             }
+        }
+    }
+
+    mod masked {
+        use super::super::*;
+        use blitz_traits::events::KeyState;
+        use blitz_traits::shell::DummyShellProvider;
+        use keyboard_types::{Code, Location};
+
+        struct Input {
+            data: TextInputData,
+            font_ctx: FontContext,
+            layout_ctx: LayoutContext<TextBrush>,
+        }
+
+        fn key(key: Key, modifiers: Modifiers) -> BlitzKeyEvent {
+            BlitzKeyEvent {
+                key,
+                code: Code::Unidentified,
+                modifiers,
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state: KeyState::Pressed,
+                text: None,
+            }
+        }
+
+        impl Input {
+            fn password(value: &str) -> Self {
+                let mut input = Self {
+                    data: TextInputData::new(false),
+                    font_ctx: FontContext::new(),
+                    layout_ctx: LayoutContext::new(),
+                };
+                input.data.editor.set_scale(1.0);
+                input.data.editor.set_text(value);
+                input
+                    .data
+                    .set_masked(&mut input.font_ctx, &mut input.layout_ctx, true);
+                input
+            }
+
+            fn type_text(&mut self, text: &str) {
+                for c in text.chars() {
+                    let event = key(Key::Character(c.to_string()), Modifiers::empty());
+                    self.data
+                        .apply_keypress_event(&mut self.font_ctx, &mut self.layout_ctx, event);
+                }
+            }
+
+            fn press(&mut self, named: NamedKey, modifiers: Modifiers) {
+                self.data.apply_keydown_event(
+                    &mut self.font_ctx,
+                    &mut self.layout_ctx,
+                    &DummyShellProvider,
+                    key(Key::Named(named), modifiers),
+                );
+            }
+
+            fn ime(&mut self, event: BlitzImeEvent) {
+                self.data
+                    .apply_ime_event(&mut self.font_ctx, &mut self.layout_ctx, event);
+            }
+
+            fn select_chars(&mut self, start: usize, end: usize) {
+                let width = PASSWORD_MASK.len_utf8();
+                self.data
+                    .editor
+                    .driver(&mut self.font_ctx, &mut self.layout_ctx)
+                    .select_byte_range(start * width, end * width);
+            }
+
+            fn value(&self) -> &str {
+                self.data.masked_value().unwrap()
+            }
+
+            /// What the input lays out and paints.
+            fn shown(&self) -> &str {
+                self.data.editor.raw_text()
+            }
+
+            fn assert(&self, value: &str) {
+                assert_eq!(self.value(), value);
+                assert_eq!(self.shown(), mask(value));
+            }
+        }
+
+        #[test]
+        fn masks_an_initial_value() {
+            let input = Input::password("hunter2");
+            assert!(input.data.is_masked());
+            input.assert("hunter2");
+        }
+
+        #[test]
+        fn masks_typed_characters() {
+            let mut input = Input::password("");
+            input.type_text("pa55");
+            input.assert("pa55");
+        }
+
+        #[test]
+        fn inserts_at_the_caret() {
+            let mut input = Input::password("acd");
+            input.select_chars(1, 1);
+            input.type_text("b");
+            input.assert("abcd");
+            input.type_text("x");
+            input.assert("abxcd");
+        }
+
+        #[test]
+        fn deletes_backwards_and_forwards_at_the_caret() {
+            let mut input = Input::password("abcdef");
+            input.select_chars(3, 3);
+            input.press(NamedKey::Backspace, Modifiers::empty());
+            input.assert("abdef");
+            input.press(NamedKey::Delete, Modifiers::empty());
+            input.assert("abef");
+            input.type_text("X");
+            input.assert("abXef");
+        }
+
+        #[test]
+        fn replaces_and_deletes_a_selection() {
+            let mut input = Input::password("abcdef");
+            input.select_chars(1, 4);
+            input.type_text("Z");
+            input.assert("aZef");
+            input.select_chars(0, 2);
+            input.press(NamedKey::Backspace, Modifiers::empty());
+            input.assert("ef");
+        }
+
+        #[test]
+        fn deletes_words_wholly_within_the_value() {
+            let mut input = Input::password("correct horse");
+            input.select_chars(13, 13);
+            input.press(NamedKey::Backspace, ACTION_MOD);
+            let value = input.value().to_owned();
+            assert!("correct horse".starts_with(&value));
+            assert_eq!(input.shown(), mask(&value));
+        }
+
+        #[test]
+        fn pastes_text_holding_the_mask_character_itself() {
+            let mut input = Input::password("ab");
+            input.select_chars(1, 1);
+            // A paste arrives as an IME commit.
+            input.ime(BlitzImeEvent::Commit("\u{2022}x\u{2022}".into()));
+            input.assert("a\u{2022}x\u{2022}b");
+            input.press(NamedKey::Backspace, Modifiers::empty());
+            input.assert("a\u{2022}xb");
+        }
+
+        #[test]
+        fn masks_characters_of_any_width_one_mask_each() {
+            let mut input = Input::password("");
+            input.type_text("é漢😀");
+            input.assert("é漢😀");
+            input.press(NamedKey::Backspace, Modifiers::empty());
+            input.assert("é漢");
+        }
+
+        #[test]
+        fn never_shows_an_ime_composition() {
+            let mut input = Input::password("ab");
+            input.ime(BlitzImeEvent::Preedit("かな".into(), Some((0, 0))));
+            input.assert("ab");
+            input.ime(BlitzImeEvent::Commit("かな".into()));
+            input.assert("abかな");
+        }
+
+        #[test]
+        fn takes_a_value_set_by_the_page() {
+            let mut input = Input::password("old");
+            input
+                .data
+                .set_text(&mut input.font_ctx, &mut input.layout_ctx, "s3cret");
+            input.assert("s3cret");
+        }
+
+        #[test]
+        fn shows_the_value_again_when_no_longer_masked() {
+            let mut input = Input::password("");
+            input.type_text("visible");
+            input
+                .data
+                .set_masked(&mut input.font_ctx, &mut input.layout_ctx, false);
+            assert!(!input.data.is_masked());
+            assert_eq!(input.data.masked_value(), None);
+            assert_eq!(input.shown(), "visible");
+        }
+
+        #[test]
+        fn leaves_other_inputs_unmasked() {
+            let mut data = TextInputData::new(false);
+            data.apply_ime_event(
+                &mut FontContext::new(),
+                &mut LayoutContext::new(),
+                BlitzImeEvent::Commit("plain".into()),
+            );
+            assert_eq!(data.masked_value(), None);
+            assert_eq!(data.editor.raw_text(), "plain");
         }
     }
 

@@ -222,3 +222,28 @@ fn dioxus_onsubmit_receives_values_and_can_cancel_navigation() {
     );
     assert!(nav.take().is_empty());
 }
+
+#[test]
+fn password_input_submits_its_value_not_its_masks() {
+    let html = r#"<html><body style="margin:0">
+        <form id="f" action="/login">
+            <input type="password" name="password" value="s3cret">
+            <button id="btn" type="submit" style="position:fixed;left:0;top:0;width:80px;height:40px">Go</button>
+        </form>
+    </body></html>"#;
+
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(html, nav.clone());
+    let mut recorder = SubmitRecorder {
+        prevent: false,
+        seen: Vec::new(),
+    };
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 20.0, 20.0);
+    }
+    assert_eq!(
+        nav.take(),
+        vec!["https://example.com/login?password=s3cret"]
+    );
+}

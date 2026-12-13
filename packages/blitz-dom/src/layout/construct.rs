@@ -925,6 +925,10 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         node.attr(local_name!("value")).unwrap_or("").to_string()
     };
     let is_focussed = node.is_focussed();
+    let is_password = !is_multiline
+        && node
+            .attr(local_name!("type"))
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("password"));
     let element = &mut node.data.downcast_element_mut().unwrap();
     if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
         let mut text_input_data = TextInputData::new(is_multiline);
@@ -945,6 +949,11 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
 
     text_input_data.set_scale(doc.viewport.scale());
     text_input_data.set_wrap_width(None);
+    text_input_data.set_masked(
+        &mut doc.font_ctx.lock().unwrap(),
+        &mut doc.layout_ctx,
+        is_password,
+    );
     let editor = &mut text_input_data.editor;
 
     let styles = editor.edit_styles();
