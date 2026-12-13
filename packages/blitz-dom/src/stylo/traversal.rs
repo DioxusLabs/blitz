@@ -2,13 +2,10 @@
 
 use blitz_traits::node_id::NodeId;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 
 use crate::StyleThreading;
 use crate::node::Node;
-use style::animation::AnimationState;
 use style::global_style_data::STYLE_THREAD_POOL;
-use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::ComputedValues;
 use style::selector_parser::RestyleDamage;
 use style::{
@@ -27,6 +24,7 @@ use style::{
     traversal_flags::TraversalFlags,
 };
 
+use super::animations::AnimationDriver;
 use super::dom::BlitzNode;
 
 /// Serialises `Parallel` style traversals across documents. Stylo's per-worker
@@ -52,54 +50,8 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
-        // Mark actively animating nodes as dirty
-        let mut sets = self.animations.sets.write();
-        for (key, set) in sets.iter_mut() {
-            let node_id = NodeId::from_u64(key.node.id() as u64);
-
-            // Drop animations belonging to nodes that are no longer in the
-            // document. A removed element is never restyled, so it would never
-            // get a chance to cancel its own animations; an infinite animation
-            // would then keep `has_active_animations` set forever and force a
-            // redraw every frame. Emptying the set here lets the `retain` below
-            // discard it so the flag can clear on this same pass.
-            let in_document = self
-                .nodes
-                .get(node_id)
-                .is_some_and(|node| node.flags.is_in_document());
-            if !in_document {
-                set.animations.clear();
-                set.transitions.clear();
-                continue;
-            }
-
-            // Finished `animation-fill-mode: forwards` animations stay in the set
-            // but their values no longer change, so they don't need restyling.
-            if set.needs_animation_ticks() {
-                self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
-            }
-
-            for animation in set.animations.iter_mut() {
-                if animation.state == AnimationState::Pending && animation.started_at <= now {
-                    animation.state = AnimationState::Running;
-                }
-                animation.iterate_if_necessary(now);
-
-                if animation.state == AnimationState::Running && animation.has_ended(now) {
-                    animation.state = AnimationState::Finished;
-                }
-            }
-
-            for transition in set.transitions.iter_mut() {
-                if transition.state == AnimationState::Pending && transition.start_time <= now {
-                    transition.state = AnimationState::Running;
-                }
-                if transition.state == AnimationState::Running && transition.has_ended(now) {
-                    transition.state = AnimationState::Finished;
-                }
-            }
-        }
-        drop(sets);
+        let mut animation_driver = AnimationDriver::new(now, self.frame_time);
+        animation_driver.advance(&self.animations, &mut self.nodes);
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
@@ -153,36 +105,12 @@ impl crate::document::BaseDocument {
         }
         self.snapshots.clear();
 
-        let mut sets = self.animations.sets.write();
-        for set in sets.values_mut() {
-            set.clear_canceled_animations();
-            for animation in set.animations.iter_mut() {
-                animation.is_new = false;
-            }
-            for transition in set.transitions.iter_mut() {
-                transition.is_new = false;
-            }
+        for event in animation_driver.finish(self) {
+            self.pending_events.push(event);
         }
-        let mut finished = Vec::new();
-        sets.retain(|key, state| {
-            let keep = !state.is_empty();
-            if !keep {
-                finished.push(key.node);
-            }
-            keep
-        });
-        // Clear `may_have_animations` on elements whose last set (including
-        // their pseudo-elements' sets) was just removed.
-        for node in finished {
-            if sets.keys().any(|key| key.node == node) {
-                continue;
-            }
-            let node_id = NodeId::from_u64(node.id() as u64);
-            if let Some(data) = self.nodes.get(node_id).and_then(|node| node.element_data()) {
-                data.may_have_animations.store(false, Ordering::Relaxed);
-            }
-        }
+        let sets = self.animations.sets.read();
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+        drop(sets);
 
         // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
         self.stylist.rule_tree().maybe_gc();

@@ -68,7 +68,7 @@ async fn main() {
     timer.time("Setup document prerequisites");
 
     // Create HtmlDocument
-    let mut document = HtmlDocument::from_html(
+    let mut document = HtmlDocument::from_markup(
         &html,
         DocumentConfig {
             base_url: Some(url_string.clone()),

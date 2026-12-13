@@ -24,7 +24,7 @@ fn document_base_follows_the_first_connected_base_with_href() {
         dom.insert_nodes_before(first, &[second]);
     }
     assert_eq!(doc.base_url().as_str(), "https://example.test/page/second/");
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert!(
         doc.resolved_style_value(target, "background-image")
             .contains("/page/second/tile.png")

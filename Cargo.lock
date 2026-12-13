@@ -1102,9 +1102,10 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "blitz-vibey-cdp-server",
- "data-url",
+ "dpi",
  "futures-util",
  "keyboard-types",
+ "raw-window-handle",
  "rfd",
  "tracing",
  "url",
@@ -1113,6 +1114,7 @@ dependencies = [
  "web-time",
  "webbrowser",
  "winit",
+ "winit-core",
 ]
 
 [[package]]
@@ -1160,6 +1162,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytes",
  "cursor-icon",
+ "data-url",
  "http",
  "keyboard-types",
  "serde",
@@ -2638,6 +2641,7 @@ dependencies = [
  "slotmap",
  "tokio",
  "tracing",
+ "url",
  "webbrowser",
  "wgpu_context",
  "winit",

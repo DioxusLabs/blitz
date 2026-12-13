@@ -1,9 +1,9 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
-    NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData, NativeWheelData,
-    NodeHandle,
+    BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData, NativeFocusData,
+    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData,
+    NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -12,7 +12,8 @@ use blitz_dom::{
     EventHandler, Node, ns,
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
-use dioxus_html::{PlatformEventData, set_event_converter};
+use blitz_traits::net::{Entry, EntryValue};
+use dioxus_html::{FormValue, PlatformEventData, set_event_converter};
 use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
 use std::cell::RefCell;
@@ -344,6 +345,18 @@ impl EventHandler for DioxusEventHandler<'_> {
             DomEventData::Scroll(sevent) | DomEventData::ScrollEnd(sevent) => {
                 Some(wrap_event_data(NativeScrollData(sevent.clone())))
             }
+            DomEventData::AnimationStart(aevent)
+            | DomEventData::AnimationIteration(aevent)
+            | DomEventData::AnimationEnd(aevent)
+            | DomEventData::AnimationCancel(aevent) => {
+                Some(wrap_event_data(NativeAnimationData(aevent.clone())))
+            }
+            DomEventData::TransitionRun(tevent)
+            | DomEventData::TransitionStart(tevent)
+            | DomEventData::TransitionEnd(tevent)
+            | DomEventData::TransitionCancel(tevent) => {
+                Some(wrap_event_data(NativeTransitionData(tevent.clone())))
+            }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
 
@@ -358,10 +371,32 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
             }
 
-            DomEventData::Input(data) => Some(wrap_event_data(NativeFormData {
-                value: data.value.clone(),
-                values: vec![],
-            })),
+            DomEventData::Input(data) | DomEventData::Change(data) => {
+                Some(wrap_event_data(NativeFormData {
+                    value: data.value.clone(),
+                    values: vec![],
+                }))
+            }
+
+            DomEventData::Submit(data) => {
+                let entries = doc
+                    .inner()
+                    .construct_form_entry_list(event.target, data.submitter);
+                let values = entries
+                    .iter()
+                    .map(|Entry { name, value }| {
+                        let form_value = match value {
+                            EntryValue::String(s) => FormValue::Text(s.clone()),
+                            EntryValue::File(_) | EntryValue::EmptyFile => FormValue::File(None),
+                        };
+                        (name.clone(), form_value)
+                    })
+                    .collect();
+                Some(wrap_event_data(NativeFormData {
+                    value: String::new(),
+                    values,
+                }))
+            }
 
             // TODO: Implement IME handling
             DomEventData::Ime(_) => None,

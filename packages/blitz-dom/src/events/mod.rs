@@ -102,15 +102,24 @@ fn map_dom_event_to_ui_event(
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
-        DomEventData::Input(_) => None,
+        DomEventData::Input(_) | DomEventData::Change(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
+        DomEventData::AnimationStart(_) => None,
+        DomEventData::AnimationIteration(_) => None,
+        DomEventData::AnimationEnd(_) => None,
+        DomEventData::AnimationCancel(_) => None,
+        DomEventData::TransitionRun(_) => None,
+        DomEventData::TransitionStart(_) => None,
+        DomEventData::TransitionEnd(_) => None,
+        DomEventData::TransitionCancel(_) => None,
         DomEventData::Resize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
         DomEventData::FocusOut(_) => None,
+        DomEventData::Submit(_) => None,
 
         // `dragenter` will be recreated by the sub-document's event driver from
         // `DragOver` events
@@ -305,7 +314,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Ime(event) => {
             handle_ime_event(doc, event.clone(), timestamp);
         }
-        DomEventData::Input(_) => {
+        DomEventData::Input(_) | DomEventData::Change(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {
@@ -359,6 +368,16 @@ pub(crate) fn handle_dom_event(
         DomEventData::Resize(_) => {
             // Do nothing (no default action)
         }
+        DomEventData::AnimationStart(_)
+        | DomEventData::AnimationIteration(_)
+        | DomEventData::AnimationEnd(_)
+        | DomEventData::AnimationCancel(_)
+        | DomEventData::TransitionRun(_)
+        | DomEventData::TransitionStart(_)
+        | DomEventData::TransitionEnd(_)
+        | DomEventData::TransitionCancel(_) => {
+            // Do nothing (no default action)
+        }
         DomEventData::Wheel(event) => {
             handle_wheel(doc, target_node_id, event.clone(), timestamp);
         }
@@ -373,6 +392,9 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::FocusOut(_) => {
             // Do nothing (no default action)
+        }
+        DomEventData::Submit(data) => {
+            doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
         }
         DomEventData::DragEnter(_) => {
             // Do nothing (no default action)
