@@ -458,4 +458,109 @@ mod tests {
             "modern color() syntax leaked into svg_source(), usvg cannot parse it: {source}"
         );
     }
+
+    #[test]
+    fn svg_source_resolves_current_color_through_oklch_and_oklab() {
+        let resolve_svg = |style: &str, child_attrs: Vec<Attribute>| {
+            let mut doc = BaseDocument::new(DocumentConfig {
+                viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+                ..Default::default()
+            });
+            let root_id = doc.root_node().id;
+            let mut mutator = doc.mutate();
+            let html = mutator.create_element(qual_name!("html"), vec![]);
+            let body = mutator.create_element(
+                qual_name!("body"),
+                vec![Attribute {
+                    name: qual_name!("style"),
+                    value: style.to_string(),
+                }],
+            );
+            let svg = mutator.create_element(qual_name!("svg", svg), vec![]);
+            let child = mutator.create_element(qual_name!("circle", svg), child_attrs);
+            mutator.append_children(svg, &[child]);
+            mutator.append_children(body, &[svg]);
+            mutator.append_children(html, &[body]);
+            mutator.append_children(root_id, &[html]);
+            drop(mutator);
+            doc.resolve_at_time_origin();
+            doc.nodes[svg].svg_source()
+        };
+
+        let oklch_source = resolve_svg(
+            "color: oklch(0.556 0 0)",
+            vec![
+                Attribute {
+                    name: qual_name!("cx"),
+                    value: "12".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("cy"),
+                    value: "12".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("r"),
+                    value: "10".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("fill"),
+                    value: "none".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("stroke"),
+                    value: "currentColor".to_string(),
+                },
+            ],
+        );
+        assert!(
+            oklch_source.contains("stroke=\"rgb("),
+            "expected legacy rgb() for oklch(), got: {oklch_source}"
+        );
+        assert!(
+            !oklch_source.contains("oklch("),
+            "modern oklch() syntax leaked into svg_source(): {oklch_source}"
+        );
+        let parsed =
+            crate::util::parse_svg(oklch_source.as_bytes(), &Default::default(), None).unwrap();
+        assert!(
+            !parsed.tree.root().children().is_empty(),
+            "usvg dropped stroke-only circle for oklch() currentColor: {oklch_source}"
+        );
+
+        let oklab_source = resolve_svg(
+            "color: color-mix(in oklab, #5b8def 85%, transparent)",
+            vec![
+                Attribute {
+                    name: qual_name!("cx"),
+                    value: "12".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("cy"),
+                    value: "12".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("r"),
+                    value: "10".to_string(),
+                },
+                Attribute {
+                    name: qual_name!("fill"),
+                    value: "currentColor".to_string(),
+                },
+            ],
+        );
+        assert!(
+            oklab_source.contains("fill=\"rgba("),
+            "expected legacy rgba() for color-mix(in oklab, ...), got: {oklab_source}"
+        );
+        assert!(
+            !oklab_source.contains("oklab("),
+            "modern oklab() syntax leaked into svg_source(): {oklab_source}"
+        );
+        let parsed =
+            crate::util::parse_svg(oklab_source.as_bytes(), &Default::default(), None).unwrap();
+        assert!(
+            !parsed.tree.root().children().is_empty(),
+            "usvg dropped circle for oklab() currentColor: {oklab_source}"
+        );
+    }
 }
