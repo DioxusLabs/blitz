@@ -1160,13 +1160,19 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.shell_provider.set_window_title(title);
         }
 
+        // Nodes queued below may have been dropped since, in this same batch of mutations.
+
         // Add/Update inline stylesheets (<style> elements)
         for id in self.style_nodes.drain() {
-            self.doc.process_style_element(id);
+            if self.doc.get_node(id).is_some() {
+                self.doc.process_style_element(id);
+            }
         }
 
         for id in self.form_nodes.drain() {
-            self.doc.reset_form_owner(id);
+            if self.doc.get_node(id).is_some() {
+                self.doc.reset_form_owner(id);
+            }
         }
 
         #[cfg(feature = "autofocus")]
@@ -2005,6 +2011,24 @@ mod test {
             mutator.remove_node(first_id);
         }
         assert_eq!(document.get_element_by_id("dup"), Some(second_id));
+    }
+
+    #[test]
+    fn form_controls_and_styles_dropped_in_the_same_batch_are_skipped() {
+        let mut document = BaseDocument::new(DocumentConfig::default());
+        let root_id = document.root_node().id;
+        {
+            let mut mutator = document.mutate();
+            let input_id = mutator.create_element(qual_name!("input"), vec![]);
+            let button_id = mutator.create_element(qual_name!("button"), vec![]);
+            let style_id = mutator.create_element(qual_name!("style"), vec![]);
+            mutator.append_children(root_id, &[input_id, button_id, style_id]);
+            mutator.remove_and_drop_node(input_id);
+            mutator.remove_and_drop_node(button_id);
+            mutator.remove_and_drop_node(style_id);
+            // Flushing on drop used to look the dropped nodes up and panic.
+        }
+        assert!(document.root_node().children.is_empty());
     }
 
     #[derive(Default)]
