@@ -115,9 +115,13 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
+        // As the HTML standard has it for a value set by script: when it changes, the caret moves
+        // to the end of the new value, and nothing stays selected.
         if self.editor.text() != text {
             self.editor.set_text(text);
-            self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+            let mut driver = self.editor.driver(font_ctx, layout_ctx);
+            driver.refresh_layout();
+            driver.move_to_text_end();
         }
     }
 
@@ -843,6 +847,30 @@ impl TextInputData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_value_puts_the_caret_at_its_end() {
+        let mut input = TextInputData::new(true);
+        let mut font_ctx = FontContext::new();
+        let mut layout_ctx = LayoutContext::new();
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @wo");
+        // The person put the caret back before the @.
+        input
+            .editor
+            .driver(&mut font_ctx, &mut layout_ctx)
+            .select_byte_range(6, 6);
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
+        let selection = input.editor.raw_selection();
+        assert!(selection.is_collapsed());
+        assert_eq!(selection.focus().index(), "Hello @world ".len());
+        // The same value leaves the caret where it is.
+        input
+            .editor
+            .driver(&mut font_ctx, &mut layout_ctx)
+            .select_byte_range(6, 6);
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
+        assert_eq!(input.editor.raw_selection().focus().index(), 6);
+    }
 
     #[test]
     fn ime_commit_replaces_preedit() {
