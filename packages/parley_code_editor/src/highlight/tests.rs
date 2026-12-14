@@ -37,7 +37,7 @@ impl SyntaxHighlighter for BlockComments {
             if *in_comment {
                 let end = rest.find("*/").map_or(line.len(), |i| pos + i + 2);
                 spans.push(StyledSpan {
-                    range: pos..end,
+                    range: (pos..end).into(),
                     style: COMMENT,
                 });
                 *in_comment = end == line.len() && !rest.ends_with("*/");
@@ -97,9 +97,9 @@ fn highlights_lazily_up_to_the_requested_line() {
 fn carries_state_across_lines() {
     let (mut cache, buffer, _) = cache("x /* a\nb\nc */ y\nz");
     ensure(&mut cache, &buffer, 3);
-    assert_eq!(cache.spans(0)[0].range, 2..6);
-    assert_eq!(cache.spans(1)[0].range, 0..1);
-    assert_eq!(cache.spans(2)[0].range, 0..4);
+    assert_eq!(cache.spans(0)[0].range, (2..6).into());
+    assert_eq!(cache.spans(1)[0].range, (0..1).into());
+    assert_eq!(cache.spans(2)[0].range, (0..4).into());
     assert!(cache.spans(3).is_empty());
 }
 
@@ -182,7 +182,7 @@ mod syntaxmate {
         spans.clear();
         highlighter.highlight_line("let x = 1;", &mut state, &mut spans);
         assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].range, 0..10);
+        assert_eq!(spans[0].range, (0..10).into());
         assert_eq!(spans[0].style, comment);
     }
 

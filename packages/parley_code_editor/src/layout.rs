@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::Range;
+use std::range::Range;
 
 use floem_editor_core::buffer::{Buffer, InvalLines, rope_text::RopeText};
 use kurbo::Point;
@@ -141,7 +141,7 @@ pub(crate) fn range_rects(layout: &TextLayout, cols: Range<usize>) -> Vec<Boundi
 
 /// The byte range of `line`'s content (excluding its line ending)
 pub(crate) fn line_range(buffer: &Buffer, line: usize) -> Range<usize> {
-    buffer.offset_of_line(line)..buffer.line_end_offset(line, true)
+    (buffer.offset_of_line(line)..buffer.line_end_offset(line, true)).into()
 }
 
 /// Settings that every cached layout was built with. Changing any of them clears the cache.
@@ -331,7 +331,8 @@ impl LineCache {
             start..end,
             std::iter::repeat_with(|| None).take(inval.new_count),
         );
-        self.rows.splice(start..end, inval.new_count, num_lines);
+        self.rows
+            .splice((start..end).into(), inval.new_count, num_lines);
         // Guard against the edit's line accounting disagreeing with the buffer
         if self.lines.len() != num_lines {
             self.lines.resize_with(num_lines, || None);
@@ -411,7 +412,7 @@ impl LineCache {
                 .config
                 .as_ref()
                 .expect("LineCache used before configure");
-            let text = buffer.slice_to_cow(line_range(buffer, line));
+            let text = buffer.slice_to_cow(line_range(buffer, line).into());
             let layout = build_layout(cx, config, &text, self.spans(line));
             self.max_width = self.max_width.max(layout.full_width() as f64);
             self.rows.set(line, layout.len() as u32);
@@ -445,7 +446,9 @@ impl LineCache {
             .config
             .as_ref()
             .expect("LineCache used before configure");
-        let mut text = buffer.slice_to_cow(line_range(buffer, line)).into_owned();
+        let mut text = buffer
+            .slice_to_cow(line_range(buffer, line).into())
+            .into_owned();
         let col = col.min(text.len());
         text.insert_str(col, preedit);
         // Shift highlighting after the composition text along with the text
@@ -460,7 +463,7 @@ impl LineCache {
             .spans(line)
             .iter()
             .map(|span| StyledSpan {
-                range: shift(span.range.start)..shift(span.range.end),
+                range: (shift(span.range.start)..shift(span.range.end)).into(),
                 style: span.style,
             })
             .collect();
@@ -501,7 +504,7 @@ mod tests {
     #[test]
     fn splicing_resets_the_new_lines_to_one_row() {
         let mut rows = rows(&[2, 2, 2, 2]);
-        rows.splice(1..3, 3, 5);
+        rows.splice((1..3).into(), 3, 5);
         assert_eq!(rows.total(), 2 + 3 + 2);
         assert_eq!(rows.line_at(4), (3, 0));
         rows.set(2, 5);

@@ -104,7 +104,7 @@ impl SyntaxHighlighter for SyntaxmateHighlighter {
                 let style = self.style(token);
                 if style != default {
                     spans.push(StyledSpan {
-                        range: token.range(),
+                        range: token.range().into(),
                         style,
                     });
                 }

@@ -532,7 +532,10 @@ impl<'a> OutputSink<'a> {
         self.source_len = source.end;
         let text = start..self.len();
         if !(single && source.len() == text.len()) {
-            self.changes.push(TextChange { source, text });
+            self.changes.push(TextChange {
+                source: source.into(),
+                text: text.into(),
+            });
         }
     }
 

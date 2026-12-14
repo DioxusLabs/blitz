@@ -154,6 +154,6 @@ fn capitalize_restarts_after_inline_boxes() {
         b.push_text(3, "cd");
     });
     assert_eq!(text, "Ab\u{FFFC}Cd");
-    assert_eq!(map.layout_range(2), Some(2..5));
+    assert_eq!(map.layout_range(2), Some((2..5).into()));
     assert_eq!(layout.inline_boxes().len(), 1);
 }

@@ -1,6 +1,6 @@
 //! Types to represent UI and DOM events
 
-use std::ops::Range;
+use std::range::Range;
 use std::str::FromStr;
 use std::sync::Arc;
 

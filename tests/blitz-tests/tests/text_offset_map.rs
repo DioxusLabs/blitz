@@ -81,7 +81,7 @@ fn display_contents_collapses_to_its_own_space() {
     let layout = inline_layout(&doc);
     assert_eq!(layout.text, "ａ\u{3000}\u{FFFC}");
     let img = doc.query_selector("#i").unwrap().unwrap();
-    assert_eq!(layout.offset_map.layout_range(img), Some(6..9));
+    assert_eq!(layout.offset_map.layout_range(img), Some((6..9).into()));
 }
 
 #[test]

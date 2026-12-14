@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::fmt::Debug;
-use std::ops::Range;
+use std::range::Range;
 
 use icu_segmenter::GraphemeClusterSegmenter;
 use parley::{
@@ -56,9 +56,11 @@ impl Mask {
     /// The value offset of an offset in the displayed text, where `compose` is the range of
     /// the displayed text that is preedit text. Offsets within the preedit text map to the
     /// place in the value where it will be inserted.
-    fn value_offset(&self, displayed: usize, compose: Option<&Range<usize>>) -> usize {
+    fn value_offset(&self, displayed: usize, compose: Option<Range<usize>>) -> usize {
         let displayed = match compose {
-            Some(compose) if displayed >= compose.end => displayed - compose.len(),
+            Some(compose) if displayed >= compose.end => {
+                displayed - compose.end.saturating_sub(compose.start)
+            }
             Some(compose) if displayed > compose.start => compose.start,
             _ => displayed,
         };
@@ -190,7 +192,10 @@ where
     /// The offset in [`raw_text`](Self::raw_text) of an offset in the displayed text.
     fn value_offset(&self, displayed: usize) -> usize {
         match &self.mask {
-            Some(mask) => mask.value_offset(displayed, self.editor.raw_compose().as_ref()),
+            Some(mask) => mask.value_offset(
+                displayed,
+                self.editor.raw_compose().as_ref().cloned().map(Range::from),
+            ),
             None => displayed,
         }
     }
@@ -198,7 +203,7 @@ where
     /// The selected byte range of [`raw_text`](Self::raw_text), start before end.
     pub fn selection_range(&self) -> Range<usize> {
         let range = self.editor.raw_selection().text_range();
-        self.value_offset(range.start)..self.value_offset(range.end)
+        (self.value_offset(range.start)..self.value_offset(range.end)).into()
     }
 
     /// The byte offset in [`raw_text`](Self::raw_text) where the selection was started.
@@ -356,7 +361,7 @@ where
             return;
         }
         let mut value = std::mem::take(&mut mask.value);
-        value.replace_range(range.clone(), text);
+        value.replace_range(range, text);
         *mask = Mask::new(value);
         let caret = mask.displayed_offset(range.start + text.len());
         self.editor.editor.set_text(&mask.displayed());
@@ -412,7 +417,7 @@ where
 
     /// Insert `text` at the caret, or replace the selection with it.
     pub fn insert_or_replace_selection(&mut self, text: &str) {
-        if !self.edit_masked(text, |_, caret| caret..caret) {
+        if !self.edit_masked(text, |_, caret| (caret..caret).into()) {
             self.plain().insert_or_replace_selection(text);
         }
     }
@@ -424,14 +429,14 @@ where
 
     /// Delete the selection, or the cluster after the caret.
     pub fn delete(&mut self) {
-        if !self.edit_masked("", |mask, caret| caret..mask.next_boundary(caret)) {
+        if !self.edit_masked("", |mask, caret| (caret..mask.next_boundary(caret)).into()) {
             self.plain().delete();
         }
     }
 
     /// Delete the selection, or up to the next word boundary. A masked value is a single word.
     pub fn delete_word(&mut self) {
-        if !self.edit_masked("", |mask, caret| caret..mask.value.len()) {
+        if !self.edit_masked("", |mask, caret| (caret..mask.value.len()).into()) {
             self.plain().delete_word();
         }
     }
@@ -442,7 +447,9 @@ where
     /// goes. Otherwise it deletes a single character of most clusters, such as only the accent
     /// of an accented letter.
     pub fn backdelete(&mut self) {
-        if !self.edit_masked("", |mask, caret| mask.previous_boundary(caret)..caret) {
+        if !self.edit_masked("", |mask, caret| {
+            (mask.previous_boundary(caret)..caret).into()
+        }) {
             self.plain().backdelete();
         }
     }
@@ -450,7 +457,7 @@ where
     /// Delete the selection, or back to the previous word boundary. A masked value is a single
     /// word.
     pub fn backdelete_word(&mut self) {
-        if !self.edit_masked("", |_, caret| 0..caret) {
+        if !self.edit_masked("", |_, caret| (0..caret).into()) {
             self.plain().backdelete_word();
         }
     }
@@ -468,7 +475,7 @@ where
         }
         // Starting to compose replaces the selection, which has to go from the value as well.
         if !self.editor.is_composing() {
-            self.edit_masked("", |_, caret| caret..caret);
+            self.edit_masked("", |_, caret| (caret..caret).into());
         }
         let preedit = Mask::new(text.to_string());
         let cursor = cursor.map(|(start, end)| {
