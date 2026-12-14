@@ -7522,9 +7522,9 @@ dependencies = [
 
 [[package]]
 name = "selectors"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474a2075f58859e8482495e1a2ae9634754ee383ad09a3c4093b8d9a51910fa3"
+checksum = "d6845295259c08120cd6e56c8f4e1ac45b121c9ea348ab7d437dda0cd9917a4a"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -7649,9 +7649,9 @@ dependencies = [
 
 [[package]]
 name = "servo_arc"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f121f129345b5201873a0e253f630413d750b9d799613e2873fb768e592c2a7"
+checksum = "826e62d583cf9fb7bdd724d1ec07db694839b807a20cf343fe3a7fb9b1fdfe82"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -8098,9 +8098,9 @@ dependencies = [
 
 [[package]]
 name = "stylo"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b42955722cdfe8a394830450cb4087403e9e2fa00ec6148f8de599d56499fb3"
+checksum = "202a9a53d71ee689f532dc79e7ebc969a0f33c22718943166c4b552597ba5c78"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -8158,9 +8158,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_atoms"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6047262913f7130dc4d1b726a963afaed5b9514e2794bfff9db55ad41840d453"
+checksum = "e14167e6fe832cf1be1dc9408f577504b13641a1fe68d97954c19a6b10acc055"
 dependencies = [
  "string_cache 0.11.0",
  "string_cache_codegen",
@@ -8168,9 +8168,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_derive"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80c0ca0ba37e60107bd5142c189f4309f0d455cb6e2ac282cbf9a08189be5f48"
+checksum = "6ae03832a90a0f2586bdeb37bc4b0dc00b25f9d42a8c5f3c5cd876e87a02683c"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -8181,9 +8181,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_dom"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8457a72ed85995d37aa3ed39b81b8521e4136813367e71db547ef95f1830916"
+checksum = "6b6e9911337819ad0280ab3dec279da6285dbc0b93fe678cf8a62f9e49a789a7"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -8191,9 +8191,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_malloc_size_of"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f78482ed9795b770ec8e6f87fa4e18f0eceb3a38017ac97733a486085a008c05"
+checksum = "f379452948dfeabd07c23da4fb0f662df382da630f32c7b264c6d15ffd05800c"
 dependencies = [
  "app_units",
  "cssparser",
@@ -8211,9 +8211,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_static_prefs"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd"
+checksum = "c949e988526a38fff0850aebd05c1c047a31a4d1c110ca823d992f7d548f21e0"
 dependencies = [
  "toml",
 ]
@@ -8230,9 +8230,9 @@ dependencies = [
 
 [[package]]
 name = "stylo_traits"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d68758231e2315e2327b515fae960360a7161b54c570066d381ab8b61d3556e4"
+checksum = "4c1d99cc428ef30c6fbd61f1136f2564d47a2c831b4aa956f9e91c006f6b53d7"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -8671,9 +8671,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "to_shmem"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c542ebb3b1d82d6567b3bc827a826d415c5c9565dec5bc985b9879bf2572567c"
+checksum = "58c8deb57caf806ffb69c10e99d99f594babf96942f6480aca04e625e6d9faef"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",

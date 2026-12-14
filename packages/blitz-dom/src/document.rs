@@ -60,7 +60,7 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::selector_parser::ServoElementSnapshot;
+use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
 use style::values::GenericAtomIdent;
 use style::values::computed::UserSelect;
@@ -1905,9 +1905,11 @@ impl BaseDocument {
             if needs_attrs {
                 snapshot.attrs = attrs;
                 snapshot.changed_attrs = changed_attrs;
-                snapshot.class_changed = true;
-                snapshot.id_changed = true;
-                snapshot.other_attributes_changed = true;
+                snapshot.flags.insert(
+                    SnapshotFlags::CLASS_CHANGED
+                        | SnapshotFlags::ID_CHANGED
+                        | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED,
+                );
             } else if let Some(attr) = changed_attr {
                 if !snapshot.changed_attrs.iter().any(|name| name.0 == *attr) {
                     snapshot.changed_attrs.push(GenericAtomIdent(attr.clone()));
@@ -1920,9 +1922,13 @@ impl BaseDocument {
                     state: Some(*self.nodes[node_id].element_state()),
                     attrs,
                     changed_attrs,
-                    class_changed: needs_attrs,
-                    id_changed: needs_attrs,
-                    other_attributes_changed: needs_attrs,
+                    flags: if needs_attrs {
+                        SnapshotFlags::CLASS_CHANGED
+                            | SnapshotFlags::ID_CHANGED
+                            | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED
+                    } else {
+                        SnapshotFlags::empty()
+                    },
                 },
             );
         }
