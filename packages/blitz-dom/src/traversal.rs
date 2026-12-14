@@ -537,7 +537,11 @@ impl BaseDocument {
     }
 
     /// Recursively collect all inline roots from a node's layout_children subtree
-    fn collect_all_inline_roots_in_subtree(&self, node_id: NodeId, result: &mut Vec<NodeId>) {
+    pub(crate) fn collect_all_inline_roots_in_subtree(
+        &self,
+        node_id: NodeId,
+        result: &mut Vec<NodeId>,
+    ) {
         let node = &self.nodes[node_id];
         let layout_children = node.layout_children.borrow();
         let Some(children) = layout_children.as_ref() else {
