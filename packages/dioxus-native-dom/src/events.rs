@@ -3,21 +3,24 @@ use blitz_dom::{
     ScrollLogicalPosition as BlitzScrollLogicalPosition,
 };
 use blitz_traits::events::{
-    BlitzDragEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzScrollEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
+    BlitzAnimationEvent, BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzDataTransferArc,
+    BlitzDragEvent, BlitzInputType, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId,
+    BlitzResizeEvent, BlitzScrollEvent, BlitzSelectEvent, BlitzSelectionDirection,
+    BlitzTransitionEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
     MouseEventButton, PointerKind,
 };
 use blitz_traits::net::Bytes;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
-    DragData, FileData, FocusData, FormData, FormValue, HasDataTransferData, HasDragData,
-    HasFileData, HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData,
-    HasResizeData, HasScrollData, HasTouchData, HasTouchPointData, HasWheelData,
-    HtmlEventConverter, ImageData, KeyboardData, MediaData, MountedData, MountedError,
-    MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData, PointerData,
+    DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
+    HasClipboardData, HasDataTransferData, HasDragData, HasFileData, HasFocusData, HasFormData,
+    HasKeyboardData, HasMouseData, HasPointerData, HasResizeData, HasScrollData, HasSelectionData,
+    HasTouchData, HasTouchPointData, HasTransitionData, HasWheelData, HtmlEventConverter,
+    ImageData, InputType, KeyboardData, MediaData, MountedData, MountedError, MountedResult,
+    MouseData, NativeDataTransfer, NativeFileData, PlatformEventData, PointerData,
     RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
-    ScrollLogicalPosition, ScrollToOptions, SelectionData, ToggleData, TouchData, TouchPoint,
-    TransitionData, VisibleData, WheelData,
+    ScrollLogicalPosition, ScrollToOptions, SelectionData, SelectionDirection, TextSelection,
+    ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -74,18 +77,28 @@ impl HtmlEventConverter for NativeConverter {
         NativeFocusData {}.into()
     }
 
-    fn convert_animation_data(&self, _event: &PlatformEventData) -> AnimationData {
-        unimplemented!("todo: convert_animation_data in dioxus-native. requires support in blitz")
+    fn convert_animation_data(&self, event: &PlatformEventData) -> AnimationData {
+        event
+            .downcast::<NativeAnimationData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
-    fn convert_before_input_data(&self, _event: &PlatformEventData) -> BeforeInputData {
-        unimplemented!(
-            "todo: convert_before_input_data in dioxus-native. requires support in blitz"
-        )
+    fn convert_before_input_data(&self, event: &PlatformEventData) -> BeforeInputData {
+        event
+            .downcast::<NativeBeforeInputData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
-    fn convert_clipboard_data(&self, _event: &PlatformEventData) -> ClipboardData {
-        unimplemented!("todo: convert_clipboard_data in dioxus-native. requires support in blitz")
+    fn convert_clipboard_data(&self, event: &PlatformEventData) -> ClipboardData {
+        event
+            .downcast::<NativeClipboardData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_composition_data(&self, _event: &PlatformEventData) -> CompositionData {
@@ -120,8 +133,12 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeScrollData>().unwrap().clone().into()
     }
 
-    fn convert_selection_data(&self, _event: &PlatformEventData) -> SelectionData {
-        unimplemented!("todo: convert_selection_data in dioxus-native. requires support in blitz")
+    fn convert_selection_data(&self, event: &PlatformEventData) -> SelectionData {
+        event
+            .downcast::<NativeSelectionData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_toggle_data(&self, _event: &PlatformEventData) -> ToggleData {
@@ -132,8 +149,12 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeTouchData>().unwrap().clone().into()
     }
 
-    fn convert_transition_data(&self, _event: &PlatformEventData) -> TransitionData {
-        unimplemented!("todo: convert_transition_data in dioxus-native. requires support in blitz")
+    fn convert_transition_data(&self, event: &PlatformEventData) -> TransitionData {
+        event
+            .downcast::<NativeTransitionData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_wheel_data(&self, event: &PlatformEventData) -> WheelData {
@@ -647,6 +668,24 @@ impl HasFocusData for NativeFocusData {
 }
 
 #[derive(Clone)]
+pub(crate) struct NativeSelectionData(pub(crate) BlitzSelectEvent);
+
+impl HasSelectionData for NativeSelectionData {
+    fn selection(&self) -> Option<TextSelection> {
+        let direction = match self.0.direction {
+            BlitzSelectionDirection::None => SelectionDirection::None,
+            BlitzSelectionDirection::Forward => SelectionDirection::Forward,
+            BlitzSelectionDirection::Backward => SelectionDirection::Backward,
+        };
+        Some(TextSelection::new(self.0.utf16_range.into(), direction))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[derive(Clone)]
 pub struct NativeScrollData(pub(crate) BlitzScrollEvent);
 
 impl NativeScrollData {
@@ -681,6 +720,48 @@ impl HasScrollData for NativeScrollData {
 
     fn client_height(&self) -> i32 {
         self.0.client_height
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeAnimationData(pub(crate) BlitzAnimationEvent);
+
+impl HasAnimationData for NativeAnimationData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+
+    fn animation_name(&self) -> String {
+        self.0.animation_name.clone()
+    }
+
+    fn pseudo_element(&self) -> String {
+        self.0.pseudo_element.clone()
+    }
+
+    fn elapsed_time(&self) -> f32 {
+        self.0.elapsed_time
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeTransitionData(pub(crate) BlitzTransitionEvent);
+
+impl HasTransitionData for NativeTransitionData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+
+    fn property_name(&self) -> String {
+        self.0.property_name.clone()
+    }
+
+    fn pseudo_element(&self) -> String {
+        self.0.pseudo_element.clone()
+    }
+
+    fn elapsed_time(&self) -> f32 {
+        self.0.elapsed_time
     }
 }
 
@@ -876,38 +957,43 @@ impl NativeFileData for BlitzNativeFileData {
     }
 }
 
-impl NativeDataTransfer for NativeDragData {
+#[derive(Clone)]
+struct NativeTransfer {
+    store: BlitzDataTransferArc,
+}
+
+impl NativeDataTransfer for NativeTransfer {
     fn get_data(&self, format: &str) -> Option<String> {
-        self.0.data_transfer().get_data(format)
+        self.store.borrow().get_data(format)
     }
 
     fn set_data(&self, format: &str, data: &str) -> Result<(), String> {
-        self.0.data_transfer_mut().set_data(format, data)
+        self.store.borrow_mut().set_data(format, data)
     }
 
     fn clear_data(&self, format: Option<&str>) -> Result<(), String> {
-        self.0.data_transfer_mut().clear_data(format)
+        self.store.borrow_mut().clear_data(format)
     }
 
     fn effect_allowed(&self) -> String {
-        self.0.data_transfer().effect_allowed_str().to_string()
+        self.store.borrow().effect_allowed_str().to_string()
     }
 
     fn set_effect_allowed(&self, effect: &str) {
-        self.0.data_transfer_mut().set_effect_allowed_str(effect);
+        self.store.borrow_mut().set_effect_allowed_str(effect);
     }
 
     fn drop_effect(&self) -> String {
-        self.0.data_transfer().drop_effect().as_str().to_string()
+        self.store.borrow().drop_effect().as_str().to_string()
     }
 
     fn set_drop_effect(&self, effect: &str) {
-        self.0.data_transfer_mut().set_drop_effect_str(effect);
+        self.store.borrow_mut().set_drop_effect_str(effect);
     }
 
     fn files(&self) -> Vec<FileData> {
-        self.0
-            .data_transfer()
+        self.store
+            .borrow()
             .files()
             .map(|path| FileData::new(BlitzNativeFileData(path.to_path_buf())))
             .collect()
@@ -916,13 +1002,40 @@ impl NativeDataTransfer for NativeDragData {
 
 impl HasFileData for NativeDragData {
     fn files(&self) -> Vec<FileData> {
-        NativeDataTransfer::files(self)
+        self.data_transfer().files()
     }
 }
 
 impl HasDataTransferData for NativeDragData {
     fn data_transfer(&self) -> DataTransfer {
-        DataTransfer::new(self.clone())
+        DataTransfer::new(NativeTransfer {
+            store: self.0.data_transfer.clone(),
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeClipboardData {
+    pub(crate) event: BlitzClipboardEvent,
+}
+
+impl HasFileData for NativeClipboardData {
+    fn files(&self) -> Vec<FileData> {
+        self.data_transfer().files()
+    }
+}
+
+impl HasDataTransferData for NativeClipboardData {
+    fn data_transfer(&self) -> DataTransfer {
+        DataTransfer::new(NativeTransfer {
+            store: self.event.clipboard_data.clone(),
+        })
+    }
+}
+
+impl HasClipboardData for NativeClipboardData {
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
@@ -969,6 +1082,49 @@ impl PointerInteraction for NativeDragData {
 }
 
 impl HasMouseData for NativeDragData {
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeBeforeInputData {
+    pub event: BlitzBeforeInputEvent,
+    pub value: String,
+}
+
+impl HasBeforeInputData for NativeBeforeInputData {
+    fn input_type(&self) -> InputType {
+        match self.event.input_type {
+            BlitzInputType::InsertText => InputType::InsertText,
+            BlitzInputType::InsertLineBreak => InputType::InsertLineBreak,
+            BlitzInputType::InsertParagraph => InputType::InsertParagraph,
+            BlitzInputType::InsertFromPaste => InputType::InsertFromPaste,
+            BlitzInputType::InsertCompositionText => InputType::InsertCompositionText,
+            BlitzInputType::DeleteWordBackward => InputType::DeleteWordBackward,
+            BlitzInputType::DeleteWordForward => InputType::DeleteWordForward,
+            BlitzInputType::DeleteSoftLineBackward => InputType::DeleteSoftLineBackward,
+            BlitzInputType::DeleteSoftLineForward => InputType::DeleteSoftLineForward,
+            BlitzInputType::DeleteHardLineBackward => InputType::DeleteHardLineBackward,
+            BlitzInputType::DeleteHardLineForward => InputType::DeleteHardLineForward,
+            BlitzInputType::DeleteByCut => InputType::DeleteByCut,
+            BlitzInputType::DeleteContentBackward => InputType::DeleteContentBackward,
+            BlitzInputType::DeleteContentForward => InputType::DeleteContentForward,
+        }
+    }
+
+    fn data(&self) -> Option<String> {
+        self.event.data.as_deref().map(str::to_owned)
+    }
+
+    fn is_composing(&self) -> bool {
+        self.event.is_composing
+    }
+
+    fn value(&self) -> String {
+        self.value.clone()
+    }
+
     fn as_any(&self) -> &dyn Any {
         self as &dyn Any
     }

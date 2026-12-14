@@ -11,7 +11,7 @@ fn includes_aria_label_as_label() -> TestResult<()> {
         r#"<html><div role="button" aria-label="A node"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -36,7 +36,7 @@ fn includes_aria_labelledby_as_labelled_by_for_one_node() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -67,7 +67,7 @@ fn includes_aria_labelledby_as_labelled_by_for_two_nodes() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -109,7 +109,7 @@ fn ignores_labelledby_element_which_does_not_correspond_to_element_in_the_dom() 
         r#"<html><div role="button" aria-labelledby="nonexistent-element"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -136,7 +136,7 @@ fn uses_text_of_aria_labelledby_targets_as_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -161,7 +161,7 @@ fn aria_labelledby_takes_precedence_over_aria_label_and_content() -> TestResult<
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -192,7 +192,7 @@ fn includes_self_reference_and_nested_text_in_aria_labelledby() -> TestResult<()
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -228,7 +228,7 @@ fn uses_aria_label_of_aria_labelledby_target() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -254,7 +254,7 @@ fn uses_hidden_aria_labelledby_targets_for_label_without_referencing_them() -> T
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -280,7 +280,7 @@ fn falls_back_to_aria_label_when_aria_labelledby_targets_have_no_text() -> TestR
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 

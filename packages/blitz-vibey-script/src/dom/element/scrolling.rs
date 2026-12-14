@@ -143,7 +143,7 @@ pub(super) fn set_scroll_top(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(node_id, current.x, value, ScrollBehavior::Auto);
     Ok(JsValue::undefined())
@@ -158,7 +158,7 @@ pub(super) fn set_scroll_left(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(node_id, value, current.y, ScrollBehavior::Auto);
     Ok(JsValue::undefined())
@@ -173,7 +173,7 @@ pub(super) fn scroll_to_method(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(
         node_id,
@@ -193,7 +193,7 @@ pub(super) fn scroll_by_method(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     doc.scroll_by(
         node_id,
         parsed.left.unwrap_or(0.0),
@@ -262,7 +262,7 @@ pub(super) fn scroll_into_view(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     doc.scroll_into_view(node_id, behavior, block, inline);
     Ok(JsValue::undefined())
 }

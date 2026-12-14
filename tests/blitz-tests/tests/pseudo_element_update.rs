@@ -11,7 +11,9 @@ use blitz_dom::CopyStyleGetters;
 use blitz_dom::DocumentConfig;
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use std::sync::Arc;
+use std::time::Duration;
 
 const HTML: &str = r#"<!DOCTYPE html>
 <html><head><style>
@@ -42,12 +44,14 @@ fn after_pseudo_styles_after_hover(incremental: bool) -> (f32, f32) {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     // Hover over the .arrow element and run the transition to completion
     doc.set_hover_to(50.0, 50.0);
     for i in 0..=10 {
-        doc.resolve(i as f64 * 0.05);
+        doc.resolve_frame(Timestamp::from_duration(Duration::from_secs_f64(
+            i as f64 * 0.05,
+        )));
     }
 
     let arrow_id = doc.query_selector(".arrow").unwrap().unwrap();

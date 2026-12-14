@@ -187,16 +187,14 @@ fn radial_gradient(
                     ShapeExtent::ClosestSide => width_px
                         .min(rect.width() - width_px)
                         .min(height_px.min(rect.height() - height_px)),
-                    ShapeExtent::FarthestCorner => {
-                        (width_px.max(rect.width() - width_px)
-                            + height_px.max(rect.height() - height_px))
-                            * 0.5_f64.sqrt()
-                    }
-                    ShapeExtent::ClosestCorner => {
-                        (width_px.min(rect.width() - width_px)
-                            + height_px.min(rect.height() - height_px))
-                            * 0.5_f64.sqrt()
-                    }
+                    ShapeExtent::FarthestCorner => width_px
+                        .abs()
+                        .max((rect.width() - width_px).abs())
+                        .hypot(height_px.abs().max((rect.height() - height_px).abs())),
+                    ShapeExtent::ClosestCorner => width_px
+                        .abs()
+                        .min((rect.width() - width_px).abs())
+                        .hypot(height_px.abs().min((rect.height() - height_px).abs())),
                     _ => 0.0,
                 },
                 GenericCircle::Radius(radius) => radius.0.px() as f64,

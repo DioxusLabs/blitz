@@ -352,7 +352,7 @@ impl BlitzDataTransfer {
 
     pub fn set_data(&mut self, format: &str, data: &str) -> Result<(), String> {
         if self.mode != BlitzDragDataStoreMode::ReadWrite {
-            return Err("setData is only allowed during dragstart".into());
+            return Err("setData requires a writable data store".into());
         }
         self.set_data_unchecked(&normalize_format(format), data.to_string());
         Ok(())
@@ -360,7 +360,7 @@ impl BlitzDataTransfer {
 
     pub fn clear_data(&mut self, format: Option<&str>) -> Result<(), String> {
         if self.mode != BlitzDragDataStoreMode::ReadWrite {
-            return Err("clearData is only allowed during dragstart".into());
+            return Err("clearData requires a writable data store".into());
         }
 
         // Files are kept

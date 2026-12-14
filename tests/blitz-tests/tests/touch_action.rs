@@ -7,11 +7,13 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, Viewport},
+    time::Timestamp,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 fn doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
@@ -22,7 +24,7 @@ fn doc(html: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -54,12 +56,21 @@ fn finger_event(x: f32, y: f32) -> BlitzPointerEvent {
 /// delta is not applied), and the following moves produce the actual scroll delta.
 fn pan(doc: &mut HtmlDocument, dx: f32, dy: f32) -> (f64, f64) {
     let (x0, y0) = (100.0f32, 100.0f32);
-    doc.handle_ui_event(UiEvent::PointerDown(finger_event(x0, y0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(finger_event(
+        x0, y0,
+    ))));
     // Cross the 2px threshold to begin panning (this move applies no scroll delta).
-    doc.handle_ui_event(UiEvent::PointerMove(finger_event(x0 + dx, y0 + dy)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger_event(
+        x0 + dx,
+        y0 + dy,
+    ))));
     // Move back to the origin, producing a scroll delta of (dx, dy).
-    doc.handle_ui_event(UiEvent::PointerMove(finger_event(x0, y0)));
-    doc.handle_ui_event(UiEvent::PointerUp(finger_event(x0, y0)));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(finger_event(
+        x0, y0,
+    ))));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(finger_event(
+        x0, y0,
+    ))));
 
     let scroller = doc.query_selector("#scroller").unwrap().expect("#scroller");
     let offset = doc.get_node(scroller).unwrap().scroll_offset();
@@ -74,6 +85,40 @@ fn scroller_doc(touch_action: &str) -> HtmlDocument {
             </div>
         </body></html>"#
     ))
+}
+
+#[test]
+fn fling_uses_input_time_then_advances_only_with_frame_time() {
+    let mut doc = scroller_doc("auto");
+    let at = |ms| Timestamp::ZERO + Duration::from_millis(ms);
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::PointerDown(finger_event(100.0, 100.0)),
+        at(0),
+    ));
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::PointerMove(finger_event(100.0, 90.0)),
+        at(10),
+    ));
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::PointerMove(finger_event(100.0, 70.0)),
+        at(20),
+    ));
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::PointerUp(finger_event(100.0, 70.0)),
+        at(30),
+    ));
+
+    let scroller = doc.query_selector("#scroller").unwrap().unwrap();
+    let offset = |doc: &HtmlDocument| doc.get_node(scroller).unwrap().scroll_offset().y;
+    let after_pan = offset(&doc);
+    assert!(after_pan > 0.0);
+    doc.resolve_at_frame_time();
+    assert_eq!(offset(&doc), after_pan);
+    doc.resolve_frame(at(46));
+    let after_fling = offset(&doc);
+    assert!(after_fling > after_pan);
+    doc.resolve_at_frame_time();
+    assert_eq!(offset(&doc), after_fling);
 }
 
 #[test]

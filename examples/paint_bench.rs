@@ -102,12 +102,12 @@ async fn main() {
 
     // Wait for assets
     loop {
-        document.resolve(0.0);
+        document.resolve_at_time_origin();
         if net.is_empty() {
             break;
         }
     }
-    document.as_mut().resolve(0.0);
+    document.as_mut().resolve_at_time_origin();
 
     println!(
         "Loaded {url_string} at {width}x{height}@{scale}x; running {iters} paint iterations ({backend} backend)"
@@ -147,7 +147,7 @@ async fn main() {
                     paint_scene(
                         &mut painter,
                         document.as_mut(),
-                        scale,
+                        1.0,
                         render_width,
                         render_height,
                         0,
@@ -191,7 +191,7 @@ async fn main() {
                         paint_scene(
                             painter,
                             document.as_mut(),
-                            scale,
+                            1.0,
                             render_width,
                             render_height,
                             0,
@@ -271,7 +271,7 @@ async fn main() {
                 paint_scene(
                     &mut painter,
                     document.as_mut(),
-                    scale,
+                    1.0,
                     render_width,
                     render_height,
                     0,
