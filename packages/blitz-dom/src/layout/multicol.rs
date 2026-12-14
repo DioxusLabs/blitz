@@ -18,6 +18,8 @@ use taffy::{
     compute_block_layout, prelude::*,
 };
 
+use crate::node::DetailedMulticolInfo;
+
 /// The style properties of a multi-column container
 pub(crate) trait MulticolContainerStyle: BlockContainerStyle {
     /// The `column-count` property (`None` for `auto`)
@@ -40,6 +42,9 @@ pub(crate) trait LayoutMulticolContainer: LayoutBlockContainer {
 
     /// Get a node's unrounded layout (as last set by `set_unrounded_layout`)
     fn get_unrounded_layout(&self, node_id: NodeId) -> Layout;
+
+    /// Store the computed multi-column geometry for paint-time consumers (`column-rule`)
+    fn set_detailed_multicol_info(&mut self, node_id: NodeId, info: DetailedMulticolInfo);
 }
 
 /// The strip position at which each column starts, given the block-axis extent of each in-flow
@@ -248,6 +253,14 @@ pub(crate) fn compute_multicol_layout(
         }
     };
     shift_into_columns(tree, node_id, &mut output, column_offset);
+    tree.set_detailed_multicol_info(
+        node_id,
+        DetailedMulticolInfo {
+            column_count: starts.len() as u32,
+            column_width,
+            column_gap: gap,
+        },
+    );
 
     // Approximate the scrollable overflow by growing the strip's inline extent to cover all
     // of the columns and shrinking its block extent by the amount that the content got shorter.
@@ -315,7 +328,7 @@ fn intrinsic_content_width(
 
 /// The used column count and column width of a multi-column container
 /// <https://drafts.csswg.org/css-multicol/#pseudo-algorithm>
-pub fn used_columns(
+fn used_columns(
     content_width: f32,
     gap: f32,
     column_count: Option<usize>,

@@ -124,16 +124,57 @@ pub struct ElementData {
     pub before: Option<NodeId>,
     pub after: Option<NodeId>,
 
-    /// Detailed layout information from the most recent layout (currently
-    /// grid track sizing information for grid containers only). Used by
-    /// devtools grid inspection and out-of-flow grid-area positioning.
-    pub detailed_layout_info: taffy::DetailedLayoutInfo<Atom>,
+    /// Detailed layout information from the most recent layout (grid track
+    /// sizing or multi-column geometry). Used by devtools inspection,
+    /// out-of-flow grid-area positioning, and `column-rule` painting.
+    pub detailed_layout_info: DetailedLayoutInfo,
 
     // Taffy layout data:
     pub display_constructed_as: StyloDisplay,
     /// Layout output state (`None` until layout first writes to this node).
     pub layout_data: Option<Box<LayoutData>>,
     pub transform: Option<Box<Affine>>,
+}
+
+/// Detailed layout information stored on an element from its most recent layout pass.
+#[derive(Debug, Clone, Default)]
+pub enum DetailedLayoutInfo {
+    /// No detailed layout info stored.
+    #[default]
+    None,
+    /// Grid or grid-lanes track sizing info from Taffy.
+    Taffy(taffy::DetailedLayoutInfo<Atom>),
+    /// Multi-column geometry from `compute_multicol_layout`.
+    Multicol(DetailedMulticolInfo),
+}
+
+impl DetailedLayoutInfo {
+    /// Return the underlying Taffy `DetailedLayoutInfo` (or `&taffy::DetailedLayoutInfo::None`).
+    pub fn as_taffy(&self) -> &taffy::DetailedLayoutInfo<Atom> {
+        match self {
+            Self::Taffy(info) => info,
+            Self::None | Self::Multicol(_) => &taffy::DetailedLayoutInfo::None,
+        }
+    }
+
+    /// Return the multi-column layout info if this element was laid out as a multicol container.
+    pub fn multicol(&self) -> Option<DetailedMulticolInfo> {
+        match self {
+            Self::Multicol(info) => Some(*info),
+            _ => None,
+        }
+    }
+}
+
+/// Multi-column geometry recorded during layout for painting `column-rule`.
+#[derive(Debug, Clone, Copy)]
+pub struct DetailedMulticolInfo {
+    /// Number of populated columns (including overflow columns).
+    pub column_count: u32,
+    /// Used width of each column in CSS pixels.
+    pub column_width: f32,
+    /// Used gap between columns in CSS pixels.
+    pub column_gap: f32,
 }
 
 /// Taffy layout output state (cache, layouts, scroll offset and overflow).
@@ -343,7 +384,7 @@ impl Clone for ElementData {
             may_have_animations: AtomicBool::new(false),
             before: None,
             after: None,
-            detailed_layout_info: taffy::DetailedLayoutInfo::None,
+            detailed_layout_info: DetailedLayoutInfo::None,
             display_constructed_as: StyloDisplay::Block,
             layout_data: None,
             transform: None,
@@ -458,7 +499,7 @@ impl ElementData {
             may_have_animations: AtomicBool::new(false),
             before: None,
             after: None,
-            detailed_layout_info: taffy::DetailedLayoutInfo::None,
+            detailed_layout_info: DetailedLayoutInfo::None,
             display_constructed_as: StyloDisplay::Block,
             layout_data: None,
             transform: None,
