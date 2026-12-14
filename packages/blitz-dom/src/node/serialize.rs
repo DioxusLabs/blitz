@@ -1,6 +1,6 @@
 //! Serialization of nodes to HTML, and of inline `<svg>` subtrees to SVG source for usvg.
 
-use crate::{ExpandedName, nsname};
+use crate::nsname;
 use html_escape::{encode_quoted_attribute_to_string, encode_text_to_string};
 use markup5ever::{Namespace, QualName, local_name, ns};
 use style_traits::values::ToCss;
@@ -44,19 +44,12 @@ const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
 /// Writes an attribute's serialized name, per the HTML fragment serialization algorithm
 fn write_attr_name(name: &QualName, writer: &mut String) {
-    match name.expanded() {
-        nsname!(xmlns:"xmlns")
-        | ExpandedName {
-            ns: &ns!() | &ns!(html),
-            ..
-        } => {}
-        ExpandedName { ns: &ns!(xml), .. } => writer.push_str("xml:"),
-        ExpandedName {
-            ns: &ns!(xmlns), ..
-        } => writer.push_str("xmlns:"),
-        ExpandedName {
-            ns: &ns!(xlink), ..
-        } => writer.push_str("xlink:"),
+    match name.ns {
+        ns!() | ns!(html) => {}
+        ns!(xml) => writer.push_str("xml:"),
+        ns!(xmlns) if name.local.as_str() == "xmlns" => {}
+        ns!(xmlns) => writer.push_str("xmlns:"),
+        ns!(xlink) => writer.push_str("xlink:"),
         _ => {
             if let Some(prefix) = &name.prefix {
                 writer.push_str(prefix);
@@ -206,16 +199,17 @@ impl Node {
                     .and_then(|id| self.tree()[id].data.downcast_element())
                     .is_some_and(|el| {
                         // Documents are parsed with scripting disabled, so `<noscript>` is not raw text
-                        matches!(
-                            el.name.expanded(),
-                            nsname!(html:"style")
-                                | nsname!(html:"script")
-                                | nsname!(html:"xmp")
-                                | nsname!(html:"iframe")
-                                | nsname!(html:"noembed")
-                                | nsname!(html:"noframes")
-                                | nsname!(html:"plaintext")
-                        )
+                        el.name.ns == ns!(html)
+                            && matches!(
+                                el.name.local.as_ref(),
+                                "style"
+                                    | "script"
+                                    | "xmp"
+                                    | "iframe"
+                                    | "noembed"
+                                    | "noframes"
+                                    | "plaintext"
+                            )
                     });
                 if in_raw_text_element {
                     writer.push_str(data.content.as_str());

@@ -20,14 +20,7 @@ use style::values::specified::{
 };
 
 use crate::node::{ElementData, Node};
-use crate::nsname;
-
-/// Whether the local name `$tag` is one of the listed names.
-macro_rules! matches_tag {
-    ($tag:expr, $($name:tt)|+) => {
-        matches!(*$tag, $(local_name!($name))|+)
-    };
-}
+use crate::{matches_tag, nsname};
 
 /// One declaration per listed longhand, each set to `value`.
 macro_rules! apply_to_all {

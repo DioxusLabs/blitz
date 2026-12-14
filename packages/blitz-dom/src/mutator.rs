@@ -1258,12 +1258,7 @@ impl<'doc> DocumentMutator<'doc> {
                 _ if has_custom_widget => {}
                 "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
                 "img" => self.eager_op_queue.push(SpecialOp::LoadImage(node_id)),
-                _ if cfg!(feature = "svg")
-                    && matches!(
-                        element.name.expanded(),
-                        nsname!(svg:"image") | nsname!(svg:"feImage")
-                    ) =>
-                {
+                "image" | "feImage" if cfg!(feature = "svg") && element.name.ns == ns!(svg) => {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
                 }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),

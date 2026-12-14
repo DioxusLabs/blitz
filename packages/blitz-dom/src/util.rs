@@ -320,3 +320,11 @@ macro_rules! nsname {
         }
     };
 }
+
+/// Whether the referenced local name is one of the listed names.
+#[macro_export]
+macro_rules! matches_tag {
+    ($tag:expr, $($name:tt)|+) => {
+        ::core::matches!(*$tag, $($crate::local_name!($name))|+)
+    };
+}
