@@ -9,6 +9,7 @@ use blitz_traits::{
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
+use std::range::Range;
 
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
@@ -89,8 +90,8 @@ impl TextInputData {
         let start_utf16 = text[..start].encode_utf16().count();
         let end_utf16 = start_utf16 + text[start..end].encode_utf16().count();
         Some(BlitzSelectEvent {
-            utf8_range: start..end,
-            utf16_range: start_utf16..end_utf16,
+            utf8_range: Range::from(start..end),
+            utf16_range: Range::from(start_utf16..end_utf16),
             direction,
         })
     }

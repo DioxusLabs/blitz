@@ -1,7 +1,7 @@
 //! Mapping between offsets in source text nodes and offsets in the text of an inline
 //! formatting context.
 
-use std::ops::Range;
+use std::range::Range;
 
 /// Which side of a position to prefer when several source positions map to the same layout offset
 /// (e.g. at the boundary between two text nodes, or at a collapsed white space run).
@@ -173,7 +173,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
     /// [`FloatedBox::index`](parley::FloatedBox::index) for its layout anchor.
     pub fn layout_range(&self, node: Id) -> Option<Range<usize>> {
         let units = &self.units[self.node_units(node)?];
-        Some(units.first()?.layout()..units.last()?.layout())
+        Some(Range::from(units.first()?.layout()..units.last()?.layout()))
     }
 
     /// Whether the character `c` at `layout` is a space that a collapsible white space run
@@ -197,7 +197,9 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
             .binary_search_by_key(&node, |&index| self.nodes[index as usize].0)
             .ok()?;
         let index = self.by_id[index] as usize;
-        Some(self.nodes[index].1 as usize..self.node_end(index))
+        Some(Range::from(
+            self.nodes[index].1 as usize..self.node_end(index),
+        ))
     }
 
     fn node_end(&self, node: usize) -> usize {
@@ -313,7 +315,7 @@ mod tests {
         assert_eq!(map.layout_offset(1, 5), None);
         assert_eq!(map.layout_offset(2, 1), Some(4));
         assert_eq!(map.layout_offset(3, 0), None);
-        assert_eq!(map.layout_range(2), Some(3..4));
+        assert_eq!(map.layout_range(2), Some(Range::from(3..4)));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
 use keyboard_types::{Key, Modifiers, NamedKey};
 use markup5ever::{LocalName, Namespace, QualName};
-use std::ops::Range;
+use std::range::Range;
 
 #[cfg(target_os = "macos")]
 const ACTION: Modifiers = Modifiers::META;
@@ -142,22 +142,31 @@ fn password_ime_preedit_is_masked_and_kept_out_of_the_value() {
     };
 
     harness.dispatch_recorded([preedit("仮名", (3, 6))]);
-    assert_eq!(state(&harness), ("ab".into(), "••••".into(), 1..1));
+    assert_eq!(
+        state(&harness),
+        ("ab".into(), "••••".into(), Range::from(1..1))
+    );
 
     // Cancelling leaves the value as it was.
     harness.dispatch_recorded([UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Disabled))]);
-    assert_eq!(state(&harness), ("ab".into(), "••".into(), 1..1));
+    assert_eq!(
+        state(&harness),
+        ("ab".into(), "••".into(), Range::from(1..1))
+    );
 
     harness.dispatch_recorded([
         preedit("仮", (3, 3)),
         UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Commit("漢".into()))),
     ]);
-    assert_eq!(state(&harness), ("a漢b".into(), "•••".into(), 4..4));
+    assert_eq!(
+        state(&harness),
+        ("a漢b".into(), "•••".into(), Range::from(4..4))
+    );
 
     // Starting to compose replaces the selection, in the value too.
     harness.dispatch_recorded(shortcut("a"));
     harness.dispatch_recorded([preedit("仮", (3, 3))]);
-    assert_eq!(state(&harness), ("".into(), "•".into(), 0..0));
+    assert_eq!(state(&harness), ("".into(), "•".into(), Range::from(0..0)));
 }
 
 #[test]
@@ -198,13 +207,13 @@ fn password_is_a_single_word() {
         driver.move_left();
         driver.move_word_left();
     });
-    assert_eq!(state(&harness).2, 0..0);
+    assert_eq!(state(&harness).2, Range::from(0..0));
 
     harness.base_mut().with_text_input(input, |mut driver| {
         driver.move_right();
         driver.select_word_right();
     });
-    assert_eq!(state(&harness).2, 1..11);
+    assert_eq!(state(&harness).2, Range::from(1..11));
 
     harness.base_mut().with_text_input(input, |mut driver| {
         driver.move_to_text_end();
@@ -223,7 +232,10 @@ fn password_edited_through_the_document_stays_masked() {
         driver.select_byte_range(1, 5);
         driver.insert_or_replace_selection("🔑");
     });
-    assert_eq!(state(&harness), ("s🔑t".into(), "•••".into(), 5..5));
+    assert_eq!(
+        state(&harness),
+        ("s🔑t".into(), "•••".into(), Range::from(5..5))
+    );
 
     harness.dispatch_recorded([key_down(Key::Character("!".into()), Modifiers::empty())]);
     assert_eq!(
@@ -238,7 +250,7 @@ fn password_cannot_be_copied_or_cut() {
     let input = harness.focused().unwrap();
 
     harness.dispatch_recorded(shortcut("a"));
-    assert_eq!(state(&harness).2, 0..6);
+    assert_eq!(state(&harness).2, Range::from(0..6));
     let mut selected_text = Some(String::new());
     harness.base_mut().with_text_input(input, |driver| {
         selected_text = driver.editor().selected_text().map(str::to_owned);
@@ -265,19 +277,28 @@ fn changing_type_keeps_value_and_selection() {
     harness
         .base_mut()
         .with_text_input(input, |mut driver| driver.select_byte_range(1, 6));
-    assert_eq!(state(&harness), ("a🔑bc".into(), "••••".into(), 1..6));
+    assert_eq!(
+        state(&harness),
+        ("a🔑bc".into(), "••••".into(), Range::from(1..6))
+    );
 
     {
         let mut doc = harness.base_mut();
         doc.mutate().set_attribute(input, type_attr.clone(), "text");
         doc.resolve_frame(Timestamp::ZERO);
     }
-    assert_eq!(state(&harness), ("a🔑bc".into(), "a🔑bc".into(), 1..6));
+    assert_eq!(
+        state(&harness),
+        ("a🔑bc".into(), "a🔑bc".into(), Range::from(1..6))
+    );
 
     {
         let mut doc = harness.base_mut();
         doc.mutate().set_attribute(input, type_attr, "password");
         doc.resolve_frame(Timestamp::ZERO);
     }
-    assert_eq!(state(&harness), ("a🔑bc".into(), "••••".into(), 1..6));
+    assert_eq!(
+        state(&harness),
+        ("a🔑bc".into(), "••••".into(), Range::from(1..6))
+    );
 }

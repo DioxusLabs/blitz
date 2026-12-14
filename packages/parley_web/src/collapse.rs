@@ -4,7 +4,7 @@
 //! final collapsed text and style runs are fed directly to Parley's `StyleRunBuilder` without
 //! Parley rescanning the text.
 
-use std::ops::Range;
+use std::range::Range;
 
 use parley::{
     Brush, CollapsedSpace, InlineBox, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
@@ -172,8 +172,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
         white_space: WhiteSpace,
     ) {
         let generated = TextChange {
-            source: 0..0,
-            text: 0..text.len(),
+            source: Range::from(0..0),
+            text: Range::from(0..text.len()),
         };
         self.push_text(runs, style, node, "", text, &[generated], white_space);
     }
@@ -248,7 +248,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                 style,
                 text,
                 changes,
-                0..text.len(),
+                Range::from(0..text.len()),
                 UnitKind::Identity,
             );
             return;
@@ -270,7 +270,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    pos..pos + c.len_utf8(),
+                    Range::from(pos..pos + c.len_utf8()),
                     UnitKind::Identity,
                 );
                 pos += c.len_utf8();
@@ -292,7 +292,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    pos..pos + len,
+                    Range::from(pos..pos + len),
                     UnitKind::CollapsibleText,
                 );
                 pos += len;

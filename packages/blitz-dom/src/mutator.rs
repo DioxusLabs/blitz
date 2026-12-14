@@ -6,7 +6,8 @@ use blitz_traits::node_id::NodeId;
 use markup5ever::{LocalName, ns};
 use std::collections::HashSet;
 use std::mem;
-use std::ops::{Deref, DerefMut, Range};
+use std::ops::{Deref, DerefMut};
+use std::range::Range;
 
 use crate::layout::damage::ALL_DAMAGE;
 use crate::net::{ResourceHandler, StylesheetHandler};
@@ -652,7 +653,7 @@ impl DocumentMutator<'_> {
             let index = parent.index_of_child(node_id).unwrap_or(0);
             parent.children.retain(|id| *id != node_id);
             if node_is_in_document {
-                self.restyle_for_child_list_change(parent_id, index..index);
+                self.restyle_for_child_list_change(parent_id, Range::from(index..index));
                 devtools!(
                     self,
                     MutationRecord::NodeRemoved(NodeRemoved { parent_id, node_id })
@@ -688,7 +689,7 @@ impl DocumentMutator<'_> {
             parent.children.retain(|id| *id != node_id);
 
             if parent_is_in_doc {
-                self.restyle_for_child_list_change(parent_id, index..index);
+                self.restyle_for_child_list_change(parent_id, Range::from(index..index));
                 devtools!(
                     self,
                     MutationRecord::NodeRemoved(NodeRemoved { parent_id, node_id })
@@ -708,7 +709,7 @@ impl DocumentMutator<'_> {
         self.mutations_occurred |= parent_is_in_doc && !children.is_empty();
 
         if parent_is_in_doc {
-            self.restyle_for_child_list_change(node_id, 0..0);
+            self.restyle_for_child_list_change(node_id, Range::from(0..0));
         }
 
         for child_id in children {
@@ -931,7 +932,7 @@ impl DocumentMutator<'_> {
             old_parent.children.retain(|id| *id != child_id);
 
             if child_was_in_doc {
-                self.restyle_for_child_list_change(old_parent_id, index..index);
+                self.restyle_for_child_list_change(old_parent_id, Range::from(index..index));
                 devtools!(
                     self,
                     MutationRecord::NodeRemoved(NodeRemoved {
@@ -949,7 +950,10 @@ impl DocumentMutator<'_> {
         let index = insert_children_fn(new_parent, child_ids);
 
         if new_parent_is_in_document {
-            self.restyle_for_child_list_change(parent_id, index..index + child_ids.len());
+            self.restyle_for_child_list_change(
+                parent_id,
+                Range::from(index..index + child_ids.len()),
+            );
         }
 
         for child_id in child_ids.iter().copied() {
