@@ -13,17 +13,22 @@
 //! to a text node's content and reports where the output's length differs from its source as
 //! [`TextChange`]s.
 //!
+//! [`TextEditor`] is the editor of a form control: it wraps Parley's `PlainEditor` so that the
+//! text and selection it reports are those of the field's value.
+//!
 //! Text nodes are identified by a generic `Id`, so this works with any document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
 
 mod builder;
 mod collapse;
+mod editor;
 mod offset_map;
 mod text_transform;
 
 pub use builder::{InlineBuilder, InlineBuilderScratch};
 pub use collapse::TextChange;
+pub use editor::{TextEditor, TextEditorDriver};
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_transform::{
     CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,
