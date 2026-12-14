@@ -890,15 +890,19 @@ impl ElementData {
     }
 
     pub fn is_submit_button(&self) -> bool {
-        if self.name.local != local_name!("button") {
-            return false;
+        match self.name.local {
+            local_name!("button") => match self.attr(local_name!("type")) {
+                Some(ty) => ty == "submit",
+                None => {
+                    !self.has_attr(LocalName::from("command"))
+                        && !self.has_attr(LocalName::from("commandfor"))
+                }
+            },
+            local_name!("input") => self.attr(local_name!("type")).is_some_and(|ty| {
+                ty.eq_ignore_ascii_case("submit") || ty.eq_ignore_ascii_case("image")
+            }),
+            _ => false,
         }
-        let type_attr = self.attr(local_name!("type"));
-        let is_submit = type_attr == Some("submit");
-        let is_auto_submit = type_attr.is_none()
-            && self.attr(LocalName::from("command")).is_none()
-            && self.attr(LocalName::from("commandfor")).is_none();
-        is_submit || is_auto_submit
     }
 }
 

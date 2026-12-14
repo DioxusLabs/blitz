@@ -370,18 +370,8 @@ fn get_submitter_attr(
 ) -> Option<&str> {
     doc.get_node(submitter_id)
         .and_then(|node| node.element_data())
-        .and_then(|element_data| {
-            if element_data.is_submit_button()
-                || (element_data.name.local == local_name!("input")
-                    && element_data.attr(local_name!("type")).is_some_and(|ty| {
-                        ty.eq_ignore_ascii_case("submit") || ty.eq_ignore_ascii_case("image")
-                    }))
-            {
-                element_data.attr(local_name)
-            } else {
-                None
-            }
-        })
+        .filter(|element_data| element_data.is_submit_button())
+        .and_then(|element_data| element_data.attr(local_name))
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
