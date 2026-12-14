@@ -369,16 +369,17 @@ fn keydown_does_not_edit_text_or_selection_while_composing() {
     use keyboard_types::{Key, Modifiers, NamedKey};
 
     let mut harness = input_harness();
-    harness.type_text("ab");
+    harness.type_text("abc");
+    harness.press(Key::Named(NamedKey::ArrowLeft));
     harness.ime(preedit("ㅎ"));
-    harness.press(Key::Named(NamedKey::Backspace));
+    harness.press(Key::Named(NamedKey::Delete));
     harness.ime(preedit(""));
     harness.press_with(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
-    harness.press(Key::Named(NamedKey::Backspace));
-    assert_value(&harness, "ab");
+    harness.press(Key::Named(NamedKey::Delete));
+    assert_value(&harness, "abc");
 
     harness.ime(commit("한"));
+    assert_value(&harness, "ab한c");
+    harness.press(Key::Named(NamedKey::Delete));
     assert_value(&harness, "ab한");
-    harness.press(Key::Named(NamedKey::Backspace));
-    assert_value(&harness, "ab");
 }
