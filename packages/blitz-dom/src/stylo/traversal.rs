@@ -112,6 +112,9 @@ impl crate::document::BaseDocument {
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
         drop(sets);
 
+        // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
+        unsafe { self.stylist.rule_tree().root().maybe_gc() };
+
         style::thread_state::exit(ThreadState::LAYOUT);
     }
 
