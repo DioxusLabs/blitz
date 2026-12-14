@@ -392,15 +392,8 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // expands to (as `shorthands::vertical_align::parse_value` does).
         // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
         if *name == local_name!("valign")
-            && matches!(
-                expanded_name,
-                nsname!(html:"thead")
-                    | nsname!(html:"tbody")
-                    | nsname!(html:"tfoot")
-                    | nsname!(html:"tr")
-                    | nsname!(html:"td")
-                    | nsname!(html:"th")
-            )
+            && elem.name.ns == ns!(html)
+            && matches_tag!(tag, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th")
         {
             use style::values::generics::box_::BaselineShiftKeyword;
             use style::values::specified::{AlignmentBaseline, BaselineShift, BaselineSource};
@@ -644,17 +637,10 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // https://html.spec.whatwg.org/multipage/rendering.html#the-page
         // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
         if *name == local_name!("bgcolor")
-            && matches!(
-                expanded_name,
-                nsname!(html:"body")
-                    | nsname!(html:"marquee")
-                    | nsname!(html:"table")
-                    | nsname!(html:"thead")
-                    | nsname!(html:"tbody")
-                    | nsname!(html:"tfoot")
-                    | nsname!(html:"tr")
-                    | nsname!(html:"td")
-                    | nsname!(html:"th")
+            && elem.name.ns == ns!(html)
+            && matches_tag!(
+                tag,
+                "body" | "marquee" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
             )
             && let Some(color) = parse_color_attr(value)
         {
