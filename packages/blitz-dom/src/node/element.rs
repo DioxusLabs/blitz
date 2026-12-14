@@ -883,10 +883,8 @@ impl ElementData {
 
     pub(crate) fn is_button_input(&self) -> bool {
         self.name.local == local_name!("input")
-            && matches!(
-                self.attr(local_name!("type")),
-                Some("button" | "submit" | "reset")
-            )
+            && (matches!(self.attr(local_name!("type")), Some("button" | "submit"))
+                || self.is_reset_button())
     }
 
     pub fn is_submit_button(&self) -> bool {
@@ -903,6 +901,15 @@ impl ElementData {
             }),
             _ => false,
         }
+    }
+
+    pub fn is_reset_button(&self) -> bool {
+        matches!(
+            self.name.local,
+            local_name!("button") | local_name!("input")
+        ) && self
+            .attr(local_name!("type"))
+            .is_some_and(|ty| ty.eq_ignore_ascii_case("reset"))
     }
 }
 

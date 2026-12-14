@@ -1580,11 +1580,7 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         }
 
-        // Add content of "value" attribute as a text node child if:
-        //   - Tag name is
-        if let ("input", Some("button" | "submit" | "reset"), Some(value)) =
-            (tagname, type_attr, value)
-        {
+        if let Some(value) = value.filter(|_| data.is_button_input()) {
             let value = value.to_string();
             let id = self.create_text_node(&value);
             self.append_children(target_id, &[id]);
@@ -1606,7 +1602,7 @@ impl<'doc> DocumentMutator<'doc> {
                 ],
             );
             let label_id = self.create_element(qual_name!("label", html), vec![]);
-            let text_id = self.create_text_node("No File Selected");
+            let text_id = self.create_text_node(crate::form::EMPTY_FILE_INPUT_LABEL);
             let button_text_id = self.create_text_node("Browse");
             self.append_children(target_id, &[button_id, label_id]);
             self.append_children(label_id, &[text_id]);

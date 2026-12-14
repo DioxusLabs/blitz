@@ -6,13 +6,17 @@ use crate::{
     traversal::{AncestorTraverser, TreeTraverser},
 };
 use blitz_traits::{
-    events::{BlitzSubmitEvent, DomEventData},
+    events::{BlitzResetEvent, BlitzSubmitEvent, DomEventData},
     navigation::NavigationOptions,
     net::{Body, Entry, EntryValue, FormData, Method},
     time::Timestamp,
 };
 use core::str::FromStr;
 use std::fmt::Display;
+use style_dom::ElementState;
+
+#[cfg(feature = "file-input")]
+pub(crate) const EMPTY_FILE_INPUT_LABEL: &str = "No File Selected";
 
 /// https://url.spec.whatwg.org/#default-encode-set
 const DEFAULT_ENCODE_SET: percent_encoding::AsciiSet = percent_encoding::CONTROLS
@@ -76,6 +80,89 @@ impl BaseDocument {
             }),
             timestamp,
         );
+    }
+
+    pub(crate) fn queue_reset_form(&mut self, form_id: NodeId, timestamp: Timestamp) {
+        self.queue_ua_event(form_id, DomEventData::Reset(BlitzResetEvent), timestamp);
+    }
+
+    /// Restore the default values of the controls owned by this form.
+    pub fn reset_form(&mut self, form_id: NodeId) {
+        if !self
+            .get_node(form_id)
+            .is_some_and(|node| node.data.is_element_with_tag_name(&local_name!("form")))
+        {
+            return;
+        }
+
+        let controls: Vec<_> = TreeTraverser::new(self)
+            .filter(|id| self.controls_to_form.get(id) == Some(&form_id))
+            .collect();
+        let mut changed = false;
+        for id in controls {
+            let node = &self.nodes[id];
+            let Some(element) = node.element_data() else {
+                continue;
+            };
+            if let Some(input) = element.text_input_data() {
+                let value = if element.name.local == local_name!("textarea") {
+                    node.text_content()
+                } else {
+                    element.attr(local_name!("value")).unwrap_or("").to_string()
+                };
+                if input.editor.raw_text() != value {
+                    let input = self.nodes[id]
+                        .element_data_mut()
+                        .unwrap()
+                        .text_input_data_mut()
+                        .unwrap();
+                    input.set_text(
+                        &mut self.font_ctx.lock().unwrap(),
+                        &mut self.layout_ctx,
+                        &value,
+                    );
+                    if self.focus_node_id == Some(id) {
+                        self.focused_input_committed_value = Some(value);
+                    }
+                    self.clamp_text_input_scroll(id);
+                    changed = true;
+                }
+            } else if let Some(checked) = element.checkbox_input_checked() {
+                let default_checked = element.has_attr(local_name!("checked"));
+                if checked != default_checked {
+                    self.snapshot_node_and(id, ElementState::CHECKED, |node| {
+                        node.element_data_mut()
+                            .unwrap()
+                            .set_checkbox_input_checked(default_checked);
+                        node.mark_ancestors_dirty();
+                    });
+                    changed = true;
+                }
+            }
+
+            #[cfg(feature = "file-input")]
+            if self.nodes[id]
+                .element_data()
+                .is_some_and(|element| element.file_data().is_some())
+            {
+                let label_text = self.nodes[id]
+                    .children
+                    .get(1)
+                    .and_then(|&label_id| self.nodes[label_id].children.first())
+                    .copied();
+                self.nodes[id].element_data_mut().unwrap().special_data =
+                    crate::node::SpecialElementData::None;
+                let mut mutator = self.mutate();
+                mutator.clear_attribute(id, crate::qual_name!("value", html));
+                if let Some(text_id) = label_text {
+                    mutator.set_node_text(text_id, EMPTY_FILE_INPUT_LABEL);
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.shell_provider.request_redraw();
+        }
     }
 
     /// Construct the form data entry list for `form_id`.
@@ -260,6 +347,7 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
         //  then continue.
         if datalist_ancestor(doc, node.id)
             || element.attr(local_name!("disabled")).is_some()
+            || element.is_reset_button()
             || (element.name.local == local_name!("button") && node.id != submitter_id)
             || element.name.local == local_name!("input")
                 && ((matches!(element_type, Some("checkbox" | "radio"))

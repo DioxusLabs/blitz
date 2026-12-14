@@ -91,6 +91,7 @@ mod pseudo_element_update;
 mod redirected_image;
 mod rem_after_viewport_change;
 mod render_blocking_stylesheet;
+mod reset_event;
 mod resize_observer;
 mod resize_restyle;
 mod rotate_z_axis;

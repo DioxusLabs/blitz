@@ -253,6 +253,7 @@ pub enum DomEventKind {
     Copy,
     Cut,
     Paste,
+    Reset,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -330,6 +331,7 @@ impl FromStr for DomEventKind {
             "transitioncancel" => Ok(Self::TransitionCancel),
 
             "submit" => Ok(Self::Submit),
+            "reset" => Ok(Self::Reset),
             _ => Err(()),
         }
     }
@@ -411,6 +413,7 @@ pub enum DomEventData {
     Copy(BlitzClipboardEvent),
     Cut(BlitzClipboardEvent),
     Paste(BlitzClipboardEvent),
+    Reset(BlitzResetEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -493,6 +496,7 @@ impl DomEventData {
             Self::TransitionCancel { .. } => "transitioncancel",
 
             Self::Submit { .. } => "submit",
+            Self::Reset { .. } => "reset",
 
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
@@ -568,6 +572,7 @@ impl DomEventData {
             Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
 
             Self::Submit { .. } => DomEventKind::Submit,
+            Self::Reset { .. } => DomEventKind::Reset,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -641,6 +646,7 @@ impl DomEventData {
             Self::TransitionCancel { .. } => false,
 
             Self::Submit { .. } => true,
+            Self::Reset { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => true,
         }
@@ -714,6 +720,7 @@ impl DomEventData {
             Self::TransitionCancel { .. } => true,
 
             Self::Submit { .. } => true,
+            Self::Reset { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => false,
         }
@@ -1418,6 +1425,9 @@ pub enum BlitzSelectionDirection {
 pub struct BlitzSubmitEvent {
     pub submitter: Option<NodeId>,
 }
+
+#[derive(Clone, Debug)]
+pub struct BlitzResetEvent;
 
 #[derive(Clone, Debug)]
 pub struct BlitzFocusEvent;
