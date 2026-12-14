@@ -74,6 +74,7 @@ mod overscroll_behavior;
 mod paint_order;
 mod paint_tree_bench;
 mod paint_tree_incremental;
+mod password_masking;
 mod physical_cssom_size;
 mod pointer_capture;
 mod pointer_events;

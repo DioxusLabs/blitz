@@ -14,7 +14,8 @@
 //! [`TextChange`]s.
 //!
 //! [`TextEditor`] is the editor of a form control: it wraps Parley's `PlainEditor` so that the
-//! text and selection it reports are those of the field's value.
+//! text and selection it reports are those of the field's value, which it can mask as a password
+//! field does.
 //!
 //! Text nodes are identified by a generic `Id`, so this works with any document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
