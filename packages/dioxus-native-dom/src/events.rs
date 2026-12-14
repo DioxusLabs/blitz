@@ -4,21 +4,22 @@ use blitz_dom::{
 };
 use blitz_traits::events::{
     BlitzAnimationEvent, BlitzBeforeInputEvent, BlitzDragEvent, BlitzInputType, BlitzKeyEvent,
-    BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent, BlitzScrollEvent, BlitzTransitionEvent,
-    BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, MouseEventButton,
-    PointerKind,
+    BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent, BlitzScrollEvent, BlitzSelectEvent,
+    BlitzSelectionDirection, BlitzTransitionEvent, BlitzWheelDelta, BlitzWheelEvent,
+    BlitzWheelPhase, BlitzWheelSource, MouseEventButton, PointerKind,
 };
 use blitz_traits::net::Bytes;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
     DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
     HasDataTransferData, HasDragData, HasFileData, HasFocusData, HasFormData, HasKeyboardData,
-    HasMouseData, HasPointerData, HasResizeData, HasScrollData, HasTouchData, HasTouchPointData,
-    HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, InputType, KeyboardData,
-    MediaData, MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer,
-    NativeFileData, PlatformEventData, PointerData, RenderedElementBacking, ResizeData,
-    ResizeResult, ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions,
-    SelectionData, ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
+    HasMouseData, HasPointerData, HasResizeData, HasScrollData, HasSelectionData, HasTouchData,
+    HasTouchPointData, HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, InputType,
+    KeyboardData, MediaData, MountedData, MountedError, MountedResult, MouseData,
+    NativeDataTransfer, NativeFileData, PlatformEventData, PointerData, RenderedElementBacking,
+    ResizeData, ResizeResult, ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions,
+    SelectionData, SelectionDirection, TextSelection, ToggleData, TouchData, TouchPoint,
+    TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -127,8 +128,12 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeScrollData>().unwrap().clone().into()
     }
 
-    fn convert_selection_data(&self, _event: &PlatformEventData) -> SelectionData {
-        unimplemented!("todo: convert_selection_data in dioxus-native. requires support in blitz")
+    fn convert_selection_data(&self, event: &PlatformEventData) -> SelectionData {
+        event
+            .downcast::<NativeSelectionData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_toggle_data(&self, _event: &PlatformEventData) -> ToggleData {
@@ -654,6 +659,24 @@ pub struct NativeFocusData;
 impl HasFocusData for NativeFocusData {
     fn as_any(&self) -> &dyn Any {
         self as &dyn Any
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeSelectionData(pub(crate) BlitzSelectEvent);
+
+impl HasSelectionData for NativeSelectionData {
+    fn selection(&self) -> Option<TextSelection> {
+        let direction = match self.0.direction {
+            BlitzSelectionDirection::None => SelectionDirection::None,
+            BlitzSelectionDirection::Forward => SelectionDirection::Forward,
+            BlitzSelectionDirection::Backward => SelectionDirection::Backward,
+        };
+        Some(TextSelection::new(self.0.range.clone(), direction))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 

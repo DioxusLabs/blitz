@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use blitz_dom::{Document, DocumentConfig};
-use blitz_traits::events::{DomEvent, EventDispatchSource};
+use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
 use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
@@ -487,6 +487,41 @@ fn checkbox_click_fires_input_and_change_events() {
     };
     doc.dispatch_dom_event(click_event);
     assert_eq!(text_of_selector(&doc, "#out"), "input:true,change:true");
+}
+
+#[test]
+fn text_control_select_fires_onselect_and_bubbles_to_event_listener() {
+    let mut doc = doc_from_html(
+        r#"
+        <div id="parent"><textarea id="field">a💜b</textarea></div>
+        <script>
+            const field = document.getElementById("field");
+            __blitz_send_message(String(field.onselect === null));
+            field.onselect = event => {
+                event.preventDefault();
+                __blitz_send_message(String(event.type === "select" && !event.defaultPrevented));
+            };
+            document.getElementById("parent").addEventListener("select", event => {
+                __blitz_send_message(`${event.target.id}:${event.bubbles}:${event.cancelable}:${event.isTrusted}`);
+            });
+        </script>
+        "#,
+    );
+    {
+        let mut base = doc.inner_mut();
+        base.resolve_at_time_origin();
+        let field = base.query_selector("#field").unwrap().unwrap();
+        base.set_focus_to(field);
+    }
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::AppleStandardKeybinding("selectAll:".into()),
+        doc.clock_now(),
+    ));
+    assert!(doc.take_js_errors().is_empty());
+    assert_eq!(
+        doc.take_messages(),
+        ["true", "true", "field:true:false:true"]
+    );
 }
 
 #[test]

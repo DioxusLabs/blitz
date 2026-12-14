@@ -1,5 +1,6 @@
 //! Types to represent UI and DOM events
 
+use std::ops::Range;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -247,6 +248,7 @@ pub enum DomEventKind {
     Submit,
 
     AppleStandardKeybinding,
+    Select,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -297,6 +299,7 @@ impl FromStr for DomEventKind {
             "beforeinput" => Ok(Self::BeforeInput),
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
+            "select" => Ok(Self::Select),
             "composition" => Ok(Self::Ime),
 
             "focus" => Ok(Self::Focus),
@@ -395,6 +398,7 @@ pub enum DomEventData {
     Submit(BlitzSubmitEvent),
 
     AppleStandardKeybinding(SmolStr),
+    Select(BlitzSelectEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -449,6 +453,7 @@ impl DomEventData {
             Self::BeforeInput { .. } => "beforeinput",
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
+            Self::Select { .. } => "select",
             Self::Ime { .. } => "composition",
 
             Self::Focus { .. } => "focus",
@@ -519,6 +524,7 @@ impl DomEventData {
             Self::BeforeInput { .. } => DomEventKind::BeforeInput,
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
+            Self::Select { .. } => DomEventKind::Select,
             Self::Ime { .. } => DomEventKind::Ime,
 
             Self::Focus { .. } => DomEventKind::Focus,
@@ -590,6 +596,7 @@ impl DomEventData {
             Self::BeforeInput(event) => !event.is_composing,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
+            Self::Select { .. } => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -660,6 +667,7 @@ impl DomEventData {
             Self::BeforeInput { .. } => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
+            Self::Select { .. } => true,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -1321,6 +1329,20 @@ pub struct BlitzBeforeInputEvent {
 #[derive(Clone, Debug)]
 pub struct BlitzInputEvent {
     pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlitzSelectEvent {
+    /// The selected range in UTF-16 code units.
+    pub range: Range<usize>,
+    pub direction: BlitzSelectionDirection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlitzSelectionDirection {
+    None,
+    Forward,
+    Backward,
 }
 
 #[derive(Clone, Debug)]

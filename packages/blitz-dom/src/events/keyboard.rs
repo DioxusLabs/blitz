@@ -73,6 +73,7 @@ pub(crate) fn handle_key_or_input_event(
         };
 
         if let Some(input_data) = element_data.text_input_data_mut() {
+            let previous_selection = input_data.selection_endpoints();
             let generated_event = match event {
                 KeyboardOrTextInputEvent::KeyDown(blitz_key_event) => input_data
                     .apply_keydown_event(
@@ -93,6 +94,11 @@ pub(crate) fn handle_key_or_input_event(
             };
 
             if let Some(generated_event) = generated_event {
+                if matches!(generated_event, GeneratedTextInputEvent::Select)
+                    && let Some(selection) = input_data.selection_change(previous_selection)
+                {
+                    doc.queue_ua_event(node_id, DomEventData::Select(selection), timestamp);
+                }
                 doc.apply_generated_text_input_event(node_id, generated_event, timestamp);
             }
         }

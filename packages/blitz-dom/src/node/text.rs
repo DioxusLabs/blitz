@@ -1,6 +1,9 @@
 use blitz_traits::{
     SmolStr,
-    events::{BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent},
+    events::{
+        BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
+        BlitzSelectionDirection,
+    },
     shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -16,6 +19,12 @@ pub enum GeneratedTextInputEvent {
     Select,
     PreEditChange,
     Submit,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct TextSelectionEndpoints {
+    anchor: usize,
+    focus: usize,
 }
 
 pub struct TextInputData {
@@ -53,6 +62,36 @@ impl TextInputData {
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
+    }
+
+    pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
+        TextSelectionEndpoints {
+            anchor: self.editor.selection_anchor(),
+            focus: self.editor.selection_focus(),
+        }
+    }
+
+    pub(crate) fn selection_change(
+        &self,
+        previous: TextSelectionEndpoints,
+    ) -> Option<BlitzSelectEvent> {
+        let current = self.selection_endpoints();
+        let TextSelectionEndpoints { anchor, focus } = current;
+        if anchor == focus || current == previous {
+            return None;
+        }
+        let (start, end, direction) = if anchor < focus {
+            (anchor, focus, BlitzSelectionDirection::Forward)
+        } else {
+            (focus, anchor, BlitzSelectionDirection::Backward)
+        };
+        let text = self.editor.raw_text();
+        let start_utf16 = text[..start].encode_utf16().count();
+        let end_utf16 = start_utf16 + text[start..end].encode_utf16().count();
+        Some(BlitzSelectEvent {
+            range: start_utf16..end_utf16,
+            direction,
+        })
     }
 
     pub(crate) fn set_scale(&mut self, scale: f32) {
