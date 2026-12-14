@@ -1,8 +1,8 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
-    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
-    PointerCoords, UiEvent, UiEventData,
+    BlitzClipboardEvent, BlitzCompositionEvent, BlitzDragDataStoreMode, BlitzDragEvent,
+    BlitzDragOperation, BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState,
+    Point, PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
@@ -379,6 +379,23 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
             UiEventData::KeyDown(mut data) => {
+                if let Some(focused) = focussed_node_id {
+                    let mut doc = self.doc.inner_mut();
+                    if doc
+                        .get_node_mut(focused)
+                        .and_then(|node| node.element_data_mut())
+                        .and_then(|element| element.text_input_data_mut())
+                        .is_some_and(|input| input.finish_pending_composition())
+                    {
+                        doc.queue_ua_event(
+                            focused,
+                            DomEventData::CompositionEnd(BlitzCompositionEvent {
+                                data: String::new(),
+                            }),
+                            timestamp,
+                        );
+                    }
+                }
                 data.is_composing |= self.is_composing(focussed_node_id);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }

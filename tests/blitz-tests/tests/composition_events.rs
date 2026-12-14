@@ -308,6 +308,7 @@ fn keydown_app() -> Element {
             id: "text",
             r#type: "text",
             style: "width:200px; height:20px;",
+            oncompositionend: move |evt| log.write().push(format!("end:{}", evt.data().data())),
             onkeydown: move |evt| log.write().push(format!("keydown:{}", evt.is_composing())),
             onkeyup: move |evt| log.write().push(format!("keyup:{}", evt.is_composing())),
         }
@@ -343,13 +344,13 @@ fn key_events_report_is_composing_during_composition() {
     harness.dispatch(up());
     harness.dispatch(down());
     harness.ime(preedit(""));
-    harness.dispatch(down());
+    harness.dispatch(up());
     harness.ime(commit("ㅎ"));
     harness.dispatch(up());
     harness.pump();
     assert_eq!(
         harness.text_content("#log"),
-        "keydown:false|keyup:true|keydown:true|keydown:true|keyup:false"
+        "keydown:false|keyup:true|keydown:true|keyup:true|end:ㅎ|keyup:false"
     );
 
     // A value already set by the shell is kept
@@ -365,6 +366,33 @@ fn key_events_report_is_composing_during_composition() {
 }
 
 #[test]
+fn keydown_ends_pending_composition_and_inserts_text() {
+    use blitz_test_harness::key_event;
+    use blitz_traits::events::KeyState;
+    use keyboard_types::{Key, Modifiers, NamedKey};
+
+    let mut harness = Harness::from_component(keydown_app);
+    harness.click("#text");
+    harness.ime(preedit("ㅁ"));
+    harness.ime(preedit(""));
+    harness.dispatch(UiEvent::untimed(UiEventData::KeyUp(key_event(
+        Key::Named(NamedKey::Backspace),
+        KeyState::Released,
+        Modifiers::empty(),
+    ))));
+    harness.pump();
+    assert_eq!(harness.text_content("#log"), "keyup:true");
+    assert_value(&harness, "");
+
+    harness.press(Key::Character("y".into()));
+    assert_eq!(
+        harness.text_content("#log"),
+        "keyup:true|end:|keydown:false|keyup:false"
+    );
+    assert_value(&harness, "y");
+}
+
+#[test]
 fn keydown_does_not_edit_text_or_selection_while_composing() {
     use keyboard_types::{Key, Modifiers, NamedKey};
 
@@ -373,9 +401,9 @@ fn keydown_does_not_edit_text_or_selection_while_composing() {
     harness.press(Key::Named(NamedKey::ArrowLeft));
     harness.ime(preedit("ㅎ"));
     harness.press(Key::Named(NamedKey::Delete));
-    harness.ime(preedit(""));
     harness.press_with(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
     harness.press(Key::Named(NamedKey::Delete));
+    harness.ime(preedit(""));
     assert_value(&harness, "abc");
 
     harness.ime(commit("한"));

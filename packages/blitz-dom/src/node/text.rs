@@ -82,6 +82,14 @@ impl TextInputData {
         self.composition_state != CompositionState::Idle
     }
 
+    pub(crate) fn finish_pending_composition(&mut self) -> bool {
+        if self.composition_state != CompositionState::PendingEnd {
+            return false;
+        }
+        self.composition_state = CompositionState::Idle;
+        true
+    }
+
     pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
         TextSelectionEndpoints {
             anchor: self.editor.selection_anchor(),
