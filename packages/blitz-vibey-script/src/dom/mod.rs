@@ -320,6 +320,7 @@ pub(crate) const ON_EVENT_TYPES: &[&str] = &[
     "keypress",
     "input",
     "change",
+    "select",
     "focus",
     "blur",
     "focusin",

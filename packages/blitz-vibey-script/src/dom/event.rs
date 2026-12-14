@@ -16,8 +16,10 @@ use crate::state::DomCtx;
 
 /// Native data attached to JS `Event` objects. Tracks the flags set by
 /// `preventDefault` / `stopPropagation` so they can be read back after dispatch.
-#[derive(Default, Trace, Finalize, JsData)]
+#[derive(Trace, Finalize, JsData)]
 pub(crate) struct EventRef {
+    #[unsafe_ignore_trace]
+    cancelable: bool,
     #[unsafe_ignore_trace]
     pub prevented: Cell<bool>,
     #[unsafe_ignore_trace]
@@ -77,7 +79,11 @@ fn event_ref<T>(this: &JsValue, f: impl FnOnce(&EventRef) -> T) -> Option<T> {
 }
 
 fn prevent_default(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    event_ref(this, |event| event.prevented.set(true));
+    event_ref(this, |event| {
+        if event.cancelable {
+            event.prevented.set(true);
+        }
+    });
     Ok(JsValue::undefined())
 }
 
@@ -125,7 +131,15 @@ pub(crate) fn create_event_at(
     context: &mut Context,
 ) -> JsObject {
     let proto = ctx.state.borrow().protos().event.clone();
-    let event = JsObject::from_proto_and_data(Some(proto), EventRef::default());
+    let event = JsObject::from_proto_and_data(
+        Some(proto),
+        EventRef {
+            cancelable,
+            prevented: Cell::default(),
+            stopped: Cell::default(),
+            stopped_immediate: Cell::default(),
+        },
+    );
     define_value(&event, "type", js_str(event_type), context);
     define_value(&event, "target", target.clone(), context);
     define_value(&event, "srcElement", target.clone(), context);

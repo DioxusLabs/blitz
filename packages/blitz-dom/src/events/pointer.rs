@@ -359,6 +359,7 @@ pub(crate) fn handle_pointermove(
             (scroll_offset, 0.0)
         };
 
+        let previous_selection = text_input_data.selection_endpoints();
         text_input_data.extend_selection_to_point(
             &mut doc.font_ctx.lock().unwrap(),
             &mut doc.layout_ctx,
@@ -367,6 +368,9 @@ pub(crate) fn handle_pointermove(
                 y: hit.y - content_box_offset.y + scroll_y,
             },
         );
+        if let Some(selection) = text_input_data.selection_change(previous_selection) {
+            doc.queue_ua_event(target, DomEventData::Select(selection), timestamp);
+        }
 
         changed = true;
     } else if event.is_mouse()
@@ -534,18 +538,25 @@ pub(crate) fn handle_pointerdown(
             let click_count = doc.click_count;
             let node = &mut doc.nodes[actual_target];
             let el = node.data.downcast_element_mut().unwrap();
-            if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
-                let mut font_ctx = doc.font_ctx.lock().unwrap();
-                text_input_data.click_at_point(
-                    &mut font_ctx,
-                    &mut doc.layout_ctx,
-                    point,
-                    click_count,
-                    mods.shift(),
-                );
-            }
+            let selection =
+                if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
+                    let previous_selection = text_input_data.selection_endpoints();
+                    text_input_data.click_at_point(
+                        &mut doc.font_ctx.lock().unwrap(),
+                        &mut doc.layout_ctx,
+                        point,
+                        click_count,
+                        mods.shift(),
+                    );
+                    text_input_data.selection_change(previous_selection)
+                } else {
+                    None
+                };
 
             doc.set_focus_to_at(hit.node_id, timestamp);
+            if let Some(selection) = selection {
+                doc.queue_ua_event(actual_target, DomEventData::Select(selection), timestamp);
+            }
         }
     }
 }
