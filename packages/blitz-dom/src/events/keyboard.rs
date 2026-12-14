@@ -2,7 +2,10 @@ use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
-    events::{BlitzBeforeInputEvent, BlitzInputEvent, BlitzInputType, BlitzKeyEvent, DomEventData},
+    events::{
+        BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzInputEvent, BlitzInputType, BlitzKeyEvent,
+        DomEvent, DomEventData,
+    },
     time::Timestamp,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -31,27 +34,26 @@ pub(crate) fn handle_key_or_input_event(
             return;
         }
 
-        // Handle copy (Ctrl+C/Cmd+C) for text selection when no text input is focused
-        if event.state.is_pressed() {
-            let action_mod = event.modifiers.contains(ACTION_MOD);
-            if action_mod {
-                if let Key::Character(c) = &event.key {
-                    if c.to_lowercase() == "c" {
-                        // Check if we have a text selection (and no focused text input)
-                        let has_focused_text_input = doc.focus_node_id.is_some_and(|id| {
-                            doc.get_node(id)
-                                .and_then(|n| n.element_data())
-                                .is_some_and(|e| e.text_input_data().is_some())
-                        });
-
-                        if !has_focused_text_input {
-                            if let Some(text) = doc.get_selected_text() {
-                                let _ = doc.shell_provider.set_clipboard_text(text);
-                                return;
-                            }
-                        }
-                    }
+        if event.state.is_pressed()
+            && event.modifiers.contains(ACTION_MOD)
+            && let Key::Character(key) = &event.key
+        {
+            let data = match key.as_str() {
+                "c" | "C" => Some(DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut())),
+                "x" | "X" => Some(DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut())),
+                "v" | "V" => {
+                    let _ = doc.shell_provider.request_clipboard_text();
+                    return;
                 }
+                _ => None,
+            };
+            if let Some(data) = data {
+                let target = doc
+                    .focus_node_id
+                    .or_else(|| doc.find_body_node().map(|body| body.id))
+                    .unwrap_or(target);
+                doc.queue_ua_event(target, data, timestamp);
+                return;
             }
         }
 
@@ -79,7 +81,6 @@ pub(crate) fn handle_key_or_input_event(
                     .apply_keydown_event(
                         &mut doc.font_ctx.lock().unwrap(),
                         &mut doc.layout_ctx,
-                        &*doc.shell_provider,
                         blitz_key_event,
                     ),
                 KeyboardOrTextInputEvent::KeyPress(blitz_key_event) => {
@@ -110,6 +111,7 @@ pub(crate) fn handle_before_input_event(
     target: NodeId,
     event: &BlitzBeforeInputEvent,
     timestamp: Timestamp,
+    default_prevented: bool,
 ) {
     let Some(node) = doc.nodes.get_mut(target) else {
         return;
@@ -121,10 +123,19 @@ pub(crate) fn handle_before_input_event(
         return;
     };
 
+    if event.input_type == BlitzInputType::DeleteByCut {
+        let Some(text) = input_data.editor.selected_text() else {
+            return;
+        };
+        let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
+    }
+    if default_prevented {
+        return;
+    }
+
     let generated_event = input_data.apply_before_input_event(
         &mut doc.font_ctx.lock().unwrap(),
         &mut doc.layout_ctx,
-        &*doc.shell_provider,
         event,
     );
     if let Some(generated_event) = generated_event {
@@ -132,28 +143,55 @@ pub(crate) fn handle_before_input_event(
     }
 }
 
-pub(crate) fn handle_paste_event(doc: &mut BaseDocument, text: String, timestamp: Timestamp) {
-    let Some(node_id) = doc.focus_node_id else {
-        return;
-    };
-    let Some(input_data) = doc
-        .nodes
-        .get(node_id)
-        .and_then(|node| node.element_data())
-        .and_then(|el| el.text_input_data())
-    else {
-        return;
-    };
-
-    let before_input = input_data.before_input_event(
-        BlitzInputType::InsertFromPaste,
-        Some(SmolStr::from(text)),
-        false,
-    );
-    doc.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
-}
-
 impl BaseDocument {
+    pub(super) fn handle_clipboard_event(&mut self, event: &DomEvent, default_prevented: bool) {
+        if !event.is_trusted() {
+            return;
+        }
+
+        let input = self
+            .get_node(event.target)
+            .and_then(|node| node.element_data())
+            .and_then(|el| el.text_input_data());
+        let before_input = match &event.data {
+            DomEventData::Copy(data) | DomEventData::Cut(data) if default_prevented => {
+                if let Some(text) = data.clipboard_data().get_data("text/plain") {
+                    let _ = self.shell_provider.set_clipboard_text(text);
+                }
+                None
+            }
+            DomEventData::Copy(_) => {
+                let text = match input {
+                    Some(input) => input.editor.selected_text().map(str::to_owned),
+                    None => self.get_selected_text(),
+                };
+                if let Some(text) = text {
+                    let _ = self.shell_provider.set_clipboard_text(text);
+                }
+                None
+            }
+            DomEventData::Cut(_) => input
+                .filter(|input| input.editor.selected_text().is_some())
+                .map(|input| input.before_input_event(BlitzInputType::DeleteByCut, None, false)),
+            DomEventData::Paste(data) if !default_prevented => input.and_then(|input| {
+                let text = data.clipboard_data().get_data("text/plain")?;
+                Some(input.before_input_event(
+                    BlitzInputType::InsertFromPaste,
+                    Some(SmolStr::from(text)),
+                    false,
+                ))
+            }),
+            _ => None,
+        };
+        if let Some(before_input) = before_input {
+            self.queue_ua_event(
+                event.target,
+                DomEventData::BeforeInput(before_input),
+                event.timestamp,
+            );
+        }
+    }
+
     pub(crate) fn apply_generated_text_input_event(
         &mut self,
         node_id: NodeId,

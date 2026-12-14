@@ -192,7 +192,7 @@ fn delete_paste_and_cut_dispatch_beforeinput() {
         [UiEvent::untimed(UiEventData::Paste("XY".into()))],
         true,
     );
-    assert_eq!(prevented_paste.names, ["beforeinput"]);
+    assert_eq!(prevented_paste.names, ["paste", "beforeinput"]);
     assert_eq!(
         prevented_paste.before_inputs[0],
         BlitzBeforeInputEvent {
@@ -208,7 +208,7 @@ fn delete_paste_and_cut_dispatch_beforeinput() {
         [UiEvent::untimed(UiEventData::Paste("XY".into()))],
         false,
     );
-    assert_eq!(allowed_paste.names, ["beforeinput", "input"]);
+    assert_eq!(allowed_paste.names, ["paste", "beforeinput", "input"]);
     assert_eq!(value(&harness), "abXY");
 
     let select_all = if cfg!(target_os = "macos") {

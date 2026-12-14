@@ -250,6 +250,9 @@ pub enum DomEventKind {
     AppleStandardKeybinding,
     Select,
     ViewportResize,
+    Copy,
+    Cut,
+    Paste,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -299,6 +302,9 @@ impl FromStr for DomEventKind {
             "keydown" => Ok(Self::KeyDown),
             "keyup" => Ok(Self::KeyUp),
             "beforeinput" => Ok(Self::BeforeInput),
+            "copy" => Ok(Self::Copy),
+            "cut" => Ok(Self::Cut),
+            "paste" => Ok(Self::Paste),
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
             "select" => Ok(Self::Select),
@@ -402,6 +408,9 @@ pub enum DomEventData {
     AppleStandardKeybinding(SmolStr),
     Select(BlitzSelectEvent),
     ViewportResize(BlitzViewportResizeEvent),
+    Copy(BlitzClipboardEvent),
+    Cut(BlitzClipboardEvent),
+    Paste(BlitzClipboardEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -455,6 +464,9 @@ impl DomEventData {
             Self::KeyDown { .. } => "keydown",
             Self::KeyUp { .. } => "keyup",
             Self::BeforeInput { .. } => "beforeinput",
+            Self::Copy { .. } => "copy",
+            Self::Cut { .. } => "cut",
+            Self::Paste { .. } => "paste",
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
             Self::Select { .. } => "select",
@@ -527,6 +539,9 @@ impl DomEventData {
             Self::KeyDown { .. } => DomEventKind::KeyDown,
             Self::KeyUp { .. } => DomEventKind::KeyUp,
             Self::BeforeInput { .. } => DomEventKind::BeforeInput,
+            Self::Copy { .. } => DomEventKind::Copy,
+            Self::Cut { .. } => DomEventKind::Cut,
+            Self::Paste { .. } => DomEventKind::Paste,
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
             Self::Select { .. } => DomEventKind::Select,
@@ -600,6 +615,7 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::BeforeInput(event) => !event.is_composing,
+            Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
             Self::Select { .. } => false,
@@ -672,6 +688,7 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::BeforeInput { .. } => true,
+            Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
             Self::Select { .. } => true,
@@ -703,8 +720,44 @@ impl DomEventData {
     }
 }
 
-/// The data transfer of a drag, shared by every event of that drag
+/// The shared store for drag-and-drop or clipboard data
 pub type BlitzDataTransferArc = Arc<AtomicRefCell<BlitzDataTransfer>>;
+
+#[derive(Clone, Debug)]
+pub struct BlitzClipboardEvent {
+    pub clipboard_data: BlitzDataTransferArc,
+}
+
+impl BlitzClipboardEvent {
+    /// An empty, writable data store for `copy` and `cut` handlers.
+    pub fn for_copy_or_cut() -> Self {
+        let mut clipboard_data = BlitzDataTransfer::new();
+        clipboard_data.set_mode(BlitzDragDataStoreMode::ReadWrite);
+        Self::new(clipboard_data)
+    }
+
+    /// A read-only data store containing the text being pasted.
+    pub fn for_paste(text: String) -> Self {
+        let mut clipboard_data = BlitzDataTransfer::new();
+        clipboard_data.set_data_unchecked("text/plain", text);
+        clipboard_data.set_mode(BlitzDragDataStoreMode::ReadOnly);
+        Self::new(clipboard_data)
+    }
+
+    fn new(clipboard_data: BlitzDataTransfer) -> Self {
+        Self {
+            clipboard_data: Arc::new(AtomicRefCell::new(clipboard_data)),
+        }
+    }
+
+    pub fn clipboard_data(&self) -> AtomicRef<'_, BlitzDataTransfer> {
+        self.clipboard_data.borrow()
+    }
+
+    pub fn clipboard_data_mut(&self) -> AtomicRefMut<'_, BlitzDataTransfer> {
+        self.clipboard_data.borrow_mut()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct BlitzDragEvent {

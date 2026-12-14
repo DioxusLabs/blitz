@@ -1,7 +1,8 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation, BlitzPointerEvent, DomEvent,
-    DomEventData, EventDispatchSource, EventState, Point, PointerCoords, UiEvent, UiEventData,
+    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
+    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
+    PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
@@ -379,9 +380,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 if let Some(sub_doc) = doc.subdoc_mut(target) {
                     sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
                 } else {
-                    super::keyboard::handle_paste_event(&mut doc, text, timestamp);
+                    let target = focussed_node_id
+                        .or_else(|| doc.find_body_node().map(|body| body.id))
+                        .unwrap_or(target);
                     drop(doc);
-                    self.flush_pending_events();
+                    self.dispatch_input_event(
+                        target,
+                        DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
+                        timestamp,
+                    );
                 }
             }
             UiEventData::AppleStandardKeybinding(data) => {
@@ -579,7 +586,19 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     ) -> EventState {
         let chain = if event.bubbles {
             let doc = self.doc.inner();
-            doc.node_chain(event.target)
+            let mut chain = doc.node_chain(event.target);
+            let root = doc.root_node().id;
+            if matches!(
+                event.data,
+                DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_)
+            ) && event.target != root
+                && doc
+                    .get_node(event.target)
+                    .is_some_and(|node| node.flags.is_in_document())
+            {
+                chain.push(root);
+            }
+            chain
         } else {
             vec![event.target]
         };

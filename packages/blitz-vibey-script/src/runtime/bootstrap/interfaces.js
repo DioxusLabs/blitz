@@ -41,7 +41,7 @@
         "HTMLImageElement", "SVGElement",
         "Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent",
         "KeyboardEvent", "InputEvent", "FocusEvent", "SubmitEvent",
-        "AnimationEvent", "TransitionEvent",
+        "AnimationEvent", "TransitionEvent", "ClipboardEvent", "DataTransfer",
     ]) {
         if (typeof globalThis[name] === "undefined") {
             globalThis[name] = makeInterface(name, {});
