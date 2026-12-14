@@ -142,17 +142,18 @@ impl BaseDocument {
         let mut post_resource = Body::Empty;
 
         match (scheme, method) {
-            ("http" | "https" | "data", FormMethod::Get) => {
+            ("http" | "https" | "data" | "mailto", FormMethod::Get) => {
                 let pairs = convert_to_list_of_name_value_pairs(entry);
                 let mut query = String::new();
                 url::form_urlencoded::Serializer::new(&mut query).extend_pairs(pairs);
+                // HTML's "mail with headers" uses %20 for spaces. Literal plus
+                // signs have already been escaped as %2B by the serializer.
+                if scheme == "mailto" {
+                    query = query.replace('+', "%20");
+                }
                 parsed_action.set_query(Some(&query));
             }
             ("http" | "https", FormMethod::Post) => post_resource = Body::Form(entry),
-            ("mailto", FormMethod::Get) => {
-                let pairs = convert_to_list_of_name_value_pairs(entry);
-                parsed_action.query_pairs_mut().extend_pairs(pairs);
-            }
             ("mailto", FormMethod::Post) => {
                 let pairs = convert_to_list_of_name_value_pairs(entry);
                 let body = match enctype {

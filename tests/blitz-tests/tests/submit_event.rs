@@ -149,6 +149,20 @@ fn submit_button_click_dispatches_cancelable_submit_event() {
 }
 
 #[test]
+fn mailto_get_navigates_with_replaced_headers_and_encoded_spaces() {
+    let nav = Arc::new(RecordingNav::default());
+    let doc = html_doc(
+        r#"<form id="f" action="mailto:team@example.com?subject=old">
+            <input name="subject" value="A + B">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    doc.submit_form(form, form);
+    assert_eq!(nav.take(), ["mailto:team@example.com?subject=A%20%2B%20B"]);
+}
+
+#[test]
 fn enter_in_text_input_dispatches_cancelable_submit_event() {
     let html = r#"<html><body style="margin:0">
         <form id="f" action="/search">
