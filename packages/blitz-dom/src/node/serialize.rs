@@ -1,5 +1,6 @@
 //! Serialization of nodes to HTML, and of inline `<svg>` subtrees to SVG source for usvg.
 
+use crate::nsname;
 use html_escape::{encode_quoted_attribute_to_string, encode_text_to_string};
 use markup5ever::{Namespace, QualName, local_name, ns};
 use style_traits::values::ToCss;
@@ -69,9 +70,12 @@ fn write_xml_attr_name(
     declared: &mut Vec<(String, Namespace)>,
     writer: &mut String,
 ) -> bool {
+    if name.expanded() == nsname!("xmlns") {
+        return false;
+    }
     match name.ns {
         ns!(xmlns) => return false,
-        ns!() if name.local.contains(':') || name.local.as_str() == "xmlns" => return false,
+        ns!() if name.local.contains(':') => return false,
         ns!() => {}
         ns!(xml) => writer.push_str("xml:"),
         ns!(xlink) => writer.push_str("xlink:"),
@@ -246,8 +250,7 @@ impl Node {
                 for attr in data.attrs() {
                     if opts.skip_root_transform
                         && nesting == 0
-                        && attr.name.ns == ns!()
-                        && attr.name.local == local_name!("transform")
+                        && attr.name.expanded() == nsname!("transform")
                     {
                         continue;
                     }
@@ -272,8 +275,7 @@ impl Node {
                     }
                     if opts.skip_root_background
                         && nesting == 0
-                        && attr.name.ns == ns!()
-                        && attr.name.local == local_name!("style")
+                        && attr.name.expanded() == nsname!("style")
                     {
                         if !attr.value.trim().is_empty() {
                             writer.push(';');
