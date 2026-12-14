@@ -1,4 +1,5 @@
 use crate::Document;
+use crate::layout::damage::ALL_DAMAGE;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
 use blitz_traits::events::{
@@ -40,7 +41,7 @@ use taffy::{Cache, prelude::Layout};
 use thin_vec::ThinVec;
 
 use super::stylo_data::{ComputedStyleRef, StyloData};
-use super::{Attribute, DocumentData, ElementData, LayoutData};
+use super::{Attribute, DocumentData, ElementData, LayoutData, SpecialElementData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayOuter {
@@ -261,6 +262,16 @@ impl Node {
     pub fn clear_layout_cache(&mut self) {
         if let Some(layout_data) = self.try_layout_data_mut() {
             layout_data.cache.clear();
+        }
+    }
+
+    pub(crate) fn clear_image_data(&mut self) {
+        if let Some(element) = self.element_data_mut()
+            && matches!(element.special_data, SpecialElementData::Image(_))
+        {
+            element.special_data = SpecialElementData::None;
+            self.clear_layout_cache();
+            self.insert_damage(ALL_DAMAGE);
         }
     }
 

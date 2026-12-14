@@ -234,7 +234,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
     }
 }
 
-const EVENT_KIND_COUNT: usize = DomEventKind::SelectionChange as usize + 1;
+type EventHandlerCounts = [u32; u8::MAX as usize + 1];
 
 /// The state of the Dioxus integration with the RealDom
 #[derive(Debug)]
@@ -242,7 +242,7 @@ pub struct DioxusState {
     /// Stack machine state for applying dioxus mutations
     stack: StackState<NodeId>,
     /// Count of each handler type (indexed by `DomEventKind` discriminant)
-    pub(crate) event_handler_counts: [u32; EVENT_KIND_COUNT],
+    pub(crate) event_handler_counts: EventHandlerCounts,
     /// Mounted events queued as elements are mounted
     pub(crate) queued_mounted_events: Vec<ElementId>,
     /// Mutations written by the VirtualDom which have not yet been applied to the document
@@ -254,7 +254,7 @@ impl DioxusState {
     pub fn create(root_id: NodeId) -> Self {
         Self {
             stack: StackState::new(root_id),
-            event_handler_counts: [0; EVENT_KIND_COUNT],
+            event_handler_counts: [0; u8::MAX as usize + 1],
             queued_mounted_events: Vec::new(),
             buffered_mutations: MutationBuffer::default(),
         }
@@ -302,7 +302,7 @@ pub(crate) struct BlitzBackend<'a> {
     /// The realdom mutation handle associated with this writer
     docm: DocumentMutator<'a>,
     /// Count of each handler type, kept so event dispatch can skip unused kinds
-    event_handler_counts: &'a mut [u32; EVENT_KIND_COUNT],
+    event_handler_counts: &'a mut EventHandlerCounts,
     /// Mounted events queued as elements are mounted
     queued_mounted_events: &'a mut Vec<ElementId>,
 }

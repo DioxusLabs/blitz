@@ -263,6 +263,8 @@ pub enum DomEventKind {
     WindowFocus,
     WindowBlur,
     SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -331,6 +333,8 @@ impl FromStr for DomEventKind {
             "blur" => Ok(Self::Blur),
             "focusin" => Ok(Self::FocusIn),
             "focusout" => Ok(Self::FocusOut),
+            "load" => Ok(Self::Load),
+            "error" => Ok(Self::Error),
             "dragenter" => Ok(Self::DragEnter),
             "dragover" => Ok(Self::DragOver),
             "dragleave" => Ok(Self::DragLeave),
@@ -437,6 +441,8 @@ pub enum DomEventData {
     WindowFocus,
     WindowBlur,
     SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -509,6 +515,8 @@ impl DomEventData {
             Self::Blur { .. } => "blur",
             Self::FocusIn { .. } => "focusin",
             Self::FocusOut { .. } => "focusout",
+            Self::Load => "load",
+            Self::Error => "error",
 
             Self::DragEnter { .. } => "dragenter",
             Self::DragOver { .. } => "dragover",
@@ -592,6 +600,8 @@ impl DomEventData {
             Self::Blur { .. } => DomEventKind::Blur,
             Self::FocusIn { .. } => DomEventKind::FocusIn,
             Self::FocusOut { .. } => DomEventKind::FocusOut,
+            Self::Load => DomEventKind::Load,
+            Self::Error => DomEventKind::Error,
 
             Self::DragEnter { .. } => DomEventKind::DragEnter,
             Self::DragOver { .. } => DomEventKind::DragOver,
@@ -670,6 +680,7 @@ impl DomEventData {
             Self::Blur { .. } => false,
             Self::FocusIn { .. } => false,
             Self::FocusOut { .. } => false,
+            Self::Load | Self::Error => false,
 
             Self::DragEnter { .. } => true,
             Self::DragOver { .. } => true,
@@ -749,6 +760,7 @@ impl DomEventData {
             Self::Blur { .. } => false,
             Self::FocusIn { .. } => true,
             Self::FocusOut { .. } => true,
+            Self::Load | Self::Error => false,
 
             Self::DragEnter { .. } => true,
             Self::DragOver { .. } => true,

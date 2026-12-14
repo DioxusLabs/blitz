@@ -3,6 +3,7 @@ use blitz_traits::node_id::NodeId;
 use markup5ever::local_name;
 use stylo_taffy::CopyStyleGetters;
 
+use crate::document::PendingImage;
 use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
@@ -603,33 +604,38 @@ impl BaseDocument {
                             status: Status::Ok,
                             image: cached_image.clone(),
                         })
-                    } else if let Some(waiting_list) = self.pending_images.get_mut(url_str) {
+                    } else if let Some(pending) = self.pending_images.get_mut(url_str) {
                         // Image is already being fetched, queue this node
                         #[cfg(feature = "tracing")]
                         tracing::info!("Image {url_str} already pending, queueing node {node_id}");
-                        waiting_list.push((node_id, kind.image_type(idx)));
+                        pending.waiting_nodes.push((node_id, kind.image_type(idx)));
                         Some(ImageResourceData::new(new_url.clone()))
                     } else {
                         // Start fetch and track as pending
                         #[cfg(feature = "tracing")]
                         tracing::info!("Fetching image {url_str}");
-                        self.pending_images
-                            .insert(url_str.to_string(), vec![(node_id, kind.image_type(idx))]);
-
+                        let handler = ResourceHandler::new(
+                            self.tx.clone(),
+                            doc_id,
+                            None, // Don't pass node_id, we'll handle via pending_images
+                            (**new_url).clone(),
+                            self.shell_provider.clone(),
+                            ImageHandler::new(kind.image_type(idx), self.font_ctx.clone()),
+                        );
+                        self.pending_images.insert(
+                            url_str.to_string(),
+                            PendingImage {
+                                request_id: handler.request_id(),
+                                waiting_nodes: vec![(node_id, kind.image_type(idx))],
+                            },
+                        );
                         self.net_provider.fetch(
                             doc_id,
                             crate::net::stamped_request(
                                 (**new_url).clone(),
                                 self.abort_signal.as_ref(),
                             ),
-                            ResourceHandler::boxed(
-                                self.tx.clone(),
-                                doc_id,
-                                None, // Don't pass node_id, we'll handle via pending_images
-                                (**new_url).clone(),
-                                self.shell_provider.clone(),
-                                ImageHandler::new(kind.image_type(idx), self.font_ctx.clone()),
-                            ),
+                            Box::new(handler),
                         );
 
                         Some(ImageResourceData::new(new_url.clone()))

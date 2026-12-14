@@ -131,6 +131,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
         DomEventData::FocusOut(_) => None,
+        DomEventData::Load | DomEventData::Error => None,
         DomEventData::Submit(_) | DomEventData::Reset(_) => None,
 
         // `dragenter` will be recreated by the sub-document's event driver from
@@ -373,6 +374,9 @@ pub(crate) fn handle_dom_event(
             // Do nothing (no default action)
         }
         DomEventData::PointerOver(_) => {
+            // Do nothing (no default action)
+        }
+        DomEventData::Load | DomEventData::Error => {
             // Do nothing (no default action)
         }
         DomEventData::PointerOut(_) => {
