@@ -454,7 +454,7 @@ impl DocumentMutator<'_> {
             || (cfg!(feature = "svg")
                 && matches!(
                     element.name.expanded(),
-                    nsname!(svg: "image") | nsname!(svg: "feImage")
+                    nsname!(svg:"image") | nsname!(svg:"feImage")
                 )
                 && *attr == local_name!("href"))
         {
@@ -1261,7 +1261,7 @@ impl<'doc> DocumentMutator<'doc> {
                 _ if cfg!(feature = "svg")
                     && matches!(
                         element.name.expanded(),
-                        nsname!(svg: "image") | nsname!(svg: "feImage")
+                        nsname!(svg:"image") | nsname!(svg:"feImage")
                     ) =>
                 {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id))

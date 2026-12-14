@@ -304,7 +304,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
     // the box like the CSS `transform` property it maps to.
     // https://svgwg.org/svg2-draft/coords.html#TransformProperty
     #[cfg(feature = "svg")]
-    let is_outermost_svg = expanded_name == nsname!(svg: "svg")
+    let is_outermost_svg = expanded_name == nsname!(svg:"svg")
         && node
             .parent_node()
             .and_then(|parent| parent.data.downcast_element())
@@ -341,7 +341,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         let value = attr.value.as_str();
 
         match attr.name.expanded() {
-            nsname!(xml: "lang") => lang = Some(value),
+            nsname!(xml:"lang") => lang = Some(value),
             nsname!("lang") if accepts_lang => lang = lang.or(Some(value)),
             _ => {}
         }
@@ -354,7 +354,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // A `font` element's `color`, `face` and `size` map to `color`,
         // `font-family` and `font-size`.
         // https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3
-        if expanded_name == nsname!(html: "font") {
+        if expanded_name == nsname!(html:"font") {
             if *name == local_name!("color")
                 && let Some(color) = parse_color_attr(value)
             {
@@ -394,12 +394,12 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         if *name == local_name!("valign")
             && matches!(
                 expanded_name,
-                nsname!(html: "thead")
-                    | nsname!(html: "tbody")
-                    | nsname!(html: "tfoot")
-                    | nsname!(html: "tr")
-                    | nsname!(html: "td")
-                    | nsname!(html: "th")
+                nsname!(html:"thead")
+                    | nsname!(html:"tbody")
+                    | nsname!(html:"tfoot")
+                    | nsname!(html:"tr")
+                    | nsname!(html:"td")
+                    | nsname!(html:"th")
             )
         {
             use style::values::generics::box_::BaselineShiftKeyword;
@@ -591,7 +591,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // the spec does not define them and browsers ignore them in both
         // standards and quirks mode -- body-margin-3a/3b assert exactly
         // that.
-        if expanded_name == nsname!(html: "body") {
+        if expanded_name == nsname!(html:"body") {
             // Matched as strings: these are not in the static atom set,
             // so `local_name!` will not compile for them.
             let margin =
@@ -646,15 +646,15 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         if *name == local_name!("bgcolor")
             && matches!(
                 expanded_name,
-                nsname!(html: "body")
-                    | nsname!(html: "marquee")
-                    | nsname!(html: "table")
-                    | nsname!(html: "thead")
-                    | nsname!(html: "tbody")
-                    | nsname!(html: "tfoot")
-                    | nsname!(html: "tr")
-                    | nsname!(html: "td")
-                    | nsname!(html: "th")
+                nsname!(html:"body")
+                    | nsname!(html:"marquee")
+                    | nsname!(html:"table")
+                    | nsname!(html:"thead")
+                    | nsname!(html:"tbody")
+                    | nsname!(html:"tfoot")
+                    | nsname!(html:"tr")
+                    | nsname!(html:"td")
+                    | nsname!(html:"th")
             )
             && let Some(color) = parse_color_attr(value)
         {

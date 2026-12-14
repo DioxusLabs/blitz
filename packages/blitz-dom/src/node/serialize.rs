@@ -45,7 +45,7 @@ const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 /// Writes an attribute's serialized name, per the HTML fragment serialization algorithm
 fn write_attr_name(name: &QualName, writer: &mut String) {
     match name.expanded() {
-        nsname!(xmlns: "xmlns")
+        nsname!(xmlns:"xmlns")
         | ExpandedName {
             ns: &ns!() | &ns!(html),
             ..
@@ -208,13 +208,13 @@ impl Node {
                         // Documents are parsed with scripting disabled, so `<noscript>` is not raw text
                         matches!(
                             el.name.expanded(),
-                            nsname!(html: "style")
-                                | nsname!(html: "script")
-                                | nsname!(html: "xmp")
-                                | nsname!(html: "iframe")
-                                | nsname!(html: "noembed")
-                                | nsname!(html: "noframes")
-                                | nsname!(html: "plaintext")
+                            nsname!(html:"style")
+                                | nsname!(html:"script")
+                                | nsname!(html:"xmp")
+                                | nsname!(html:"iframe")
+                                | nsname!(html:"noembed")
+                                | nsname!(html:"noframes")
+                                | nsname!(html:"plaintext")
                         )
                     });
                 if in_raw_text_element {

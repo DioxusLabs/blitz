@@ -521,13 +521,13 @@ impl ElementData {
                 .find(|attr| attr.name.expanded() == name)
                 .map(|attr| &*attr.value)
         };
-        href(nsname!("href")).or_else(|| href(nsname!(xlink: "href")))
+        href(nsname!("href")).or_else(|| href(nsname!(xlink:"href")))
     }
 
     pub(crate) fn flush_required_state(&mut self) {
         if !matches!(
             self.name.expanded(),
-            nsname!(html: "input") | nsname!(html: "select") | nsname!(html: "textarea")
+            nsname!(html:"input") | nsname!(html:"select") | nsname!(html:"textarea")
         ) {
             return;
         }

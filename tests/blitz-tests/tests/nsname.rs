@@ -7,14 +7,14 @@ fn nsname_constructs_and_matches_expanded_names() {
     let src = QualName::new(None, "".into(), "src".into());
     let html_src = QualName::new(None, "http://www.w3.org/1999/xhtml".into(), "src".into());
 
-    assert_eq!(html_img.expanded(), blitz_dom::nsname!(html: "img"));
-    assert_eq!(svg_a.expanded(), blitz_dom::nsname!(svg: "a"));
+    assert_eq!(html_img.expanded(), blitz_dom::nsname!(html:"img"));
+    assert_eq!(svg_a.expanded(), blitz_dom::nsname!(svg:"a"));
     assert_eq!(src.expanded(), blitz_dom::nsname!("src"));
     assert_ne!(html_src.expanded(), blitz_dom::nsname!("src"));
 
     let classify = |name: &QualName| match name.expanded() {
-        blitz_dom::nsname!(html: "img") => Some("html img"),
-        blitz_dom::nsname!(svg: "a") => Some("svg a"),
+        blitz_dom::nsname!(html:"img") => Some("html img"),
+        blitz_dom::nsname!(svg:"a") => Some("svg a"),
         blitz_dom::nsname!("src") => Some("src"),
         _ => None,
     };

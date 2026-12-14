@@ -303,7 +303,7 @@ macro_rules! qual_name {
 
 /// Creates an [`ExpandedName`](crate::ExpandedName) for use in expressions or patterns.
 ///
-/// Use `nsname!(html: "img")` or `nsname!(svg: "a")` to specify a namespace,
+/// Use `nsname!(html:"img")` or `nsname!(svg:"a")` to specify a namespace,
 /// and `nsname!("src")` for the empty namespace.
 #[macro_export]
 macro_rules! nsname {
