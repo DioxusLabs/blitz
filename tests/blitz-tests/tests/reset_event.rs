@@ -134,6 +134,35 @@ fn reset_button_and_input_dispatch_on_the_form_before_default_action() {
 }
 
 #[test]
+fn reset_skips_dropped_and_detached_controls() {
+    let mut harness = Harness::from_html(
+        r#"<form id="f">
+            <input id="dropped">
+            <input id="detached" type="checkbox" checked>
+        </form>"#,
+    );
+    let mut doc = harness.base_mut();
+    let form = node_id(&doc, "#f");
+    let dropped = node_id(&doc, "#dropped");
+    let detached = node_id(&doc, "#detached");
+    doc.get_node_mut(detached)
+        .unwrap()
+        .element_data_mut()
+        .unwrap()
+        .set_checkbox_input_checked(false);
+    {
+        let mut mutator = doc.mutate();
+        mutator.remove_and_drop_node(dropped);
+        mutator.remove_node(detached);
+    }
+
+    doc.reset_form(form);
+
+    let checkbox = doc.get_node(detached).unwrap().element_data().unwrap();
+    assert_eq!(checkbox.checkbox_input_checked(), Some(false));
+}
+
+#[test]
 fn reset_requires_an_enabled_control_with_a_form_owner() {
     let mut harness = Harness::from_html(
         r#"<form id="f">

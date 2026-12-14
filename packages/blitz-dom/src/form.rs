@@ -95,12 +95,16 @@ impl BaseDocument {
             return;
         }
 
-        let controls: Vec<_> = TreeTraverser::new(self)
-            .filter(|id| self.controls_to_form.get(id) == Some(&form_id))
+        let controls: Vec<_> = self
+            .controls_to_form
+            .iter()
+            .filter_map(|(&id, &owner)| (owner == form_id).then_some(id))
             .collect();
         let mut changed = false;
         for id in controls {
-            let node = &self.nodes[id];
+            let Some(node) = self.get_node(id).filter(|node| node.flags.is_in_document()) else {
+                continue;
+            };
             let Some(element) = node.element_data() else {
                 continue;
             };
