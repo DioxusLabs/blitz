@@ -112,6 +112,38 @@ fn submitter_overrides_reach_the_navigation_provider() {
 }
 
 #[test]
+fn only_submit_controls_submit_the_form_on_click() {
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(
+        r#"<form id="f" action="/default" method="post">
+            <button type="button" style="position:fixed;left:0;top:0;width:80px;height:40px">Button</button>
+            <input id="image" type="IMAGE" formaction="/image" formmethod="get"
+                style="position:fixed;left:100px;top:0;width:80px;height:40px">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    let image = doc.query_selector("#image").unwrap().unwrap();
+    let mut recorder = SubmitRecorder {
+        prevent: false,
+        seen: Vec::new(),
+    };
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 20.0, 20.0);
+    }
+    assert!(recorder.seen.is_empty());
+    assert!(nav.take().is_empty());
+
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 120.0, 20.0);
+    }
+    assert_eq!(recorder.seen, [(form, Some(image), true, true)]);
+    assert_eq!(nav.take(), ["https://example.com/image?"]);
+}
+
+#[test]
 fn submit_button_click_dispatches_cancelable_submit_event() {
     let html = r#"<html><body style="margin:0">
         <form id="f" action="/search">
