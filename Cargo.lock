@@ -7523,7 +7523,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.44.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -7649,7 +7649,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.7.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -8097,7 +8097,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -8156,7 +8156,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "string_cache 0.11.0",
  "string_cache_codegen",
@@ -8165,7 +8165,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -8177,7 +8177,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -8186,7 +8186,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "app_units",
  "cssparser",
@@ -8205,7 +8205,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "toml",
 ]
@@ -8223,7 +8223,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.26.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -8662,7 +8662,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "to_shmem"
 version = "0.9.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "cssparser",
  "hashbrown 0.17.2",
@@ -8676,7 +8676,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/DioxusLabs/stylo?rev=c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0#c2f665f2a3d7f1717b6a108e6bc4f47fb08f5af0"
+source = "git+https://github.com/DioxusLabs/stylo?rev=00647391c24844197f6863777cd9d711b370592a#00647391c24844197f6863777cd9d711b370592a"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
