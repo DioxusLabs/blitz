@@ -1,5 +1,6 @@
 use blitz_traits::node_id::NodeId;
 use parley::{AlignmentOptions, BreakReason, IndentOptions};
+use smallvec::SmallVec;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{
     computed::{BaselineSource, CSSPixelLength, Contain},
@@ -95,6 +96,15 @@ fn inline_box_inputs(
         _ => {}
     }
     inputs
+}
+
+/// Inline-box metrics saved across a horizontal `ComputeSize` pass so the fast
+/// path can restore them without cloning the full `parley::Layout`.
+#[derive(Clone, Copy)]
+struct InlineBoxMetrics {
+    width: f32,
+    height: f32,
+    baseline: Option<f32>,
 }
 
 /// A float met mid-line, laid out but not yet placed in the block formatting context
@@ -521,19 +531,34 @@ impl LayoutPassState<'_> {
         };
 
         let perform_layout = inputs.run_mode == RunMode::PerformLayout;
+        let horizontal_measure = !perform_layout && inputs.axis == RequestedAxis::Horizontal;
 
         // Update inline boxes
         let inline_box_count = inline_layout.layout.inline_boxes().len();
 
         // Measure passes must not leave measure-time state (inline box sizes, line breaks)
         // in the persistent inline layout: painting uses that state, and a cache hit on a
-        // later full layout pass would not recompute it. Snapshot it here and restore it
-        // before returning. Skip the clone on pure horizontal measures without inline boxes
-        // (which don't break lines) and before the first layout pass (no lines to preserve).
-        let needs_layout_snapshot = !perform_layout
-            && !inline_layout.layout.is_empty()
-            && (inputs.axis != RequestedAxis::Horizontal || inline_box_count > 0);
-        let saved_layout = needs_layout_snapshot.then(|| inline_layout.layout.clone());
+        // later full layout pass would not recompute it. Horizontal measures don't break
+        // lines, so they only need to save and restore inline-box metrics; vertical/both
+        // measures snapshot the full layout. Before the first layout pass there are no
+        // lines to preserve.
+        let needs_restore = !perform_layout && !inline_layout.layout.is_empty();
+        let saved_layout =
+            (needs_restore && !horizontal_measure).then(|| inline_layout.layout.clone());
+        let saved_inline_boxes: SmallVec<[InlineBoxMetrics; 4]> =
+            if needs_restore && horizontal_measure && inline_box_count > 0 {
+                inline_layout
+                    .layout
+                    .inline_boxes()
+                    .map(|ibox| InlineBoxMetrics {
+                        width: ibox.width,
+                        height: ibox.height,
+                        baseline: ibox.baseline,
+                    })
+                    .collect()
+            } else {
+                SmallVec::new()
+            };
         for index in 0..inline_box_count {
             inline_layout.layout.edit_inline_box(index, |ibox| {
                 let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
@@ -752,12 +777,14 @@ impl LayoutPassState<'_> {
         );
         // block_ctx.apply_content_box_inset([container_pb.left, container_pb.right]);
 
-        if inputs.run_mode == taffy::RunMode::ComputeSize
-            && inputs.axis == RequestedAxis::Horizontal
-        {
-            // Restore the pre-measure inline layout state and put the layout back
-            if let Some(saved) = saved_layout {
-                inline_layout.layout = saved;
+        if horizontal_measure {
+            // Restore the pre-measure inline-box metrics and put the layout back
+            for (index, saved) in saved_inline_boxes.into_iter().enumerate() {
+                inline_layout.layout.edit_inline_box(index, |ibox| {
+                    ibox.width = saved.width;
+                    ibox.height = saved.height;
+                    ibox.baseline = saved.baseline;
+                });
             }
             self.nodes[node_id]
                 .data
