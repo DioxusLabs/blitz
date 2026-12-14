@@ -1,9 +1,9 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData, NativeFocusData,
-    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData,
-    NativeTransitionData, NativeWheelData, NodeHandle,
+    BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData, NativeConverter, NativeDragData,
+    NativeFocusData, NativeFormData, NativePointerData, NativeResizeData, NativeScrollData,
+    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -369,6 +369,20 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::KeyUp(kevent)
             | DomEventData::KeyPress(kevent) => {
                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
+            }
+
+            DomEventData::BeforeInput(data) => {
+                let value = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.editor.raw_text().to_string())
+                    .unwrap_or_default();
+                Some(wrap_event_data(NativeBeforeInputData {
+                    event: data.clone(),
+                    value,
+                }))
             }
 
             DomEventData::Input(data) | DomEventData::Change(data) => {

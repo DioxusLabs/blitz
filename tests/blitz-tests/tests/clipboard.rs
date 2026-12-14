@@ -49,7 +49,7 @@ fn paste_dispatches_input_only_with_focused_text_input() {
     let events = harness.dispatch_recorded([UiEvent::untimed(UiEventData::Paste(
         "from clipboard".into(),
     ))]);
-    assert_eq!(events, ["input"]);
+    assert_eq!(events, ["beforeinput", "input"]);
     assert_eq!(
         harness
             .base()

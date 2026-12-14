@@ -11,7 +11,7 @@ use blitz_traits::events::{
 };
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::handle_ime_event;
-use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
+use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{
     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
@@ -102,6 +102,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
+        DomEventData::BeforeInput(_) => None,
         DomEventData::Input(_) | DomEventData::Change(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
@@ -187,6 +188,7 @@ pub(crate) fn handle_dom_event(
     let may_move_text_input_caret = match &event.data {
         DomEventData::KeyDown(_)
         | DomEventData::KeyPress(_)
+        | DomEventData::BeforeInput(_)
         | DomEventData::AppleStandardKeybinding(_)
         | DomEventData::Ime(_)
         | DomEventData::Click(_) => true,
@@ -313,6 +315,11 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::Ime(event) => {
             handle_ime_event(doc, event.clone(), timestamp);
+        }
+        DomEventData::BeforeInput(before_input) => {
+            if event.is_trusted() {
+                handle_before_input_event(doc, target_node_id, before_input, timestamp);
+            }
         }
         DomEventData::Input(_) | DomEventData::Change(_) => {
             // Do nothing (no default action)
