@@ -7,7 +7,7 @@ use style::counter_style::{CounterStyle, Symbol, SymbolsType};
 use style::data::ElementStyles;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Counters as CountersStruct;
-use style::values::computed::{Content, ContentItem};
+use style::values::computed::{Contain, Content, ContentItem};
 
 use crate::BaseDocument;
 use crate::document::DocumentFlags;
@@ -101,9 +101,9 @@ impl CounterState {
         self.undo_log.push(name.clone());
     }
 
-    fn set(&mut self, name: &Atom, value: i32, scope_id: usize) {
+    fn set(&mut self, name: &Atom, value: i32, scope_id: usize, min_scope: usize) {
         let stack = self.stacks.entry(name.clone()).or_default();
-        if let Some(top) = stack.last_mut() {
+        if let Some(top) = stack.last_mut().filter(|e| e.scope_id >= min_scope) {
             top.value = value;
         } else {
             stack.push(CounterEntry { value, scope_id });
@@ -111,9 +111,9 @@ impl CounterState {
         }
     }
 
-    fn increment(&mut self, name: &Atom, delta: i32, scope_id: usize) {
+    fn increment(&mut self, name: &Atom, delta: i32, scope_id: usize, min_scope: usize) {
         let stack = self.stacks.entry(name.clone()).or_default();
-        if let Some(top) = stack.last_mut() {
+        if let Some(top) = stack.last_mut().filter(|e| e.scope_id >= min_scope) {
             top.value = top.value.saturating_add(delta);
         } else {
             stack.push(CounterEntry {
@@ -124,7 +124,7 @@ impl CounterState {
         }
     }
 
-    fn apply_style(&mut self, counters: &CountersStruct, scope_id: usize) {
+    fn apply_style(&mut self, counters: &CountersStruct, scope_id: usize, min_scope: usize) {
         for pair in counters.counter_reset.iter() {
             let value = if pair.is_reversed && pair.value == i32::MIN {
                 0
@@ -134,10 +134,10 @@ impl CounterState {
             self.reset(&pair.name.0, value, scope_id);
         }
         for pair in counters.counter_set.iter() {
-            self.set(&pair.name.0, pair.value, scope_id);
+            self.set(&pair.name.0, pair.value, scope_id, min_scope);
         }
         for pair in counters.counter_increment.iter() {
-            self.increment(&pair.name.0, pair.value, scope_id);
+            self.increment(&pair.name.0, pair.value, scope_id, min_scope);
         }
     }
 
@@ -451,6 +451,7 @@ impl BaseDocument {
             root_id,
             &mut state,
             root_scope,
+            0,
             &mut any_counter_seen,
             &mut new_content,
         );
@@ -468,6 +469,7 @@ impl BaseDocument {
         node_id: NodeId,
         state: &mut CounterState,
         scope_id: usize,
+        min_scope: usize,
         any_counter_seen: &mut bool,
         new_content: &mut HashMap<(NodeId, u8), String>,
     ) {
@@ -492,14 +494,32 @@ impl BaseDocument {
             (primary.clone(), before, after)
         };
 
-        let counters = primary.get_counters();
-        if !counters.counter_reset.is_empty()
-            || !counters.counter_set.is_empty()
-            || !counters.counter_increment.is_empty()
-        {
-            *any_counter_seen = true;
-            state.apply_style(counters, scope_id);
-        }
+        let is_contents = primary.get_box().display.is_contents();
+        let (child_undo_mark, child_scope, child_min_scope) = if is_contents {
+            (None, scope_id, min_scope)
+        } else {
+            let counters = primary.get_counters();
+            if !counters.counter_reset.is_empty()
+                || !counters.counter_set.is_empty()
+                || !counters.counter_increment.is_empty()
+            {
+                *any_counter_seen = true;
+                state.apply_style(counters, scope_id, min_scope);
+            }
+
+            let mark = state.undo_mark();
+            let child_scope = state.alloc_scope();
+            let child_min_scope = if primary
+                .get_box()
+                .slow_clone_contain()
+                .contains(Contain::STYLE)
+            {
+                child_scope
+            } else {
+                min_scope
+            };
+            (Some(mark), child_scope, child_min_scope)
+        };
 
         if let Some(before_style) = before_style {
             self.evaluate_pseudo_counters(
@@ -507,19 +527,24 @@ impl BaseDocument {
                 BEFORE_PSEUDO_IDX,
                 &before_style,
                 state,
-                scope_id,
-                true,
+                child_scope,
+                child_min_scope,
                 any_counter_seen,
                 new_content,
             );
         }
 
-        let child_undo_mark = state.undo_mark();
-        let child_scope = state.alloc_scope();
         let child_count = self.nodes[node_id].children.len();
         for i in 0..child_count {
             let child_id = self.nodes[node_id].children[i];
-            self.visit_counters(child_id, state, child_scope, any_counter_seen, new_content);
+            self.visit_counters(
+                child_id,
+                state,
+                child_scope,
+                child_min_scope,
+                any_counter_seen,
+                new_content,
+            );
         }
 
         if let Some(after_style) = after_style {
@@ -529,13 +554,15 @@ impl BaseDocument {
                 &after_style,
                 state,
                 child_scope,
-                false,
+                child_min_scope,
                 any_counter_seen,
                 new_content,
             );
         }
 
-        state.unwind(child_undo_mark);
+        if let Some(mark) = child_undo_mark {
+            state.unwind(mark);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -546,7 +573,7 @@ impl BaseDocument {
         pe_style: &ComputedValues,
         state: &mut CounterState,
         scope_id: usize,
-        is_before: bool,
+        min_scope: usize,
         any_counter_seen: &mut bool,
         new_content: &mut HashMap<(NodeId, u8), String>,
     ) {
@@ -565,14 +592,8 @@ impl BaseDocument {
         }
         *any_counter_seen = true;
 
-        let (undo_mark, pseudo_scope) = if is_before {
-            (Some(state.undo_mark()), state.alloc_scope())
-        } else {
-            (None, scope_id)
-        };
-
-        if has_counter_ops {
-            state.apply_style(counters, pseudo_scope);
+        if has_counter_ops && !pe_style.get_box().display.is_contents() {
+            state.apply_style(counters, scope_id, min_scope);
         }
 
         if has_counter_content {
@@ -582,10 +603,6 @@ impl BaseDocument {
                 }
                 new_content.insert((owner_id, pseudo_idx as u8), resolved_text);
             }
-        }
-
-        if let Some(mark) = undo_mark {
-            state.unwind(mark);
         }
     }
 
