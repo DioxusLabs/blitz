@@ -939,9 +939,10 @@ fn create_text_editor(
         element.special_data = SpecialElementData::TextInput(text_input_data);
 
         // An input focused before its editor existed (e.g. focused before the first layout)
-        // could not enable IME when it was focused, so enable it now.
+        // could not enable IME or snapshot its committed value when it was focused.
         if is_focussed {
             doc.shell_provider.set_ime_enabled(true);
+            doc.focused_input_committed_value = Some(initial_text);
         }
     }
 
