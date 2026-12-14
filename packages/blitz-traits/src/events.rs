@@ -249,6 +249,7 @@ pub enum DomEventKind {
 
     AppleStandardKeybinding,
     Select,
+    ViewportResize,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -287,6 +288,7 @@ impl FromStr for DomEventKind {
             "scrollend" => Ok(Self::ScrollEnd),
             "wheel" => Ok(Self::Wheel),
             "resize" => Ok(Self::Resize),
+            "viewportresize" => Ok(Self::ViewportResize),
 
             "click" => Ok(Self::Click),
             "auxclick" => Ok(Self::AuxClick),
@@ -399,6 +401,7 @@ pub enum DomEventData {
 
     AppleStandardKeybinding(SmolStr),
     Select(BlitzSelectEvent),
+    ViewportResize(BlitzViewportResizeEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -441,6 +444,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => "scrollend",
             Self::Wheel { .. } => "wheel",
             Self::Resize { .. } => "resize",
+            Self::ViewportResize { .. } => "viewportresize",
 
             Self::Click { .. } => "click",
             Self::AuxClick { .. } => "auxclick",
@@ -512,6 +516,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => DomEventKind::ScrollEnd,
             Self::Wheel { .. } => DomEventKind::Wheel,
             Self::Resize { .. } => DomEventKind::Resize,
+            Self::ViewportResize { .. } => DomEventKind::ViewportResize,
 
             Self::Click { .. } => DomEventKind::Click,
             Self::AuxClick { .. } => DomEventKind::AuxClick,
@@ -583,6 +588,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::ViewportResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -654,6 +660,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::ViewportResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -1100,6 +1107,13 @@ pub struct BlitzResizeEvent {
     pub border_box_height: f32,
     pub content_box_width: f32,
     pub content_box_height: f32,
+}
+
+/// The new inner viewport size in CSS pixels, including the effect of page zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlitzViewportResizeEvent {
+    pub width: f32,
+    pub height: f32,
 }
 
 // struct PointerInputState {

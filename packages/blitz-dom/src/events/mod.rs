@@ -115,7 +115,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::TransitionStart(_) => None,
         DomEventData::TransitionEnd(_) => None,
         DomEventData::TransitionCancel(_) => None,
-        DomEventData::Resize(_) => None,
+        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
@@ -372,7 +372,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
             // Handled elsewhere
         }
-        DomEventData::Resize(_) => {
+        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => {
             // Do nothing (no default action)
         }
         DomEventData::AnimationStart(_)

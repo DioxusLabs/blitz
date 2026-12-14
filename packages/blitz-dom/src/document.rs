@@ -26,7 +26,8 @@ use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
     BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords, UiEvent,
+    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
@@ -838,10 +839,10 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll` or `resize` event replaces an event of the same kind for the same target
-    /// at the back of the queue, so several of them queued before the queue is drained
-    /// dispatch one event with the latest data. Only the back of the queue is considered,
-    /// which keeps these events in order relative to other events.
+    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// kind for the same target at the back of the queue, so several of them queued before
+    /// the queue is drained dispatch one event with the latest data. Only the back of the
+    /// queue is considered, which keeps these events in order relative to other events.
     pub fn queue_event(&mut self, event: DomEvent) {
         self.pending_events.push(event);
     }
@@ -2827,11 +2828,24 @@ impl BaseDocument {
 
         let media_data = make_media_data(&self.viewport, self.media_type.clone());
         let device = self.stylist.device_mut();
+        let new_css_size = media_data.viewport_size;
+        let viewport_size_changed = device.viewport_size() != new_css_size;
         let old_viewport_size = device.au_viewport_size();
         device.set_media_data(media_data);
         let viewport_units_changed =
             old_viewport_size != device.au_viewport_size() && device.used_viewport_size();
         self.restyle_for_device_change(viewport_units_changed);
+
+        if viewport_size_changed {
+            self.queue_ua_event(
+                self.root_node().id,
+                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                    width: new_css_size.width,
+                    height: new_css_size.height,
+                }),
+                self.frame_time,
+            );
+        }
 
         // Text is shaped at a specific scale factor, so cached inline layouts
         // must be invalidated when the scale changes, as must every node's
