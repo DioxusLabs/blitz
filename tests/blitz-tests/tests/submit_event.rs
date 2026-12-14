@@ -87,6 +87,31 @@ fn key_enter() -> UiEvent {
 }
 
 #[test]
+fn submitter_overrides_reach_the_navigation_provider() {
+    let nav = Arc::new(RecordingNav::default());
+    let doc = html_doc(
+        r#"<form id="f" action="/default" method="post">
+            <input name="q" value="blitz">
+            <button id="btn" formaction="/button" formmethod="get">Go</button>
+            <input id="send" type="submit" formaction="/input" formmethod="get">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    for selector in ["#btn", "#send"] {
+        let submitter = doc.query_selector(selector).unwrap().unwrap();
+        doc.submit_form(form, submitter);
+    }
+    assert_eq!(
+        nav.take(),
+        [
+            "https://example.com/button?q=blitz",
+            "https://example.com/input?q=blitz",
+        ]
+    );
+}
+
+#[test]
 fn submit_button_click_dispatches_cancelable_submit_event() {
     let html = r#"<html><body style="margin:0">
         <form id="f" action="/search">
