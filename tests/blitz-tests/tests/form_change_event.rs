@@ -330,6 +330,44 @@ fn text_input_enter_commits_change_once_and_before_submit() {
 }
 
 #[test]
+fn password_input_change_compares_and_dispatches_unmasked_value() {
+    let mut harness = Harness::from_html(
+        r#"<html><body>
+            <input id="password" type="password" value="a" style="width:100px;height:24px">
+            <button id="other" style="width:60px;height:24px">Other</button>
+        </body></html>"#,
+    );
+    let password = harness.node("#password");
+    click_form_events(&mut harness, "#password");
+    assert!(dispatch_form_events(&mut harness, [key_named(NamedKey::Enter)]).is_empty());
+
+    let events = dispatch_form_events(
+        &mut harness,
+        [key_backspace(), key_char("b"), key_named(NamedKey::Enter)],
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.name == "change")
+            .map(|event| (event.target, event.value.as_str()))
+            .collect::<Vec<_>>(),
+        [(password, "b")]
+    );
+    assert!(dispatch_form_events(&mut harness, [key_named(NamedKey::Enter)]).is_empty());
+
+    dispatch_form_events(&mut harness, [key_backspace()]);
+    let events = click_form_events(&mut harness, "#other");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.name == "change")
+            .map(|event| (event.target, event.value.as_str()))
+            .collect::<Vec<_>>(),
+        [(password, "")]
+    );
+}
+
+#[test]
 fn textarea_enter_does_not_commit_but_blur_does() {
     let mut harness = Harness::from_html(
         r#"<html><body>

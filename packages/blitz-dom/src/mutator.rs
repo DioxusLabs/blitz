@@ -405,7 +405,7 @@ impl DocumentMutator<'_> {
         if *attr == local_name!("value") {
             if let Some(input_data) = element.text_input_data_mut() {
                 // Update text input value
-                if input_data.editor.text() != value {
+                if input_data.editor.raw_text() != value {
                     input_data.set_text(
                         &mut self.doc.font_ctx.lock().unwrap(),
                         &mut self.doc.layout_ctx,
@@ -551,7 +551,7 @@ impl DocumentMutator<'_> {
         // Update text input value
         if name.local == local_name!("value") {
             if let Some(input_data) = element.text_input_data_mut() {
-                if input_data.editor.text() != "" {
+                if input_data.editor.raw_text() != "" {
                     input_data.set_text(
                         &mut self.doc.font_ctx.lock().unwrap(),
                         &mut self.doc.layout_ctx,
