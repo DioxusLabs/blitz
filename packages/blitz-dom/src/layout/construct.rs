@@ -445,13 +445,14 @@ fn collect_layout_children_with_wrap(
                 .downcast_element()
                 .and_then(|el| el.attr(local_name!("type")));
             if tag_name == "textarea" {
-                create_text_editor(doc, container_node_id, true);
+                create_text_editor(doc, container_node_id, true, false);
                 return;
             } else if matches!(
                 type_attr,
                 None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url")
             ) {
-                create_text_editor(doc, container_node_id, false);
+                let is_password = type_attr == Some("password");
+                create_text_editor(doc, container_node_id, false, is_password);
                 return;
             } else if matches!(type_attr, Some("checkbox" | "radio")) {
                 create_checkbox_input(doc, container_node_id);
@@ -903,7 +904,12 @@ fn collect_complex_layout_children(
     out.maybe_push_anon_block(doc);
 }
 
-fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multiline: bool) {
+fn create_text_editor(
+    doc: &mut BaseDocument,
+    input_element_id: NodeId,
+    is_multiline: bool,
+    is_password: bool,
+) {
     let node = &mut doc.nodes[input_element_id];
     let parley_style = node
         .primary_styles()
@@ -968,6 +974,11 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     styles.insert(StyleProperty::Brush(parley_style.brush));
     editor.set_alignment(alignment);
     editor.set_base_direction(base_direction);
+
+    // This runs again when the `type` attribute changes, which is what masks or reveals the value.
+    editor
+        .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
+        .set_masked(is_password);
 
     // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
     // layout knows its width.
