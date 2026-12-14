@@ -33,11 +33,11 @@ impl EventHandler for ViewportResizeRecorder {
     }
 }
 
-fn make_doc() -> HtmlDocument {
+fn make_doc(viewport: Viewport) -> HtmlDocument {
     HtmlDocument::from_html(
         "<!doctype html><html><body></body></html>",
         DocumentConfig {
-            viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+            viewport: Some(viewport),
             ..Default::default()
         },
     )
@@ -51,7 +51,7 @@ fn drain_viewport_resizes(doc: &mut HtmlDocument) -> Vec<BlitzViewportResizeEven
 
 #[test]
 fn viewport_resize_reports_inner_size_in_css_pixels() {
-    let mut doc = make_doc();
+    let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
     assert!(drain_viewport_resizes(&mut doc).is_empty());
 
@@ -77,8 +77,36 @@ fn viewport_resize_reports_inner_size_in_css_pixels() {
 }
 
 #[test]
+fn initial_viewport_size_does_not_queue_viewport_resize() {
+    let mut doc = make_doc(Viewport::default());
+    doc.set_viewport(Viewport::new(800, 600, 1.0, ColorScheme::Light));
+    doc.resolve_at_time_origin();
+    assert!(drain_viewport_resizes(&mut doc).is_empty());
+
+    doc.set_viewport(Viewport::default());
+    doc.resolve_at_time_origin();
+    assert_eq!(
+        drain_viewport_resizes(&mut doc),
+        [BlitzViewportResizeEvent {
+            width: 0.0,
+            height: 0.0,
+        }]
+    );
+
+    doc.set_viewport(Viewport::new(900, 700, 1.0, ColorScheme::Light));
+    doc.resolve_at_time_origin();
+    assert_eq!(
+        drain_viewport_resizes(&mut doc),
+        [BlitzViewportResizeEvent {
+            width: 900.0,
+            height: 700.0,
+        }]
+    );
+}
+
+#[test]
 fn unchanged_css_size_does_not_queue_viewport_resize() {
-    let mut doc = make_doc();
+    let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
 
     doc.set_viewport(Viewport::new(1600, 1200, 2.0, ColorScheme::Dark));
@@ -93,7 +121,7 @@ fn unchanged_css_size_does_not_queue_viewport_resize() {
 
 #[test]
 fn queued_viewport_resizes_coalesce_to_latest_size() {
-    let mut doc = make_doc();
+    let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
 
     doc.viewport_mut().window_size = (900, 700);

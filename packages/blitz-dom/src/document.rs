@@ -269,6 +269,7 @@ pub struct BaseDocument {
     pub(crate) devtool_settings: DevtoolSettings,
     // Viewport details such as the dimensions, HiDPI scale, and zoom factor,
     pub(crate) viewport: Viewport,
+    viewport_initialized: bool,
     /// CSS media type used to evaluate `@media` rules.
     pub(crate) media_type: MediaType,
     /// Changes to the stylist [`Device`] that have been requested since the
@@ -558,6 +559,7 @@ impl BaseDocument {
             animations: DocumentAnimationSet::default(),
             snapshots,
             nodes_to_id,
+            viewport_initialized: viewport.window_size != (0, 0),
             viewport,
             media_type,
             pending_device_changes: DeviceChanges::empty(),
@@ -2836,7 +2838,7 @@ impl BaseDocument {
             old_viewport_size != device.au_viewport_size() && device.used_viewport_size();
         self.restyle_for_device_change(viewport_units_changed);
 
-        if viewport_size_changed {
+        if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
             self.queue_ua_event(
                 self.root_node().id,
                 DomEventData::ViewportResize(BlitzViewportResizeEvent {
