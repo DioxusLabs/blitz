@@ -13,6 +13,7 @@ use icu_properties::{CodePointMapData, CodePointMapDataBorrowed};
 use icu_segmenter::{WordSegmenter, WordSegmenterBorrowed, options::WordBreakInvariantOptions};
 use parley::WhiteSpaceCollapse;
 use std::fmt;
+use std::range::Range;
 #[cfg(feature = "text-transform-icu")]
 use writeable::Writeable;
 
@@ -533,8 +534,8 @@ impl<'a> OutputSink<'a> {
         let text = start..self.len();
         if !(single && source.len() == text.len()) {
             self.changes.push(TextChange {
-                source: source.into(),
-                text: text.into(),
+                source: Range::from(source),
+                text: Range::from(text),
             });
         }
     }

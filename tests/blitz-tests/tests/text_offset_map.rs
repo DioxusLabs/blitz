@@ -6,6 +6,7 @@ use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::{ColorScheme, Viewport};
+use std::range::Range;
 use std::sync::Arc;
 
 fn layout_doc(html: &str) -> HtmlDocument {
@@ -81,7 +82,7 @@ fn display_contents_collapses_to_its_own_space() {
     let layout = inline_layout(&doc);
     assert_eq!(layout.text, "ａ\u{3000}\u{FFFC}");
     let img = doc.query_selector("#i").unwrap().unwrap();
-    assert_eq!(layout.offset_map.layout_range(img), Some((6..9).into()));
+    assert_eq!(layout.offset_map.layout_range(img), Some(Range::from(6..9)));
 }
 
 #[test]

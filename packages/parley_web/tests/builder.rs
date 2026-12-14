@@ -7,6 +7,7 @@ use parley::{
 use parley_web::{
     CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap, TextTransform,
 };
+use std::range::Range;
 
 fn build(
     root_transform: CaseTransform,
@@ -154,6 +155,6 @@ fn capitalize_restarts_after_inline_boxes() {
         b.push_text(3, "cd");
     });
     assert_eq!(text, "Ab\u{FFFC}Cd");
-    assert_eq!(map.layout_range(2), Some((2..5).into()));
+    assert_eq!(map.layout_range(2), Some(Range::from(2..5)));
     assert_eq!(layout.inline_boxes().len(), 1);
 }

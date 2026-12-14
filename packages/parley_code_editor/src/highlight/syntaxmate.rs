@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::range::Range;
 
 use peniko::Color;
 use syntaxmate::{
@@ -104,7 +105,7 @@ impl SyntaxHighlighter for SyntaxmateHighlighter {
                 let style = self.style(token);
                 if style != default {
                     spans.push(StyledSpan {
-                        range: token.range().into(),
+                        range: Range::from(token.range()),
                         style,
                     });
                 }

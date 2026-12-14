@@ -9,6 +9,7 @@ use parley_web::{
     Affinity, CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap,
     TextTransform,
 };
+use std::range::Range;
 
 /// The computed styles of a text node that the collapser and transformer read.
 #[derive(Clone, Copy)]
@@ -245,7 +246,7 @@ fn breaks_and_inline_boxes() {
     assert_eq!(laid.layout_offsets(1, 5), [0, 1, 1, 2, 2, 3]);
     // " c" -> "c": its space collapsed into the one before the float.
     assert_eq!(laid.layout_offsets(5, 2), [7, 7, 8]);
-    assert_eq!(laid.map.layout_range(6), Some((8..9).into()));
+    assert_eq!(laid.map.layout_range(6), Some(Range::from(8..9)));
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn out_of_flow_boxes_follow_pending_space() {
         None,
     );
     assert_eq!(laid.text, "a b");
-    assert_eq!(laid.map.layout_range(2), Some((2..2).into()));
+    assert_eq!(laid.map.layout_range(2), Some(Range::from(2..2)));
     let anchor = laid
         .layout
         .floated_boxes()

@@ -172,8 +172,8 @@ impl<Id: Copy + Ord> Collapser<Id> {
         white_space: WhiteSpace,
     ) {
         let generated = TextChange {
-            source: (0..0).into(),
-            text: (0..text.len()).into(),
+            source: Range::from(0..0),
+            text: Range::from(0..text.len()),
         };
         self.push_text(runs, style, node, "", text, &[generated], white_space);
     }
@@ -248,7 +248,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                 style,
                 text,
                 changes,
-                (0..text.len()).into(),
+                Range::from(0..text.len()),
                 UnitKind::Identity,
             );
             return;
@@ -270,7 +270,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    (pos..pos + c.len_utf8()).into(),
+                    Range::from(pos..pos + c.len_utf8()),
                     UnitKind::Identity,
                 );
                 pos += c.len_utf8();
@@ -292,7 +292,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    (pos..pos + len).into(),
+                    Range::from(pos..pos + len),
                     UnitKind::CollapsibleText,
                 );
                 pos += len;

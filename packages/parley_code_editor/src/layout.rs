@@ -141,7 +141,7 @@ pub(crate) fn range_rects(layout: &TextLayout, cols: Range<usize>) -> Vec<Boundi
 
 /// The byte range of `line`'s content (excluding its line ending)
 pub(crate) fn line_range(buffer: &Buffer, line: usize) -> Range<usize> {
-    (buffer.offset_of_line(line)..buffer.line_end_offset(line, true)).into()
+    Range::from(buffer.offset_of_line(line)..buffer.line_end_offset(line, true))
 }
 
 /// Settings that every cached layout was built with. Changing any of them clears the cache.
@@ -332,7 +332,7 @@ impl LineCache {
             std::iter::repeat_with(|| None).take(inval.new_count),
         );
         self.rows
-            .splice((start..end).into(), inval.new_count, num_lines);
+            .splice(Range::from(start..end), inval.new_count, num_lines);
         // Guard against the edit's line accounting disagreeing with the buffer
         if self.lines.len() != num_lines {
             self.lines.resize_with(num_lines, || None);
@@ -463,7 +463,7 @@ impl LineCache {
             .spans(line)
             .iter()
             .map(|span| StyledSpan {
-                range: (shift(span.range.start)..shift(span.range.end)).into(),
+                range: Range::from(shift(span.range.start)..shift(span.range.end)),
                 style: span.style,
             })
             .collect();
@@ -473,6 +473,8 @@ impl LineCache {
 
 #[cfg(test)]
 mod tests {
+    use std::range::Range;
+
     use super::RowCounts;
 
     fn rows(counts: &[u32]) -> RowCounts {
@@ -504,7 +506,7 @@ mod tests {
     #[test]
     fn splicing_resets_the_new_lines_to_one_row() {
         let mut rows = rows(&[2, 2, 2, 2]);
-        rows.splice((1..3).into(), 3, 5);
+        rows.splice(Range::from(1..3), 3, 5);
         assert_eq!(rows.total(), 2 + 3 + 2);
         assert_eq!(rows.line_at(4), (3, 0));
         rows.set(2, 5);

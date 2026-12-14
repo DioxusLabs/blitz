@@ -203,7 +203,7 @@ where
     /// The selected byte range of [`raw_text`](Self::raw_text), start before end.
     pub fn selection_range(&self) -> Range<usize> {
         let range = self.editor.raw_selection().text_range();
-        (self.value_offset(range.start)..self.value_offset(range.end)).into()
+        Range::from(self.value_offset(range.start)..self.value_offset(range.end))
     }
 
     /// The byte offset in [`raw_text`](Self::raw_text) where the selection was started.
@@ -417,7 +417,7 @@ where
 
     /// Insert `text` at the caret, or replace the selection with it.
     pub fn insert_or_replace_selection(&mut self, text: &str) {
-        if !self.edit_masked(text, |_, caret| (caret..caret).into()) {
+        if !self.edit_masked(text, |_, caret| Range::from(caret..caret)) {
             self.plain().insert_or_replace_selection(text);
         }
     }
@@ -429,14 +429,16 @@ where
 
     /// Delete the selection, or the cluster after the caret.
     pub fn delete(&mut self) {
-        if !self.edit_masked("", |mask, caret| (caret..mask.next_boundary(caret)).into()) {
+        if !self.edit_masked("", |mask, caret| {
+            Range::from(caret..mask.next_boundary(caret))
+        }) {
             self.plain().delete();
         }
     }
 
     /// Delete the selection, or up to the next word boundary. A masked value is a single word.
     pub fn delete_word(&mut self) {
-        if !self.edit_masked("", |mask, caret| (caret..mask.value.len()).into()) {
+        if !self.edit_masked("", |mask, caret| Range::from(caret..mask.value.len())) {
             self.plain().delete_word();
         }
     }
@@ -448,7 +450,7 @@ where
     /// of an accented letter.
     pub fn backdelete(&mut self) {
         if !self.edit_masked("", |mask, caret| {
-            (mask.previous_boundary(caret)..caret).into()
+            Range::from(mask.previous_boundary(caret)..caret)
         }) {
             self.plain().backdelete();
         }
@@ -457,7 +459,7 @@ where
     /// Delete the selection, or back to the previous word boundary. A masked value is a single
     /// word.
     pub fn backdelete_word(&mut self) {
-        if !self.edit_masked("", |_, caret| (0..caret).into()) {
+        if !self.edit_masked("", |_, caret| Range::from(0..caret)) {
             self.plain().backdelete_word();
         }
     }
@@ -475,7 +477,7 @@ where
         }
         // Starting to compose replaces the selection, which has to go from the value as well.
         if !self.editor.is_composing() {
-            self.edit_masked("", |_, caret| (caret..caret).into());
+            self.edit_masked("", |_, caret| Range::from(caret..caret));
         }
         let preedit = Mask::new(text.to_string());
         let cursor = cursor.map(|(start, end)| {

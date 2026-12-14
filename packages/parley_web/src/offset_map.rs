@@ -173,7 +173,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
     /// [`FloatedBox::index`](parley::FloatedBox::index) for its layout anchor.
     pub fn layout_range(&self, node: Id) -> Option<Range<usize>> {
         let units = &self.units[self.node_units(node)?];
-        Some((units.first()?.layout()..units.last()?.layout()).into())
+        Some(Range::from(units.first()?.layout()..units.last()?.layout()))
     }
 
     /// Whether the character `c` at `layout` is a space that a collapsible white space run
@@ -197,7 +197,9 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
             .binary_search_by_key(&node, |&index| self.nodes[index as usize].0)
             .ok()?;
         let index = self.by_id[index] as usize;
-        Some((self.nodes[index].1 as usize..self.node_end(index)).into())
+        Some(Range::from(
+            self.nodes[index].1 as usize..self.node_end(index),
+        ))
     }
 
     fn node_end(&self, node: usize) -> usize {
@@ -313,7 +315,7 @@ mod tests {
         assert_eq!(map.layout_offset(1, 5), None);
         assert_eq!(map.layout_offset(2, 1), Some(4));
         assert_eq!(map.layout_offset(3, 0), None);
-        assert_eq!(map.layout_range(2), Some((3..4).into()));
+        assert_eq!(map.layout_range(2), Some(Range::from(3..4)));
     }
 
     #[test]

@@ -182,11 +182,11 @@ impl StackingContext {
     }
 
     pub fn neg_z_range(&self) -> Range<usize> {
-        (0..self.negative_z_count as usize).into()
+        Range::from(0..self.negative_z_count as usize)
     }
 
     pub fn pos_z_range(&self) -> Range<usize> {
-        (self.negative_z_count as usize..self.children.len()).into()
+        Range::from(self.negative_z_count as usize..self.children.len())
     }
 
     pub fn neg_z_hoisted_children(
