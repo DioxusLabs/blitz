@@ -25,7 +25,7 @@ fn anonymous_block_preserves_percentage_height_containing_block() {
                 ..Default::default()
             },
         );
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let target = doc.query_selector("#target").unwrap().unwrap();
         let size = doc.get_node(target).unwrap().final_layout().size;
         let expected = if container_height == "auto" {

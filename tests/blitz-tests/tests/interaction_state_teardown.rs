@@ -18,7 +18,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     events::{
         BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
     },
     shell::{ColorScheme, ShellProvider, Viewport},
 };
@@ -44,7 +44,7 @@ fn make_doc(html: &str, shell: Option<Arc<RecordingShell>>) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -99,7 +99,7 @@ fn hover_bridges_to_surviving_ancestor_without_a_gap() {
 
     // The next resolve re-resolves hover against the (cached) pointer
     // position, confirming the bridge value in this geometry.
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_eq!(doc.get_hover_node_id(), Some(container));
     assert!(doc.get_node(container).unwrap().is_hovered());
 
@@ -139,7 +139,7 @@ fn hover_bridge_is_corrected_by_coordinate_reresolution() {
 
     // ...but the next resolve re-resolves from the pointer position, which
     // is not over the container, and unhoveres it.
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     assert_ne!(doc.get_hover_node_id(), Some(container));
     assert!(
         !doc.get_node(container).unwrap().is_hovered(),
@@ -154,11 +154,11 @@ fn active_state_bridges_mid_press_and_clears_on_release() {
     let inner = node_id(&doc, "#inner");
 
     // Press on #inner: the whole ancestor chain becomes :active
-    doc.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         50.0,
         50.0,
         MouseEventButtons::from(MouseEventButton::Main),
-    )));
+    ))));
     assert!(doc.get_node(inner).unwrap().is_active());
     assert!(doc.get_node(container).unwrap().is_active());
 
@@ -174,12 +174,12 @@ fn active_state_bridges_mid_press_and_clears_on_release() {
     // Releasing the button clears :active from the surviving chain: this
     // only works because the chain was bridged rather than nulled
     // (`unactive_node` no-ops on a cleared id).
-    doc.resolve(0.0);
-    doc.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    doc.resolve_at_time_origin();
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         50.0,
         50.0,
         MouseEventButtons::None,
-    )));
+    ))));
     assert!(
         !doc.get_node(container).unwrap().is_active(),
         "stale :active element state left on ancestor after release"

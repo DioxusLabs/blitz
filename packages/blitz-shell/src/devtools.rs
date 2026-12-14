@@ -9,9 +9,9 @@ use std::time::Duration;
 use anyrender::WindowRenderer;
 use blitz_vibey_cdp_server::{CdpServer, DevtoolsWaker, DocumentProvider, PickerEvent, documents};
 use webbrowser::Browser;
-use winit::event::{ElementState, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
-use winit::window::WindowId;
+use winit_core::event::{ElementState, WindowEvent};
+use winit_core::keyboard::{Key, NamedKey};
+use winit_core::window::WindowId;
 
 use crate::{BlitzApplication, BlitzShellEvent, BlitzShellProxy, View};
 

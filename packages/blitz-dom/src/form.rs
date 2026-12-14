@@ -6,8 +6,10 @@ use crate::{
     traversal::{AncestorTraverser, TreeTraverser},
 };
 use blitz_traits::{
+    events::{BlitzSubmitEvent, DomEventData},
     navigation::NavigationOptions,
     net::{Body, Entry, EntryValue, FormData, Method},
+    time::Timestamp,
 };
 use core::str::FromStr;
 use std::fmt::Display;
@@ -61,6 +63,30 @@ impl BaseDocument {
         }
     }
 
+    pub(crate) fn queue_submit_form(
+        &mut self,
+        form_id: NodeId,
+        submitter_id: Option<NodeId>,
+        timestamp: Timestamp,
+    ) {
+        self.queue_ua_event(
+            form_id,
+            DomEventData::Submit(BlitzSubmitEvent {
+                submitter: submitter_id,
+            }),
+            timestamp,
+        );
+    }
+
+    /// Construct the form data entry list for `form_id`.
+    pub fn construct_form_entry_list(
+        &self,
+        form_id: NodeId,
+        submitter_id: Option<NodeId>,
+    ) -> FormData {
+        construct_entry_list(self, form_id, submitter_id.unwrap_or(form_id))
+    }
+
     /// Submits a form with the given form node ID and submitter node ID
     ///
     /// # Arguments
@@ -69,7 +95,9 @@ impl BaseDocument {
     ///
     /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm>
     pub fn submit_form(&self, node_id: NodeId, submitter_id: NodeId) {
-        let node = &self.nodes[node_id];
+        let Some(node) = self.get_node(node_id) else {
+            return;
+        };
         let Some(element) = node.element_data() else {
             return;
         };
@@ -114,17 +142,18 @@ impl BaseDocument {
         let mut post_resource = Body::Empty;
 
         match (scheme, method) {
-            ("http" | "https" | "data", FormMethod::Get) => {
+            ("http" | "https" | "data" | "mailto", FormMethod::Get) => {
                 let pairs = convert_to_list_of_name_value_pairs(entry);
                 let mut query = String::new();
                 url::form_urlencoded::Serializer::new(&mut query).extend_pairs(pairs);
+                // HTML's "mail with headers" uses %20 for spaces. Literal plus
+                // signs have already been escaped as %2B by the serializer.
+                if scheme == "mailto" {
+                    query = query.replace('+', "%20");
+                }
                 parsed_action.set_query(Some(&query));
             }
             ("http" | "https", FormMethod::Post) => post_resource = Body::Form(entry),
-            ("mailto", FormMethod::Get) => {
-                let pairs = convert_to_list_of_name_value_pairs(entry);
-                parsed_action.query_pairs_mut().extend_pairs(pairs);
-            }
             ("mailto", FormMethod::Post) => {
                 let pairs = convert_to_list_of_name_value_pairs(entry);
                 let body = match enctype {
@@ -316,7 +345,7 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
         }
         // Otherwise, create an entry with name and the value of the field element, and append it to entry list.
         else if let Some(text) = element.text_input_data() {
-            create_entry(name, text.editor.text().to_string().as_str().into());
+            create_entry(name, text.editor.text().as_ref().into());
         } else if let Some(value) = element.attr(local_name!("value")) {
             create_entry(name, value.into());
         }
@@ -341,15 +370,8 @@ fn get_submitter_attr(
 ) -> Option<&str> {
     doc.get_node(submitter_id)
         .and_then(|node| node.element_data())
-        .and_then(|element_data| {
-            if element_data.name.local == local_name!("button")
-                && element_data.attr(local_name!("type")) == Some("submit")
-            {
-                element_data.attr(local_name)
-            } else {
-                None
-            }
-        })
+        .filter(|element_data| element_data.is_submit_button())
+        .and_then(|element_data| element_data.attr(local_name))
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

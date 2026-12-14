@@ -1,4 +1,4 @@
-use anyrender::{AntiAliasing, PaintScene};
+use anyrender::{AntiAliasing, GlyphPixelSnap, PaintScene};
 use floem_editor_core::buffer::rope_text::RopeText;
 use kurbo::{Affine, Point, Rect, Size, Vec2};
 use parley::PositionedLayoutItem;
@@ -219,7 +219,7 @@ fn draw_layout(
             scene.draw_glyphs(
                 run.font(),
                 run.font_size(),
-                false,
+                GlyphPixelSnap::Baseline,
                 normalized_coords,
                 Vec2::ZERO,
                 Fill::NonZero,
