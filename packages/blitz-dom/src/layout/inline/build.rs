@@ -22,7 +22,7 @@ use crate::{
 };
 use parley_web::{CaseTransform, InlineBuilder, InlineBuilderScratch};
 
-type Builder<'a> = InlineBuilder<'a, TextBrush, NodeId>;
+type Builder<'a> = InlineBuilder<'a, TextBrush>;
 
 pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
@@ -78,6 +78,7 @@ pub(crate) fn build_inline_layout_into(
         .element_data()
         .and_then(|el| el.list_item_data.as_deref())
     {
+        let marker_id = inline_context_root_node_id.as_u64();
         match marker {
             // Bullet glyphs live in the bundled bullet font. The position-outside
             // path already asks for it; without the same span here a marker like
@@ -88,10 +89,10 @@ pub(crate) fn build_inline_layout_into(
                     [parley::StyleProperty::FontFamily(BULLET_FONT_FAMILY.into())],
                     CaseTransform::NONE,
                 );
-                builder.push_generated_text(inline_context_root_node_id, &format!("{char} "));
+                builder.push_generated_text(marker_id, &format!("{char} "));
                 builder.pop_span();
             }
-            Marker::String(str) => builder.push_generated_text(inline_context_root_node_id, str),
+            Marker::String(str) => builder.push_generated_text(marker_id, str),
         }
     };
     // The marker is a separate box, so words in the content don't continue from it.
@@ -177,7 +178,7 @@ pub(crate) fn build_inline_layout_into(
                     {
                         if *tag_name == local_name!("br") {
                             // TODO: update span id for br spans
-                            builder.push_line_break(node_id);
+                            builder.push_line_break(node_id.as_u64());
                         } else if node.before().is_some()
                             || !node.children.is_empty()
                             || node.after().is_some()
@@ -194,6 +195,7 @@ pub(crate) fn build_inline_layout_into(
                         }
                     }
                     (_, _) => {
+                        let id = node_id.as_u64();
                         let position = style
                             .map(|s| s.clone_position())
                             .unwrap_or(PositionProperty::Static);
@@ -201,20 +203,17 @@ pub(crate) fn build_inline_layout_into(
                         let (kind, text_index) = if position.is_absolutely_positioned() {
                             (
                                 InlineLayoutBoxKind::Absolute,
-                                builder.push_out_of_flow_box(node_id),
+                                builder.push_out_of_flow_box(id),
                             )
                         } else if cfg!(feature = "floats") && float.is_floating() {
-                            let floated_box = FloatedBox {
-                                id: node_id.as_u64(),
-                                index: 0,
-                            };
+                            let floated_box = FloatedBox { id, index: 0 };
                             (
                                 InlineLayoutBoxKind::Floated,
-                                builder.push_floated_box(node_id, floated_box),
+                                builder.push_floated_box(id, floated_box),
                             )
                         } else {
                             let inline_box = InlineBox {
-                                id: node_id.as_u64(),
+                                id,
                                 index: 0,
                                 width: 0.0,
                                 height: 0.0,
@@ -225,7 +224,7 @@ pub(crate) fn build_inline_layout_into(
                             };
                             (
                                 InlineLayoutBoxKind::Inline,
-                                builder.push_inline_box(node_id, inline_box),
+                                builder.push_inline_box(id, inline_box),
                             )
                         };
                         boxes.push(InlineLayoutBox {
@@ -236,7 +235,7 @@ pub(crate) fn build_inline_layout_into(
                     }
                 };
             }
-            NodeData::Text(data) => builder.push_text(node_id, &data.content),
+            NodeData::Text(data) => builder.push_text(node_id.as_u64(), &data.content),
             NodeData::Comment { .. } => {
                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             }

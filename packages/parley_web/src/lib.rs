@@ -17,7 +17,7 @@
 //! text and selection it reports are those of the field's value, which it can mask as a password
 //! field does.
 //!
-//! Text nodes are identified by a generic `Id`, so this works with any document tree. The
+//! Callers identify text nodes by `u64` ids from their own document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
 

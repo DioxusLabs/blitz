@@ -72,7 +72,7 @@ impl Unit {
     }
 }
 
-/// Maps offsets in the source nodes of an inline formatting context, identified by `Id`, to
+/// Maps offsets in the source nodes of an inline formatting context, identified by `u64`, to
 /// byte offsets in the text that was laid out, and back.
 ///
 /// It is recorded by [`InlineBuilder`](crate::InlineBuilder) as it builds the
@@ -85,31 +85,21 @@ impl Unit {
 ///
 /// Each node owns a contiguous run of units in layout order, ending with a sentinel unit at
 /// the node's source length, so plain text costs two 8-byte units per node.
-#[derive(Clone)]
-pub struct TextOffsetMap<Id> {
+#[derive(Clone, Default)]
+pub struct TextOffsetMap {
     /// Each node's id and the index of its first unit, in layout order.
-    nodes: Vec<(Id, u32)>,
+    nodes: Vec<(u64, u32)>,
     /// Indices into `nodes`, sorted by node id.
     by_id: Vec<u32>,
     /// All units, in layout order. Layout offsets never decrease.
     units: Vec<Unit>,
 }
 
-impl<Id> Default for TextOffsetMap<Id> {
-    fn default() -> Self {
-        Self {
-            nodes: Vec::new(),
-            by_id: Vec::new(),
-            units: Vec::new(),
-        }
-    }
-}
-
-impl<Id: Copy + Ord> TextOffsetMap<Id> {
+impl TextOffsetMap {
     /// The layout offset of `source` in `node`, or `None` if `node` isn't in this layout or the
     /// offset is past its end. Offsets inside collapsed white space or inside a character whose
     /// transform changed its length map to the end of the collapsed or transformed text.
-    pub fn layout_offset(&self, node: Id, source: usize) -> Option<usize> {
+    pub fn layout_offset(&self, node: u64, source: usize) -> Option<usize> {
         let units = &self.units[self.node_units(node)?];
         let (last, rest) = units.split_last()?;
         if source > last.source() {
@@ -130,7 +120,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
     }
 
     /// The source position (node and source offset) of the layout offset `layout`.
-    pub fn source_position(&self, layout: usize, affinity: Affinity) -> Option<(Id, usize)> {
+    pub fn source_position(&self, layout: usize, affinity: Affinity) -> Option<(u64, usize)> {
         let downstream = self.units.partition_point(|unit| unit.layout() <= layout);
         let index = match affinity {
             Affinity::Upstream => match self.units.partition_point(|unit| unit.layout() < layout) {
@@ -171,7 +161,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
     /// is placed after a collapsible space that precedes it. Parley anchors a float before that
     /// space instead, while the space is still pending: use its
     /// [`FloatedBox::index`](parley::FloatedBox::index) for its layout anchor.
-    pub fn layout_range(&self, node: Id) -> Option<Range<usize>> {
+    pub fn layout_range(&self, node: u64) -> Option<Range<usize>> {
         let units = &self.units[self.node_units(node)?];
         Some(Range::from(units.first()?.layout()..units.last()?.layout()))
     }
@@ -191,7 +181,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
         Some(self.units[index.checked_sub(1)?].kind())
     }
 
-    fn node_units(&self, node: Id) -> Option<Range<usize>> {
+    fn node_units(&self, node: u64) -> Option<Range<usize>> {
         let index = self
             .by_id
             .binary_search_by_key(&node, |&index| self.nodes[index as usize].0)
@@ -209,7 +199,7 @@ impl<Id: Copy + Ord> TextOffsetMap<Id> {
     }
 }
 
-impl<Id: Copy + Ord + std::fmt::Debug> std::fmt::Debug for TextOffsetMap<Id> {
+impl std::fmt::Debug for TextOffsetMap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut list = f.debug_list();
         for (index, (node, _)) in self.nodes.iter().enumerate() {
@@ -225,20 +215,13 @@ impl<Id: Copy + Ord + std::fmt::Debug> std::fmt::Debug for TextOffsetMap<Id> {
 }
 
 /// Records a [`TextOffsetMap`] in layout order.
-pub(super) struct TextOffsetMapBuilder<Id> {
-    map: TextOffsetMap<Id>,
+#[derive(Default)]
+pub(super) struct TextOffsetMapBuilder {
+    map: TextOffsetMap,
 }
 
-impl<Id> Default for TextOffsetMapBuilder<Id> {
-    fn default() -> Self {
-        Self {
-            map: TextOffsetMap::default(),
-        }
-    }
-}
-
-impl<Id: Copy + Ord> TextOffsetMapBuilder<Id> {
-    pub(super) fn begin_node(&mut self, node: Id) {
+impl TextOffsetMapBuilder {
+    pub(super) fn begin_node(&mut self, node: u64) {
         self.map.nodes.push((node, self.map.units.len() as u32));
     }
 
@@ -277,7 +260,7 @@ impl<Id: Copy + Ord> TextOffsetMapBuilder<Id> {
         }
     }
 
-    pub(super) fn finish(mut self) -> TextOffsetMap<Id> {
+    pub(super) fn finish(mut self) -> TextOffsetMap {
         let map = &mut self.map;
         map.nodes.shrink_to_fit();
         map.units.shrink_to_fit();
@@ -293,7 +276,7 @@ mod tests {
     use super::*;
 
     /// `"a  b"` + `"c"` collapsed to `"a bc"`.
-    fn collapsed() -> TextOffsetMap<u64> {
+    fn collapsed() -> TextOffsetMap {
         let mut builder = TextOffsetMapBuilder::default();
         builder.begin_node(1);
         builder.push(UnitKind::Identity, 0, 0);
