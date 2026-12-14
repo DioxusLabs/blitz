@@ -42,15 +42,22 @@ type CustomWidgetSceneMap = HashMap<(usize, NodeId), Scene>;
 /// The implementation of [`PaintScene`] is responsible for handling the commands that are pushed into it.
 /// Generally this will involve executing them to draw a rasterized image/texture. But in some cases it may choose to
 /// transform them to a vector format (e.g. SVG/PDF) or serialize them in raw form for later use.
+/// `zoom` is an optional visual zoom factor applied on top of the document's layout scale
+/// (`doc.viewport().scale_f64()`). Pass `1.0` to paint at the layout scale without an extra
+/// transform, or another positive value to zoom without re-running layout.
 pub fn paint_scene(
     scene: &mut impl PaintScene,
     doc: &mut BaseDocument,
-    scale: f64,
+    zoom: f64,
     width: u32,
     height: u32,
     x_offset: u32,
     y_offset: u32,
 ) {
+    if zoom <= 0.0 || !zoom.is_finite() {
+        return;
+    }
+
     // Run `.paint()` on every custom widget in the document (and all subdocuments) ahead of time.
     // This helps us avoid borrow-checker issues as we recurse down the tree (`.paint()` require `&mut self`).
     //
@@ -58,11 +65,11 @@ pub fn paint_scene(
     #[allow(unused_mut)]
     let mut custom_widget_scenes: CustomWidgetSceneMap = HashMap::new();
     #[cfg(feature = "custom-widget")]
-    build_custom_widget_scenes(&mut custom_widget_scenes, doc, scene, scale);
+    build_custom_widget_scenes(&mut custom_widget_scenes, doc, scene);
 
     let generator = BlitzDomPainter::new(
         doc,
-        scale,
+        zoom,
         width,
         height,
         x_offset as f64,
@@ -84,9 +91,9 @@ fn build_custom_widget_scenes(
     custom_widget_scenes: &mut CustomWidgetSceneMap,
     doc: &mut BaseDocument,
     render_ctx: &mut impl anyrender::RenderContext,
-    scale: f64,
 ) {
     let doc_id = doc.id();
+    let scale = doc.viewport().scale_f64();
 
     // Process scenes for every custom widget in the document
     let custom_widget_node_ids = doc.custom_widget_node_ids();
@@ -101,7 +108,7 @@ fn build_custom_widget_scenes(
     for node_id in sub_document_node_ids.into_iter() {
         if let Some(sub_doc) = doc.get_node_mut(node_id).and_then(|node| node.subdoc_mut()) {
             let mut inner = sub_doc.inner_mut();
-            build_custom_widget_scenes(custom_widget_scenes, &mut inner, render_ctx, scale);
+            build_custom_widget_scenes(custom_widget_scenes, &mut inner, render_ctx);
         }
     }
 }

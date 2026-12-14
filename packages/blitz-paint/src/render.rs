@@ -119,6 +119,7 @@ pub struct BlitzDomPainter<'dom, 'a> {
     /// Input parameters (read only) for generating the Scene
     pub(crate) dom: &'dom BaseDocument,
     pub(crate) scale: f64,
+    pub(crate) zoom: f64,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) initial_x: f64,
@@ -145,13 +146,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     /// Create a new BlitzDomPainter for the given document
     pub fn new(
         dom: &'dom BaseDocument,
-        scale: f64,
+        zoom: f64,
         width: u32,
         height: u32,
         initial_x: f64,
         initial_y: f64,
         custom_widget_scenes: &'a CustomWidgetSceneMap,
     ) -> Self {
+        let scale = dom.viewport().scale_f64();
         let selection_ranges: HashMap<NodeId, (usize, usize)> = dom
             .get_text_selection_ranges()
             .into_iter()
@@ -181,6 +183,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         Self {
             dom,
             scale,
+            zoom,
             width,
             height,
             initial_x,
@@ -253,15 +256,21 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         // scrollports narrow this rectangle further for their descendants.
         let viewport_clip_rect = Rect::new(0.0, 0.0, self.width as f64, self.height as f64);
 
-        self.render_element(
-            scene,
-            root_id,
+        let root_transform = if self.zoom == 1.0 {
             Affine::translate(Vec2 {
                 x: self.initial_x - (viewport_scroll.x * self.scale),
                 y: self.initial_y - (viewport_scroll.y * self.scale),
-            }),
-            viewport_clip_rect,
-        );
+            })
+        } else {
+            Affine::translate(Vec2::new(self.initial_x, self.initial_y))
+                * Affine::scale(self.zoom)
+                * Affine::translate(Vec2 {
+                    x: -(viewport_scroll.x * self.scale),
+                    y: -(viewport_scroll.y * self.scale),
+                })
+        };
+
+        self.render_element(scene, root_id, root_transform, viewport_clip_rect);
 
         // Render debug overlay
         if self.dom.devtools().highlight_hover {
@@ -270,7 +279,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale,
+                    self.scale * self.zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -288,7 +297,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale,
+                    self.scale * self.zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -304,7 +313,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     }
 
     fn scrolled_transform(&self, node: &Node, transform: Affine) -> Affine {
-        transform.then_translate(Vec2 {
+        transform.pre_translate(Vec2 {
             x: -node.scroll_offset().x * self.scale,
             y: -node.scroll_offset().y * self.scale,
         })
@@ -423,6 +432,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     TextPaintOptions {
                         scale: self.scale,
                         brush_override: Some(Color::BLACK),
+                        hint: self.zoom == 1.0,
                     },
                     node.id,
                     &mut self.draw_text_context.borrow_mut(),
@@ -1071,6 +1081,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1143,6 +1154,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1202,6 +1214,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1328,7 +1341,7 @@ impl ElementCx<'_, '_> {
         let y = y + y_offset.px() as f64;
 
         let viewport = svg_viewport_affine(svg, paint_size.width, paint_size.height);
-        let transform = (self.transform * viewport).then_translate(Vec2 { x, y });
+        let transform = self.transform * Affine::translate(Vec2 { x, y }) * viewport;
 
         // An inline `<svg>`'s `transform` attribute is applied inside the tree, so its
         // viewport clip is left to `overflow`.
@@ -1457,7 +1470,7 @@ impl ElementCx<'_, '_> {
     fn draw_custom_widget(&self, scene: &mut impl PaintScene) {
         if let Some(widget_scene) = self.custom_widget_scene {
             let Point { x, y } = self.frame.content_box().origin();
-            let transform = self.transform.then_translate(Vec2 { x, y });
+            let transform = self.transform.pre_translate(Vec2 { x, y });
 
             // TODO: eliminate clone
             scene.append_scene(widget_scene.clone(), transform);
@@ -1466,20 +1479,18 @@ impl ElementCx<'_, '_> {
 
     fn draw_sub_document(&self, scene: &mut impl PaintScene) {
         if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
-            let scale = self.scale;
             let content_box = self.frame.content_box();
-            let width = content_box.width() as u32;
-            let height = content_box.height() as u32;
+            let width = (content_box.width() * self.zoom) as u32;
+            let height = (content_box.height() * self.zoom) as u32;
 
             // TODO: Support arbitrary transforms of subdocuments
-            let translation = self.transform.translation();
-            let initial_x = translation.x + content_box.origin().x;
-            let initial_y = translation.y + content_box.origin().y;
-            // let transform = self.transform.then_translate(Vec2 { x, y });
+            let origin = self.transform * content_box.origin();
+            let initial_x = origin.x;
+            let initial_y = origin.y;
 
             let painter = BlitzDomPainter::new(
                 &sub_doc,
-                scale,
+                self.zoom,
                 width,
                 height,
                 initial_x,

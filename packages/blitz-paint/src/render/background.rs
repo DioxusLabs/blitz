@@ -419,10 +419,15 @@ impl ElementCx<'_, '_> {
         let viewport_rect = Rect::new(
             0.0,
             0.0,
-            self.context.width as f64,
-            self.context.height as f64,
+            self.context.width as f64 / self.context.zoom,
+            self.context.height as f64 / self.context.zoom,
         );
-        let transform = Affine::translate((self.context.initial_x, self.context.initial_y));
+        let transform = if self.context.zoom == 1.0 {
+            Affine::translate((self.context.initial_x, self.context.initial_y))
+        } else {
+            Affine::translate((self.context.initial_x, self.context.initial_y))
+                * Affine::scale(self.context.zoom)
+        };
         (viewport_rect, transform)
     }
 
@@ -570,20 +575,20 @@ impl ElementCx<'_, '_> {
             y_ratio,
         );
 
-        let transform = base_transform
-            .pre_scale_non_uniform(x_ratio, y_ratio)
-            .then_translate(Vec2 {
-                x: x.translate,
-                y: y.translate,
-            });
+        let base_transform = base_transform.pre_translate(Vec2 {
+            x: x.translate,
+            y: y.translate,
+        });
         let tile_rect = Rect::new(0.0, 0.0, x.rect_len, y.rect_len);
 
         for hc in 0..y.count {
             for wc in 0..x.count {
-                let transform = transform.then_translate(Vec2 {
-                    x: wc as f64 * x.stride,
-                    y: hc as f64 * y.stride,
-                });
+                let transform = base_transform
+                    .pre_translate(Vec2 {
+                        x: wc as f64 * x.stride,
+                        y: hc as f64 * y.stride,
+                    })
+                    .pre_scale_non_uniform(x_ratio, y_ratio);
 
                 scene.fill(
                     peniko::Fill::NonZero,
@@ -666,14 +671,14 @@ impl ElementCx<'_, '_> {
         );
         let brush = anyrender::Paint::Gradient(&gradient);
 
-        let transform = base_transform.then_translate(Vec2 {
+        let transform = base_transform.pre_translate(Vec2 {
             x: x.translate,
             y: y.translate,
         });
 
         for hc in 0..y.count {
             for wc in 0..x.count {
-                let transform = transform.then_translate(Vec2 {
+                let transform = transform.pre_translate(Vec2 {
                     x: wc as f64 * x.stride,
                     y: hc as f64 * y.stride,
                 });
