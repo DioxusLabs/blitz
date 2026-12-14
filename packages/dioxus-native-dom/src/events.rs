@@ -1028,11 +1028,14 @@ impl HasMouseData for NativeDragData {
 }
 
 #[derive(Clone, Debug)]
-pub struct NativeBeforeInputData(pub BlitzBeforeInputEvent);
+pub struct NativeBeforeInputData {
+    pub event: BlitzBeforeInputEvent,
+    pub value: String,
+}
 
 impl HasBeforeInputData for NativeBeforeInputData {
     fn input_type(&self) -> InputType {
-        match self.0.input_type {
+        match self.event.input_type {
             BlitzInputType::InsertText => InputType::InsertText,
             BlitzInputType::InsertLineBreak => InputType::InsertLineBreak,
             BlitzInputType::InsertParagraph => InputType::InsertParagraph,
@@ -1051,15 +1054,15 @@ impl HasBeforeInputData for NativeBeforeInputData {
     }
 
     fn data(&self) -> Option<String> {
-        self.0.data.clone()
+        self.event.data.as_deref().map(str::to_owned)
     }
 
     fn is_composing(&self) -> bool {
-        self.0.is_composing
+        self.event.is_composing
     }
 
     fn value(&self) -> String {
-        self.0.value.clone()
+        self.value.clone()
     }
 
     fn as_any(&self) -> &dyn Any {

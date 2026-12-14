@@ -113,7 +113,6 @@ fn typing_dispatches_cancelable_beforeinput() {
             input_type: BlitzInputType::InsertText,
             data: Some("!".into()),
             is_composing: false,
-            value: "hi".into(),
         }]
     );
     assert_eq!(value(&harness), "!hi");
@@ -200,7 +199,6 @@ fn delete_paste_and_cut_dispatch_beforeinput() {
             input_type: BlitzInputType::InsertFromPaste,
             data: Some("XY".into()),
             is_composing: false,
-            value: "ab".into(),
         }
     );
     assert_eq!(value(&harness), "ab");
@@ -258,7 +256,6 @@ fn ime_commit_beforeinput_is_not_cancelable() {
             input_type: BlitzInputType::InsertCompositionText,
             data: Some("日".into()),
             is_composing: true,
-            value: "に".into(),
         }
     );
     assert_eq!(value(&harness), "日");

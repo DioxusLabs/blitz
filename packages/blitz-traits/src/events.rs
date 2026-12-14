@@ -1314,10 +1314,8 @@ impl BlitzInputType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlitzBeforeInputEvent {
     pub input_type: BlitzInputType,
-    pub data: Option<String>,
+    pub data: Option<SmolStr>,
     pub is_composing: bool,
-    /// The current value of the editable target, prior to the pending edit.
-    pub value: String,
 }
 
 #[derive(Clone, Debug)]

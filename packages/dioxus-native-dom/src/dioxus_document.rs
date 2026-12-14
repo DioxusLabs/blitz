@@ -372,7 +372,17 @@ impl EventHandler for DioxusEventHandler<'_> {
             }
 
             DomEventData::BeforeInput(data) => {
-                Some(wrap_event_data(NativeBeforeInputData(data.clone())))
+                let value = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.editor.raw_text().to_string())
+                    .unwrap_or_default();
+                Some(wrap_event_data(NativeBeforeInputData {
+                    event: data.clone(),
+                    value,
+                }))
             }
 
             DomEventData::Input(data) | DomEventData::Change(data) => {

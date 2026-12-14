@@ -1,4 +1,5 @@
 use blitz_traits::{
+    SmolStr,
     events::{BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent},
     shell::ShellProvider,
 };
@@ -240,14 +241,13 @@ impl TextInputData {
     pub(crate) fn before_input_event(
         &self,
         input_type: BlitzInputType,
-        data: Option<String>,
+        data: Option<SmolStr>,
         is_composing: bool,
     ) -> BlitzBeforeInputEvent {
         BlitzBeforeInputEvent {
             input_type,
             data,
             is_composing,
-            value: self.editor.raw_text().to_string(),
         }
     }
 
@@ -332,7 +332,7 @@ impl TextInputData {
             Key::Named(NamedKey::Enter) => return Some(GeneratedTextInputEvent::Submit),
             Key::Character(c) if c == "\n" => return Some(GeneratedTextInputEvent::Submit),
             Key::Character(c) => {
-                self.before_input_event(BlitzInputType::InsertText, Some(c.to_string()), false)
+                self.before_input_event(BlitzInputType::InsertText, Some(SmolStr::from(c)), false)
             }
             _ => return None,
         };
@@ -516,7 +516,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::BeforeInput(
                     self.before_input_event(
                         BlitzInputType::InsertText,
-                        Some("\"".to_string()),
+                        Some(SmolStr::new_static("\"")),
                         false,
                     ),
                 ));
@@ -553,7 +553,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::BeforeInput(
                     self.before_input_event(
                         BlitzInputType::InsertText,
-                        Some("'".to_string()),
+                        Some(SmolStr::new_static("'")),
                         false,
                     ),
                 ));
@@ -921,7 +921,7 @@ impl TextInputData {
                     BlitzInputType::InsertText
                 };
                 Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, Some(text), is_composing),
+                    self.before_input_event(input_type, Some(SmolStr::from(text)), is_composing),
                 ))
             }
             BlitzImeEvent::Preedit(text, cursor) => {

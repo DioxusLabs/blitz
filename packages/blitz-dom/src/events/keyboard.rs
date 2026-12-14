@@ -139,8 +139,11 @@ pub(crate) fn handle_paste_event(doc: &mut BaseDocument, text: String, timestamp
         return;
     };
 
-    let before_input =
-        input_data.before_input_event(BlitzInputType::InsertFromPaste, Some(text), false);
+    let before_input = input_data.before_input_event(
+        BlitzInputType::InsertFromPaste,
+        Some(SmolStr::from(text)),
+        false,
+    );
     doc.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
 }
 
