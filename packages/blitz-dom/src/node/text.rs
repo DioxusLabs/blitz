@@ -8,6 +8,7 @@ use blitz_traits::{
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
+use smallvec::SmallVec;
 use std::range::Range;
 
 use crate::text::parley::TextBrush;
@@ -942,8 +943,8 @@ impl TextInputData {
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
-    ) -> Vec<GeneratedTextInputEvent> {
-        let mut events = Vec::new();
+    ) -> SmallVec<[GeneratedTextInputEvent; 4]> {
+        let mut events = SmallVec::new();
         match event {
             BlitzImeEvent::Enabled => {}
             BlitzImeEvent::Disabled => {
