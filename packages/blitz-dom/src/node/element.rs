@@ -583,7 +583,8 @@ impl ElementData {
         self.element_state.set(ElementState::OPEN, is_open);
     }
 
-    pub(crate) fn is_html_video(&self) -> bool {
+    /// Whether this element is an HTML `<video>` element.
+    pub fn is_html_video(&self) -> bool {
         self.name.ns == ns!(html) && self.name.local == local_name!("video")
     }
 
