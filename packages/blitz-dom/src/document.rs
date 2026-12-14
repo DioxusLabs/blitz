@@ -453,6 +453,8 @@ pub struct BaseDocument {
     /// Set via [`Self::set_devtools_title`].
     #[cfg(feature = "devtools")]
     pub(crate) devtools_title: Option<String>,
+    /// Resolved `content` strings for pseudo-elements containing CSS `counter()`/`counters()`.
+    pub(crate) counter_content: HashMap<(NodeId, u8), String>,
     /// Reusable buffers for document-wide passes.
     pub(crate) scratch: DocumentScratch,
 }
@@ -475,6 +477,10 @@ bitflags! {
         /// only of the damaged ones. Both are kept in device pixels, so a scale
         /// change makes them stale throughout the tree.
         const RESOLVE_ALL_TRANSFORMS = 0b0000_0001;
+        /// Document currently contains styles using CSS counters.
+        const HAS_COUNTERS = 0b0000_0010;
+        /// CSS counter evaluation is needed on the next resolve pass.
+        const COUNTERS_DIRTY = 0b0000_0100;
     }
 }
 
@@ -621,6 +627,7 @@ impl BaseDocument {
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
+            counter_content: HashMap::new(),
             scratch: DocumentScratch::default(),
         };
 
