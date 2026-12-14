@@ -220,6 +220,7 @@ pub enum DomEventKind {
     KeyDown,
     KeyUp,
     Input,
+    Change,
     Ime,
 
     Focus,
@@ -241,6 +242,8 @@ pub enum DomEventKind {
     TransitionStart,
     TransitionEnd,
     TransitionCancel,
+
+    Submit,
 
     AppleStandardKeybinding,
 }
@@ -291,6 +294,7 @@ impl FromStr for DomEventKind {
             "keydown" => Ok(Self::KeyDown),
             "keyup" => Ok(Self::KeyUp),
             "input" => Ok(Self::Input),
+            "change" => Ok(Self::Change),
             "composition" => Ok(Self::Ime),
 
             "focus" => Ok(Self::Focus),
@@ -311,6 +315,8 @@ impl FromStr for DomEventKind {
             "transitionstart" => Ok(Self::TransitionStart),
             "transitionend" => Ok(Self::TransitionEnd),
             "transitioncancel" => Ok(Self::TransitionCancel),
+
+            "submit" => Ok(Self::Submit),
             _ => Err(()),
         }
     }
@@ -360,6 +366,7 @@ pub enum DomEventData {
     KeyDown(BlitzKeyEvent),
     KeyUp(BlitzKeyEvent),
     Input(BlitzInputEvent),
+    Change(BlitzInputEvent),
     Ime(BlitzImeEvent),
 
     Focus(BlitzFocusEvent),
@@ -381,6 +388,8 @@ pub enum DomEventData {
     TransitionStart(BlitzTransitionEvent),
     TransitionEnd(BlitzTransitionEvent),
     TransitionCancel(BlitzTransitionEvent),
+
+    Submit(BlitzSubmitEvent),
 
     AppleStandardKeybinding(SmolStr),
 }
@@ -435,6 +444,7 @@ impl DomEventData {
             Self::KeyDown { .. } => "keydown",
             Self::KeyUp { .. } => "keyup",
             Self::Input { .. } => "input",
+            Self::Change { .. } => "change",
             Self::Ime { .. } => "composition",
 
             Self::Focus { .. } => "focus",
@@ -456,6 +466,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => "transitionstart",
             Self::TransitionEnd { .. } => "transitionend",
             Self::TransitionCancel { .. } => "transitioncancel",
+
+            Self::Submit { .. } => "submit",
 
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
@@ -501,6 +513,7 @@ impl DomEventData {
             Self::KeyDown { .. } => DomEventKind::KeyDown,
             Self::KeyUp { .. } => DomEventKind::KeyUp,
             Self::Input { .. } => DomEventKind::Input,
+            Self::Change { .. } => DomEventKind::Change,
             Self::Ime { .. } => DomEventKind::Ime,
 
             Self::Focus { .. } => DomEventKind::Focus,
@@ -522,6 +535,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => DomEventKind::TransitionStart,
             Self::TransitionEnd { .. } => DomEventKind::TransitionEnd,
             Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
+
+            Self::Submit { .. } => DomEventKind::Submit,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -568,6 +583,7 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::Input { .. } => false,
+            Self::Change { .. } => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -588,6 +604,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => false,
             Self::TransitionEnd { .. } => false,
             Self::TransitionCancel { .. } => false,
+
+            Self::Submit { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => true,
         }
@@ -634,6 +652,7 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::Input { .. } => true,
+            Self::Change { .. } => true,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -654,6 +673,8 @@ impl DomEventData {
             Self::TransitionStart { .. } => true,
             Self::TransitionEnd { .. } => true,
             Self::TransitionCancel { .. } => true,
+
+            Self::Submit { .. } => true,
 
             Self::AppleStandardKeybinding { .. } => false,
         }
@@ -1243,6 +1264,11 @@ impl BlitzKeyEvent {
 #[derive(Clone, Debug)]
 pub struct BlitzInputEvent {
     pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BlitzSubmitEvent {
+    pub submitter: Option<NodeId>,
 }
 
 #[derive(Clone, Debug)]

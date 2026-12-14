@@ -102,7 +102,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
-        DomEventData::Input(_) => None,
+        DomEventData::Input(_) | DomEventData::Change(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -119,6 +119,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
         DomEventData::FocusOut(_) => None,
+        DomEventData::Submit(_) => None,
 
         // `dragenter` will be recreated by the sub-document's event driver from
         // `DragOver` events
@@ -313,7 +314,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Ime(event) => {
             handle_ime_event(doc, event.clone(), timestamp);
         }
-        DomEventData::Input(_) => {
+        DomEventData::Input(_) | DomEventData::Change(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {
@@ -391,6 +392,9 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::FocusOut(_) => {
             // Do nothing (no default action)
+        }
+        DomEventData::Submit(data) => {
+            doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
         }
         DomEventData::DragEnter(_) => {
             // Do nothing (no default action)

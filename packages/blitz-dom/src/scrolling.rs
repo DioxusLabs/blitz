@@ -192,6 +192,7 @@ impl BaseDocument {
         if clamped != current {
             *self.nodes[node_id].scroll_offset_mut() = clamped;
             self.nodes.bump_geometry_generation();
+            self.queue_scroll_event(ScrollTarget::Node(node_id), self.frame_time());
         }
     }
 
@@ -217,6 +218,7 @@ impl BaseDocument {
         };
         if clamped != current {
             self.set_viewport_scroll(clamped);
+            self.queue_scroll_event(ScrollTarget::Viewport, self.frame_time());
         }
     }
 
@@ -438,11 +440,7 @@ impl BaseDocument {
                     return false;
                 }
 
-                if let Some(root_id) = self.try_root_element().map(|root| root.id)
-                    && let Some(event) = self.viewport_scroll_event_data()
-                {
-                    self.queue_ua_event(root_id, DomEventData::Scroll(event), timestamp);
-                }
+                self.queue_scroll_event(ScrollTarget::Viewport, timestamp);
 
                 self.shell_provider.request_redraw();
                 true
@@ -459,12 +457,27 @@ impl BaseDocument {
                 }
 
                 self.nodes.bump_geometry_generation();
-                let event = self.nodes[node_id].scroll_event_data();
-                self.queue_ua_event(node_id, DomEventData::Scroll(event), timestamp);
+                self.queue_scroll_event(ScrollTarget::Node(node_id), timestamp);
 
                 self.show_scrollbars(node_id);
                 self.shell_provider.request_redraw();
                 true
+            }
+        }
+    }
+
+    fn queue_scroll_event(&mut self, target: ScrollTarget, timestamp: Timestamp) {
+        match target {
+            ScrollTarget::Viewport => {
+                if let Some(root_id) = self.try_root_element().map(|root| root.id)
+                    && let Some(event) = self.viewport_scroll_event_data()
+                {
+                    self.queue_ua_event(root_id, DomEventData::Scroll(event), timestamp);
+                }
+            }
+            ScrollTarget::Node(node_id) => {
+                let event = self.nodes[node_id].scroll_event_data();
+                self.queue_ua_event(node_id, DomEventData::Scroll(event), timestamp);
             }
         }
     }

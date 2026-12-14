@@ -11,7 +11,7 @@ use selectors::bloom::BLOOM_HASH_MASK;
 use selectors::{
     OpaqueElement,
     attr::{AttrSelectorOperation, NamespaceConstraint},
-    matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode},
+    matching::{ElementSelectorFlags, MatchingContext},
     sink::Push,
 };
 use style::CaseSensitivityExt;
@@ -301,7 +301,7 @@ impl selectors::Element for BlitzNode<'_> {
             NonTSPseudoClass::PlaceholderShown => false,
             NonTSPseudoClass::ReadWrite => false,
             NonTSPseudoClass::ReadOnly => false,
-            NonTSPseudoClass::ServoNonZeroBorder => false,
+            NonTSPseudoClass::MozTableBorderNonzero => false,
             NonTSPseudoClass::Target => false,
             NonTSPseudoClass::Visited => false,
             NonTSPseudoClass::Autofill => false,
@@ -692,11 +692,8 @@ impl<'a> TElement for BlitzNode<'a> {
         root_element.children.contains(&self.id)
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<'h, V>(
-        &self,
-        _visited_handling: VisitedHandlingMode,
-        hints: &mut V,
-    ) where
+    fn synthesize_presentational_hints_for_legacy_attributes<'h, V>(&self, hints: &mut V)
+    where
         V: Push<ApplicableDeclarationBlock<'h>>,
         Self: 'h,
     {

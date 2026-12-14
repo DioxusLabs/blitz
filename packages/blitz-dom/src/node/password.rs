@@ -169,16 +169,27 @@ impl PasswordMask {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
-        if let Some(real) = &mut self.real {
+        // As the HTML standard has it for a value set by script: when it changes, the caret moves
+        // to the end of the new value, and nothing stays selected.
+        let changed = if let Some(real) = &mut self.real {
             if real != text {
                 real.clear();
                 real.push_str(text);
                 editor.set_text(&mask_text(text));
-                editor.driver(font_ctx, layout_ctx).refresh_layout();
+                true
+            } else {
+                false
             }
         } else if editor.text() != text {
             editor.set_text(text);
-            editor.driver(font_ctx, layout_ctx).refresh_layout();
+            true
+        } else {
+            false
+        };
+        if changed {
+            let mut driver = editor.driver(font_ctx, layout_ctx);
+            driver.refresh_layout();
+            driver.move_to_text_end();
         }
     }
 
