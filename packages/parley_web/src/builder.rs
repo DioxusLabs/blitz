@@ -20,16 +20,16 @@ pub struct InlineBuilderScratch {
 
 /// Builds the text and style runs of an inline formatting context from a tree of styled spans,
 /// collapsing white space and applying `text-transform` the way CSS does, and records a
-/// [`TextOffsetMap`] between offsets in the source text nodes (identified by `Id`) and offsets
+/// [`TextOffsetMap`] between offsets in the source text nodes (identified by `u64`) and offsets
 /// in the layout text.
 ///
 /// Open spans with [`push_span`](Self::push_span) and close them with
 /// [`pop_span`](Self::pop_span), and push content into the current span with the other `push_*`
 /// methods. Then call [`build_into`](Self::build_into).
-pub struct InlineBuilder<'a, B: Brush, Id> {
+pub struct InlineBuilder<'a, B: Brush> {
     runs: StyleRunBuilder<'a, B>,
     scratch: &'a mut InlineBuilderScratch,
-    collapser: Collapser<Id>,
+    collapser: Collapser,
 }
 
 #[derive(Debug)]
@@ -42,7 +42,7 @@ struct Span {
     transform: CaseTransform,
 }
 
-impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
+impl<'a, B: Brush> InlineBuilder<'a, B> {
     /// Creates a builder that emits into `runs`, which must not have any styles or runs pushed
     /// yet, with the root span styled `root_style` and transformed with `root_transform`.
     ///
@@ -142,7 +142,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     /// Pushes the content `source` of the text node `node`, transformed and with its white
     /// space collapsed as the current span's style says.
     #[inline]
-    pub fn push_text(&mut self, node: Id, source: &str) {
+    pub fn push_text(&mut self, node: u64, source: &str) {
         let style = self.current_style();
         let span = self.scratch.spans.last().unwrap();
         let white_space = span.white_space;
@@ -165,7 +165,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Pushes text generated for `node` (e.g. a list marker), which has no source offsets and
     /// isn't transformed.
-    pub fn push_generated_text(&mut self, node: Id, text: &str) {
+    pub fn push_generated_text(&mut self, node: u64, text: &str) {
         let white_space = self.scratch.spans.last().unwrap().white_space;
         let style = self.current_style();
         self.collapser
@@ -173,7 +173,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
     }
 
     /// Pushes a forced line break (e.g. `<br>`) for `node`.
-    pub fn push_line_break(&mut self, node: Id) {
+    pub fn push_line_break(&mut self, node: u64) {
         let style = self.current_style();
         self.collapser.push_line_break(&mut self.runs, style, node);
         self.push_word_boundary();
@@ -181,7 +181,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Pushes an in-flow inline box for `node`, with its `index` set to the byte offset of its
     /// U+FFFC in the layout text, and returns that offset.
-    pub fn push_inline_box(&mut self, node: Id, inline_box: InlineBox) -> usize {
+    pub fn push_inline_box(&mut self, node: u64, inline_box: InlineBox) -> usize {
         let style = self.current_style();
         let index = self
             .collapser
@@ -192,7 +192,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Pushes a floated box for `node`, with its `index` set to its byte offset in the layout
     /// text, and returns that offset. It takes up no text and doesn't end a collapsible run.
-    pub fn push_floated_box(&mut self, node: Id, floated_box: FloatedBox) -> usize {
+    pub fn push_floated_box(&mut self, node: u64, floated_box: FloatedBox) -> usize {
         let index = self.collapser.push_out_of_flow_box(node);
         self.runs.push_floated_box(FloatedBox {
             index,
@@ -203,7 +203,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Records the position of an out-of-flow box that Parley doesn't lay out (e.g. absolutely
     /// positioned) for `node`, and returns its byte offset in the layout text.
-    pub fn push_out_of_flow_box(&mut self, node: Id) -> usize {
+    pub fn push_out_of_flow_box(&mut self, node: u64) -> usize {
         self.collapser.push_out_of_flow_box(node)
     }
 
@@ -247,7 +247,7 @@ impl<'a, B: Brush, Id: Copy + Ord> InlineBuilder<'a, B, Id> {
 
     /// Drops any white space at the end of the text, builds `layout`, and returns the layout
     /// text and its offset map.
-    pub fn build_into(self, layout: &mut Layout<B>) -> (String, TextOffsetMap<Id>) {
+    pub fn build_into(self, layout: &mut Layout<B>) -> (String, TextOffsetMap) {
         let (text, map) = self.collapser.finish();
         self.runs.build_into(layout, &text);
         (text, map)

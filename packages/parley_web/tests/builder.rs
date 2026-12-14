@@ -11,8 +11,8 @@ use std::range::Range;
 
 fn build(
     root_transform: CaseTransform,
-    f: impl FnOnce(&mut InlineBuilder<'_, (), u32>),
-) -> (String, Layout<()>, TextOffsetMap<u32>) {
+    f: impl FnOnce(&mut InlineBuilder<'_, ()>),
+) -> (String, Layout<()>, TextOffsetMap) {
     let mut font_cx = FontContext::new();
     let mut layout_cx = LayoutContext::new();
     let mut scratch = InlineBuilderScratch::default();
