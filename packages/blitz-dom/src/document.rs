@@ -1,5 +1,5 @@
 use crate::NodeTree;
-use crate::events::{DragMode, WheelGesture, handle_dom_event};
+use crate::events::{DragMode, EventQueue, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
 use crate::mutator::ViewportMut;
@@ -7,8 +7,9 @@ use crate::net::{
     ImageHandler, Resource, ResourceHandler, ResourceLoadResponse, StylesheetHandler,
     StylesheetLoader,
 };
+use crate::node::scrollbar::ScrollbarFade;
 use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status, TextBrush};
-use crate::scrolling::ScrollAnimationState;
+use crate::scrolling::{ScrollAnimationState, ScrollTarget};
 use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
 use crate::stylo::{DeviceChanges, make_device, make_media_data};
@@ -18,25 +19,31 @@ use crate::url::DocumentUrl;
 use crate::util::ImageType;
 use crate::{
     DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData, EventDriver,
-    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData,
+    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData, nsname,
 };
 use bitflags::bitflags;
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
-use blitz_traits::events::{BlitzFocusEvent, DomEvent, DomEventData, HitResult, UiEvent};
+use blitz_traits::events::{
+    BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
+    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    UiEvent,
+};
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
-use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
+use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
+use blitz_traits::time::Timestamp;
 use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
-use parley::{FontContext, PlainEditorDriver};
+use parley::FontContext;
+use parley_web::{InlineBuilderScratch, TextEditorDriver};
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, Bound, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, Bound, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -44,8 +51,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGuard};
 use std::task::{Context as TaskContext, Waker};
+use std::time::Duration;
 use style::Atom;
-use style::animation::DocumentAnimationSet;
+use style::animation::{AnimationSetKey, DocumentAnimationSet};
 use style::attr::{AttrIdentifier, AttrValue};
 use style::computed_value_flags::ComputedValueFlags;
 use style::data::{ElementData as StyloElementData, ElementStyles};
@@ -53,7 +61,7 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::selector_parser::ServoElementSnapshot;
+use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
 use style::values::GenericAtomIdent;
 use style::values::computed::UserSelect;
@@ -70,7 +78,6 @@ use style_dom::ElementState;
 use stylo_taffy::CopyStyleGetters;
 use thin_vec::ThinVec;
 use url::Url;
-use web_time::Instant;
 
 #[cfg(feature = "parallel-construct")]
 use thread_local::ThreadLocal;
@@ -141,10 +148,63 @@ pub trait Document: Any + 'static {
     }
 
     /// Poll any pending async operations, and flush changes to the underlying [`BaseDocument`]
+    ///
+    /// The default implementation dispatches the events queued on the document (running
+    /// their default actions) and returns whether there were any.
     fn poll(&mut self, task_context: Option<TaskContext>) -> bool {
-        // Default implementation does nothing
         let _ = task_context;
-        false
+        let mut doc = self.inner_mut();
+        if !doc.has_pending_events() {
+            return false;
+        }
+        EventDriver::new(&mut *doc, NoopEventHandler).flush_pending_events();
+        true
+    }
+
+    /// Start a new frame at `now` and resolve style and layout (see
+    /// [`BaseDocument::resolve_frame`]), then dispatch any events that resolving queued (such
+    /// as resize observer notifications) and resolve again within the same frame, so that
+    /// changes made by their handlers are painted in the same frame.
+    ///
+    /// The loop is capped. If events are still pending when the cap is reached, `waker` is
+    /// woken so that they are dispatched by a later [`poll`](Self::poll).
+    fn resolve_and_settle(&mut self, now: Timestamp, waker: Option<&Waker>) {
+        const MAX_SETTLE_PASSES: usize = 3;
+
+        let mut has_pending_events = {
+            let mut inner = self.inner_mut();
+            inner.resolve_frame(now);
+            inner.has_pending_events()
+        };
+
+        let mut settle_passes = 0;
+        while has_pending_events {
+            if settle_passes == MAX_SETTLE_PASSES {
+                if let Some(waker) = waker {
+                    waker.wake_by_ref();
+                }
+                break;
+            }
+
+            // Dispatch the queued events, then resolve again: their handlers and default
+            // actions may have changed the document, even if `poll` returns false.
+            let changed = self.poll(waker.map(TaskContext::from_waker));
+
+            // The exception is a `poll` that left the events in the queue and changed
+            // nothing (an implementation that doesn't dispatch queued events). Resolving
+            // again would give the same result, so stop rather than spin until the cap.
+            let events_not_dispatched = !changed && self.inner().has_pending_events();
+            if events_not_dispatched {
+                break;
+            }
+
+            has_pending_events = {
+                let mut inner = self.inner_mut();
+                inner.resolve_at_frame_time();
+                inner.has_pending_events()
+            };
+            settle_passes += 1;
+        }
     }
 
     /// Get the [`Document`]'s id
@@ -192,6 +252,12 @@ pub enum DocumentEvent {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResizeObserverEntry {
+    pub(crate) count: u32,
+    pub(crate) last_size: Option<BlitzResizeEvent>,
+}
+
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
@@ -203,13 +269,14 @@ pub struct BaseDocument {
     pub(crate) devtool_settings: DevtoolSettings,
     // Viewport details such as the dimensions, HiDPI scale, and zoom factor,
     pub(crate) viewport: Viewport,
+    viewport_initialized: bool,
     /// CSS media type used to evaluate `@media` rules.
     pub(crate) media_type: MediaType,
     /// Changes to the stylist [`Device`] that have been requested since the
-    /// last [`resolve`](Self::resolve), to be applied (coalesced into a single
+    /// last [`resolve`](Self::resolve_frame), to be applied (coalesced into a single
     /// device rebuild) at the start of the next resolve.
     pub(crate) pending_device_changes: DeviceChanges,
-    /// Document-wide work for the next [`resolve`](Self::resolve).
+    /// Document-wide work for the next [`resolve`](Self::resolve_frame).
     pub(crate) flags: DocumentFlags,
     /// Strategy for Stylo's style traversal during `resolve`.
     pub(crate) style_threading: StyleThreading,
@@ -217,6 +284,10 @@ pub struct BaseDocument {
     /// every node is treated as damaged on every `resolve`, so the same damage
     /// pipeline reconstructs and relays out the whole tree.
     pub(crate) incremental_layout: bool,
+    /// The time the document was created, on the embedder's clock
+    pub(crate) time_origin: Timestamp,
+    /// The time of the current frame, set by [`resolve_frame`](Self::resolve_frame)
+    pub(crate) frame_time: Timestamp,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -252,6 +323,8 @@ pub struct BaseDocument {
     pub(crate) thread_font_contexts: ThreadLocal<RefCell<Box<FontContext>>>,
     /// A Parley layout context
     pub(crate) layout_ctx: parley::LayoutContext<TextBrush>,
+    /// Reusable buffers for building inline layouts (and list markers)
+    pub(crate) inline_scratch: InlineBuilderScratch,
 
     /// The real (non-anonymous) node which is currently hovered (if any).
     /// This is never a layout-generated (anonymous) node, so it remains valid
@@ -268,14 +341,19 @@ pub struct BaseDocument {
     pub(crate) hover_node_is_text: bool,
     /// The last known pointer position in client coordinates (viewport-relative, unscrolled).
     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
+    /// The node each captured pointer's events are sent to, instead of the node under it
+    pub(crate) pointer_captures: SmallVec<[(BlitzPointerId, NodeId); 2]>,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
+    /// The last committed value of the currently focused text input (if any), used to
+    /// decide whether to dispatch a `change` event on Enter or blur.
+    pub(crate) focused_input_committed_value: Option<String>,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
     pub(crate) mousedown_node_id: Option<NodeId>,
-    /// The last time a mousedown was made (for double-click detection)
-    pub(crate) last_mousedown_time: Option<Instant>,
+    /// The timestamp of the last mousedown event (for double-click detection)
+    pub(crate) last_mousedown_time: Option<Timestamp>,
     /// The position where mousedown occurred (for selection drags and double-click detection)
     pub(crate) mousedown_position: taffy::Point<f32>,
     /// How many clicks have been made in quick succession
@@ -284,14 +362,19 @@ pub struct BaseDocument {
     pub(crate) drag_mode: DragMode,
     /// The scrollbar thumb currently under the pointer, if any
     pub(crate) hovered_scrollbar: Option<crate::node::ScrollbarRef>,
-    /// When each scroll container's overlay scrollbars were last shown
-    /// (scrolled, or the pointer left the thumb); drives their fade-out
-    pub(crate) scrollbar_activity: HashMap<NodeId, Instant>,
+    /// The fade-out state of each scroll container whose overlay scrollbars are
+    /// showing (it was scrolled, or the pointer left the thumb)
+    pub(crate) scrollbar_activity: HashMap<NodeId, ScrollbarFade>,
     /// Whether and what kind of scroll animation is currently in progress
     pub(crate) scroll_animation: ScrollAnimationState,
+    /// Scrollers which have moved and are awaiting a `scrollend` event. Includes scrolls
+    /// which have already ended but whose `scrollend` has not been queued yet.
+    pub(crate) active_scroll_nodes: Vec<ScrollTarget>,
     /// Events which have been generated but not yet dispatched. Drained by the
     /// [`EventDriver`](crate::EventDriver).
-    pub(crate) pending_events: VecDeque<DomEvent>,
+    pub(crate) pending_events: EventQueue,
+    /// Nodes being observed for layout size changes, refcounted per node.
+    pub(crate) resize_observers: HashMap<NodeId, ResizeObserverEntry>,
     /// The trackpad scroll gesture under way, locked to its main axis
     pub(crate) wheel_gesture: WheelGesture,
 
@@ -390,7 +473,7 @@ pub(crate) struct DocumentScratch {
 }
 
 bitflags! {
-    /// Document-wide work for the next [`resolve`](BaseDocument::resolve).
+    /// Document-wide work for the next [`resolve`](BaseDocument::resolve_frame).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub(crate) struct DocumentFlags: u8 {
         /// Recompute the transform and scrollable overflow of every node, not
@@ -476,12 +559,15 @@ impl BaseDocument {
             animations: DocumentAnimationSet::default(),
             snapshots,
             nodes_to_id,
+            viewport_initialized: viewport.window_size != (0, 0),
             viewport,
             media_type,
             pending_device_changes: DeviceChanges::empty(),
             flags: DocumentFlags::empty(),
             style_threading: config.style_threading,
             incremental_layout: config.incremental.unwrap_or(true),
+            time_origin: config.time_origin,
+            frame_time: config.time_origin,
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -491,6 +577,7 @@ impl BaseDocument {
             #[cfg(feature = "parallel-construct")]
             thread_font_contexts: ThreadLocal::new(),
             layout_ctx: parley::LayoutContext::new(),
+            inline_scratch: InlineBuilderScratch::default(),
 
             hover_node_id: None,
             drag_target_node_id: None,
@@ -498,6 +585,7 @@ impl BaseDocument {
             hover_node_is_text: false,
             last_client_pointer_position: None,
             focus_node_id: None,
+            focused_input_committed_value: None,
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
@@ -531,10 +619,13 @@ impl BaseDocument {
             mousedown_position: taffy::Point::ZERO,
             click_count: 0,
             drag_mode: DragMode::None,
+            pointer_captures: SmallVec::new(),
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
             scroll_animation: ScrollAnimationState::None,
-            pending_events: VecDeque::new(),
+            active_scroll_nodes: Vec::new(),
+            pending_events: EventQueue::default(),
+            resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
             scratch: DocumentScratch::default(),
@@ -623,6 +714,33 @@ impl BaseDocument {
         &self.guard
     }
 
+    /// Read-only access to the document's Stylo [`Stylist`].
+    ///
+    /// This does not flush pending changes. Call [`Self::resolve_frame`] before
+    /// reading cascade data that needs to reflect stylesheet changes.
+    ///
+    /// ```
+    /// use blitz_dom::{BaseDocument, DocumentConfig};
+    /// use style::stylesheets::{CssRule, Origin, StylesheetInDocument};
+    ///
+    /// let doc = BaseDocument::new(DocumentConfig::default());
+    /// let sheet = doc.make_stylesheet(
+    ///     "@font-face { font-family: Example; src: local(Example); }
+    ///      @media not all { @font-face { font-family: Hidden; src: local(Hidden); } }",
+    ///     Origin::Author,
+    /// );
+    /// let stylist = doc.stylist();
+    /// let custom_media = stylist.cascade_data().borrow_for_origin(Origin::Author).custom_media_map();
+    /// let guard = doc.guard().read();
+    /// let font_faces = sheet.contents(&guard)
+    ///     .effective_rules(stylist.device(), custom_media, &guard)
+    ///     .filter(|rule| matches!(rule, CssRule::FontFace(_)));
+    /// assert_eq!(font_faces.count(), 1);
+    /// ```
+    pub fn stylist(&self) -> &Stylist {
+        &self.stylist
+    }
+
     pub fn tree(&self) -> &NodeTree {
         &self.nodes
     }
@@ -654,15 +772,21 @@ impl BaseDocument {
         tracing::info!("Fetching image {url}");
         self.pending_images
             .insert(url.as_str().to_string(), vec![waiting]);
+        let mut request = self.build_request(url.clone());
+        request.headers.insert(
+            http::header::ACCEPT,
+            http::HeaderValue::from_static("image/*, */*;q=0.8"),
+        );
         self.net_provider.fetch(
             self.id(),
-            self.build_request(url),
+            request,
             ResourceHandler::boxed(
                 self.tx.clone(),
                 self.id(),
                 None, // Don't pass node_id, we'll handle it via pending_images
+                url,
                 self.shell_provider.clone(),
-                ImageHandler::new(image_type),
+                ImageHandler::new(image_type, self.font_ctx.clone()),
             ),
         );
     }
@@ -717,32 +841,27 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll` event replaces a `scroll` event for the same target at the back of the
-    /// queue, so scrolling a node several times before the queue is drained dispatches
-    /// one event with the latest scroll position. Only the back of the queue is
-    /// considered, which keeps `scroll` events in order relative to other events.
+    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// kind for the same target at the back of the queue, so several of them queued before
+    /// the queue is drained dispatch one event with the latest data. Only the back of the
+    /// queue is considered, which keeps these events in order relative to other events.
     pub fn queue_event(&mut self, event: DomEvent) {
-        if matches!(event.data, DomEventData::Scroll(_))
-            && let Some(last) = self.pending_events.back_mut()
-            && matches!(last.data, DomEventData::Scroll(_))
-            && last.target == event.target
-            && last.source == event.source
-        {
-            *last = event;
-            return;
-        }
-
-        // Bound the queue in case the embedder never drains it
-        const MAX_PENDING_EVENTS: usize = 1024;
-        if self.pending_events.len() >= MAX_PENDING_EVENTS {
-            self.pending_events.pop_front();
-        }
-        self.pending_events.push_back(event);
+        self.pending_events.push(event);
     }
 
     /// [Queue](Self::queue_event) an event generated by the engine itself
-    pub(crate) fn queue_ua_event(&mut self, target: NodeId, data: DomEventData) {
-        self.queue_event(DomEvent::new(target, data, EventDispatchSource::UserAgent));
+    pub(crate) fn queue_ua_event(
+        &mut self,
+        target: NodeId,
+        data: DomEventData,
+        timestamp: Timestamp,
+    ) {
+        self.queue_event(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        ));
     }
 
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding
@@ -752,7 +871,7 @@ impl BaseDocument {
     /// as an event can be dispatched to a node that is not in the document.
     pub fn pop_pending_event(&mut self) -> Option<DomEvent> {
         loop {
-            let event = self.pending_events.pop_front()?;
+            let event = self.pending_events.pop()?;
             if self.nodes.contains_key(event.target) {
                 return Some(event);
             }
@@ -762,6 +881,96 @@ impl BaseDocument {
     /// Whether there are queued events waiting to be dispatched
     pub fn has_pending_events(&self) -> bool {
         !self.pending_events.is_empty()
+    }
+
+    /// Observe `node_id` for layout size changes. Observations are reference-counted per node:
+    /// each call to `observe_resize` should be paired with a matching [`unobserve_resize`](Self::unobserve_resize).
+    /// A node stays observed while detached from the document, and is automatically unobserved
+    /// when it is dropped.
+    pub fn observe_resize(&mut self, node_id: NodeId) {
+        self.resize_observers
+            .entry(node_id)
+            .and_modify(|entry| entry.count = entry.count.saturating_add(1))
+            .or_insert(ResizeObserverEntry {
+                count: 1,
+                last_size: None,
+            });
+    }
+
+    /// Stop observing `node_id` for layout size changes (decrements its observer count and
+    /// removes the entry once the count reaches zero).
+    pub fn unobserve_resize(&mut self, node_id: NodeId) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) =
+            self.resize_observers.entry(node_id)
+        {
+            if entry.get().count <= 1 {
+                entry.remove();
+            } else {
+                entry.get_mut().count -= 1;
+            }
+        }
+    }
+
+    /// Check all resize-observed nodes against their latest resolved layout and queue
+    /// `DomEventData::Resize` events for any whose size changed (or which have not yet reported).
+    pub(crate) fn check_resize_observers(&mut self) {
+        if self.resize_observers.is_empty() {
+            return;
+        }
+
+        let nodes = &self.nodes;
+        let pending_events = &mut self.pending_events;
+        self.resize_observers.retain(|&node_id, entry| {
+            // The node was dropped: stop observing it
+            let Some(node) = nodes.get(node_id) else {
+                return false;
+            };
+            // A detached node stays observed, as it may be re-attached
+            if !node.flags.is_in_document() {
+                return true;
+            }
+
+            let layout = node.final_layout();
+            #[cfg(feature = "writing-mode")]
+            let vertical = node.layout_data().writing_mode.is_vertical();
+            #[cfg(not(feature = "writing-mode"))]
+            let vertical = false;
+
+            let (border_box_width, border_box_height, content_box_width, content_box_height) =
+                if vertical {
+                    (
+                        layout.size.height,
+                        layout.size.width,
+                        layout.content_box_height(),
+                        layout.content_box_width(),
+                    )
+                } else {
+                    (
+                        layout.size.width,
+                        layout.size.height,
+                        layout.content_box_width(),
+                        layout.content_box_height(),
+                    )
+                };
+
+            let current = BlitzResizeEvent {
+                border_box_width,
+                border_box_height,
+                content_box_width,
+                content_box_height,
+            };
+
+            if entry.last_size != Some(current) {
+                entry.last_size = Some(current);
+                pending_events.push(DomEvent::new(
+                    node_id,
+                    DomEventData::Resize(current),
+                    EventDispatchSource::UserAgent,
+                    self.frame_time,
+                ));
+            }
+            true
+        });
     }
 
     pub fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -895,7 +1104,8 @@ impl BaseDocument {
         self.sub_document_nodes.iter().copied().collect()
     }
 
-    pub fn set_sub_document(&mut self, node_id: NodeId, sub_document: Box<dyn Document>) {
+    pub fn set_sub_document(&mut self, node_id: NodeId, mut sub_document: Box<dyn Document>) {
+        sub_document.inner_mut().rebase_clock(self.frame_time);
         self.nodes[node_id]
             .element_data_mut()
             .unwrap()
@@ -1071,10 +1281,13 @@ impl BaseDocument {
                 }
             }
             self.focus_node_id = None;
+            self.focused_input_committed_value = None;
         }
         if self.mousedown_node_id == Some(node_id) {
             self.mousedown_node_id = None;
         }
+        self.pointer_captures
+            .retain(|(_, target)| *target != node_id);
         if self.text_selection.anchor.node_or_parent == Some(node_id)
             || self.text_selection.focus.node_or_parent == Some(node_id)
         {
@@ -1257,9 +1470,9 @@ impl BaseDocument {
                                 self.tx.clone(),
                                 self.id,
                                 Some(node_id),
+                                resolved_href,
                                 self.shell_provider.clone(),
                                 StylesheetHandler {
-                                    source_url: resolved_href,
                                     guard: self.guard.clone(),
                                     net_provider: self.net_provider.clone(),
                                     abort_signal: self.abort_signal.clone(),
@@ -1273,8 +1486,9 @@ impl BaseDocument {
     }
 
     pub fn process_style_element(&mut self, target_id: NodeId) {
+        // The document parser already supplies the style element's text.
+        // HTML raw text and XML CDATA must retain literal entity spellings.
         let css = self.nodes[target_id].text_content();
-        let css = html_escape::decode_html_entities(&css);
         let sheet = self.make_stylesheet(&css, Origin::Author);
         self.add_stylesheet_for_node(sheet, target_id);
     }
@@ -1340,7 +1554,49 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
+    fn parse_media_list(&self, media: &str) -> MediaList {
+        use cssparser::Parser;
+        use style::stylesheets::CssRuleType;
+
+        let mut context = self.stylo_parser_context(CssRuleType::Media);
+        MediaList::parse(&mut context, &mut Parser::new(media))
+    }
+
+    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
+        let list = self.parse_media_list(media);
+        *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
+    }
+
+    /// Whether a `media` attribute value matches the current device
+    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
+        use style::stylesheets::CustomMediaEvaluator;
+
+        let list = self.parse_media_list(media);
+        let quirks_mode = self.stylist.quirks_mode();
+        list.evaluate(
+            self.stylist_device(),
+            quirks_mode,
+            &mut CustomMediaEvaluator::none(),
+        )
+    }
+
+    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
+        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
+            self.set_stylesheet_media(sheet, media);
+            self.stylist
+                .force_stylesheet_origins_dirty(Origin::Author.into());
+        }
+    }
+
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
+        if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
+            element
+                .attrs
+                .iter()
+                .find(|attr| attr.name.expanded() == nsname!("media"))
+        }) {
+            self.set_stylesheet_media(&stylesheet, &media.value);
+        }
         let old = self.nodes_to_stylesheet.insert(node_id, stylesheet.clone());
         self.stylesheet_generation += 1;
 
@@ -1414,23 +1670,19 @@ impl BaseDocument {
         let resource = match res.result {
             Ok(resource) => resource,
             Err(err) => {
-                if let Some(url) = res.resolved_url.as_ref() {
-                    let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(
-                        url = url.as_str(),
-                        waiting_nodes = waiting_nodes.len(),
-                        error = err.as_str(),
-                        "Resource load failed"
-                    );
-                    #[cfg(not(feature = "tracing"))]
-                    let _ = (waiting_nodes, err);
-                } else {
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(error = err.as_str(), "Resource load failed (no url)");
-                    #[cfg(not(feature = "tracing"))]
-                    let _ = err;
-                }
+                let waiting_nodes = self
+                    .pending_images
+                    .remove(&res.request_url)
+                    .unwrap_or_default();
+                #[cfg(feature = "tracing")]
+                tracing::warn!(
+                    url = res.request_url.as_str(),
+                    waiting_nodes = waiting_nodes.len(),
+                    error = err.as_str(),
+                    "Resource load failed"
+                );
+                #[cfg(not(feature = "tracing"))]
+                let _ = (waiting_nodes, err);
                 return;
             }
         };
@@ -1451,23 +1703,13 @@ impl BaseDocument {
             Resource::Image(_kind, width, height, image_data) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
-
-                let Some(url) = res.resolved_url.as_ref() else {
-                    return;
-                };
-
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(&res.request_url, image);
             }
             #[cfg(feature = "svg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Svg(svg);
-
-                let Some(url) = res.resolved_url.as_ref() else {
-                    return;
-                };
-
-                self.apply_loaded_image(url, image);
+                self.apply_loaded_image(&res.request_url, image);
             }
             Resource::DocumentSrc(html) => {
                 let Some(node_id) = res.node_id else {
@@ -1482,13 +1724,13 @@ impl BaseDocument {
                 // captured during stylesheet parsing. Without this, parley
                 // reads the family name from the TTF's own metadata, which
                 // means CSS `font-family: 'Avenir Book'` won't match a font
-                // file that internally identifies as `Avenir 45 Book`.
-                let weight_override = overrides.weight.map(parley::fontique::FontWeight::new);
+                // file that internally identifies as `Avenir 45 Book`. fontique takes one
+                // weight and one style, so a range registers as its lowest.
                 let info_override = parley::fontique::FontInfoOverride {
                     family_name: overrides.family_name.as_deref(),
-                    weight: weight_override,
-                    style: overrides.style,
-                    width: overrides.width,
+                    weight: overrides.descriptors.weight.map(|(min, _)| min),
+                    style: overrides.descriptors.style.map(|(min, _)| min),
+                    width: overrides.descriptors.width.map(|(min, _)| min),
                     ..Default::default()
                 };
 
@@ -1512,7 +1754,10 @@ impl BaseDocument {
                 }
                 drop(global_font_ctx);
 
-                // TODO: see if we can only invalidate if resolved fonts may have changed
+                // Font-relative CSS units can have been computed with the fallback face.
+                if let Some(root_id) = self.try_root_element().map(|root| root.id) {
+                    self.nodes[root_id].set_restyle_hint(RestyleHint::recascade_subtree());
+                }
                 self.invalidate_inline_contexts();
             }
             Resource::None => {
@@ -1523,18 +1768,19 @@ impl BaseDocument {
 
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
-    fn apply_loaded_image(&mut self, url: &str, image: ImageData) {
+    fn apply_loaded_image(&mut self, request_url: &str, image: ImageData) {
         // Get all nodes waiting for this image
-        let waiting_nodes = self.pending_images.remove(url).unwrap_or_default();
+        let waiting_nodes = self.pending_images.remove(request_url).unwrap_or_default();
 
         #[cfg(feature = "tracing")]
         tracing::info!(
-            "Image {url} loaded, applying to {} nodes",
+            "Image {request_url} loaded, applying to {} nodes",
             waiting_nodes.len()
         );
 
         // Cache the image
-        self.image_cache.insert(url.to_string(), image.clone());
+        self.image_cache
+            .insert(request_url.to_string(), image.clone());
 
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
@@ -1668,9 +1914,11 @@ impl BaseDocument {
             if needs_attrs {
                 snapshot.attrs = attrs;
                 snapshot.changed_attrs = changed_attrs;
-                snapshot.class_changed = true;
-                snapshot.id_changed = true;
-                snapshot.other_attributes_changed = true;
+                snapshot.flags.insert(
+                    SnapshotFlags::CLASS_CHANGED
+                        | SnapshotFlags::ID_CHANGED
+                        | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED,
+                );
             } else if let Some(attr) = changed_attr {
                 if !snapshot.changed_attrs.iter().any(|name| name.0 == *attr) {
                     snapshot.changed_attrs.push(GenericAtomIdent(attr.clone()));
@@ -1683,9 +1931,13 @@ impl BaseDocument {
                     state: Some(*self.nodes[node_id].element_state()),
                     attrs,
                     changed_attrs,
-                    class_changed: needs_attrs,
-                    id_changed: needs_attrs,
-                    other_attributes_changed: needs_attrs,
+                    flags: if needs_attrs {
+                        SnapshotFlags::CLASS_CHANGED
+                            | SnapshotFlags::ID_CHANGED
+                            | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED
+                    } else {
+                        SnapshotFlags::empty()
+                    },
                 },
             );
         }
@@ -1724,7 +1976,7 @@ impl BaseDocument {
     /// their nearest element; a point over the background hits the root element.
     ///
     /// This implements the hit-testing semantics of `document.elementFromPoint()`.
-    /// Hit testing consults layout, so [`resolve`](Self::resolve) should be called
+    /// Hit testing consults layout, so [`resolve`](Self::resolve_frame) should be called
     /// before this method to ensure layout is up to date.
     pub fn element_from_point(&self, x: f32, y: f32) -> Option<NodeId> {
         let viewport = self.viewport();
@@ -1807,22 +2059,34 @@ impl BaseDocument {
     }
 
     pub fn focus_next_node(&mut self) -> Option<NodeId> {
+        self.focus_next_node_at(self.frame_time())
+    }
+
+    pub(crate) fn focus_next_node_at(&mut self, timestamp: Timestamp) -> Option<NodeId> {
         let focussed_node_id = self.get_focussed_node_id()?;
         let id = self.next_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
-        self.set_focus_to(id);
+        self.set_focus_to_at(id, timestamp);
         Some(id)
     }
 
     /// Move focus to the previous focussable node in the document
     pub fn focus_prev_node(&mut self) -> Option<NodeId> {
+        self.focus_prev_node_at(self.frame_time())
+    }
+
+    pub(crate) fn focus_prev_node_at(&mut self, timestamp: Timestamp) -> Option<NodeId> {
         let focussed_node_id = self.get_focussed_node_id()?;
         let id = self.prev_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
-        self.set_focus_to(id);
+        self.set_focus_to_at(id, timestamp);
         Some(id)
     }
 
     /// Clear the focussed node, queueing blur and focusout events for it
     pub fn clear_focus(&mut self) {
+        self.clear_focus_at(self.frame_time());
+    }
+
+    pub(crate) fn clear_focus_at(&mut self, timestamp: Timestamp) {
         if let Some(id) = self.focus_node_id {
             let shell_provider = self.shell_provider.clone();
             self.snapshot_node_and(id, ElementState::FOCUS | ElementState::FOCUSRING, |node| {
@@ -1833,12 +2097,54 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
+            self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
+            self.focused_input_committed_value = None;
             self.has_changes = true;
             self.shell_provider.request_redraw();
 
-            self.queue_ua_event(id, DomEventData::Blur(BlitzFocusEvent));
-            self.queue_ua_event(id, DomEventData::FocusOut(BlitzFocusEvent));
+            self.queue_ua_event(id, DomEventData::Blur(BlitzFocusEvent), timestamp);
+            self.queue_ua_event(id, DomEventData::FocusOut(BlitzFocusEvent), timestamp);
+        }
+    }
+
+    /// Snapshot the currently focused text input's value as its committed baseline for
+    /// `change` event detection, or clear the baseline if the focused node is not a text input.
+    pub(crate) fn snapshot_focused_input_value(&mut self) {
+        self.focused_input_committed_value = self
+            .focus_node_id
+            .and_then(|id| self.nodes.get(id))
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.text_input_data())
+            .map(|input| input.editor.raw_text().to_string());
+    }
+
+    /// If `node_id` is the focused text input and its current value differs from the last
+    /// committed baseline, queue a `change` event and update the baseline.
+    pub(crate) fn commit_focused_input_change(&mut self, node_id: NodeId, timestamp: Timestamp) {
+        if self.focus_node_id != Some(node_id) {
+            return;
+        }
+        let Some(committed) = self.focused_input_committed_value.as_deref() else {
+            return;
+        };
+        let Some(current) = self
+            .nodes
+            .get(node_id)
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.text_input_data())
+            .map(|input| input.editor.raw_text())
+        else {
+            return;
+        };
+        if current != committed {
+            let value = current.to_string();
+            self.focused_input_committed_value = Some(value.clone());
+            self.queue_ua_event(
+                node_id,
+                DomEventData::Change(BlitzInputEvent { value }),
+                timestamp,
+            );
         }
     }
 
@@ -1849,6 +2155,10 @@ impl BaseDocument {
     /// Focus the given node, returning whether the focus changed. Queues blur and focusout
     /// events for the previously focussed node and focus and focusin events for the new one.
     pub fn set_focus_to(&mut self, focus_node_id: NodeId) -> bool {
+        self.set_focus_to_at(focus_node_id, self.frame_time())
+    }
+
+    pub(crate) fn set_focus_to_at(&mut self, focus_node_id: NodeId, timestamp: Timestamp) -> bool {
         let Some(focus_node_id) = self.nearest_non_anonymous_ancestor(focus_node_id) else {
             return false;
         };
@@ -1899,7 +2209,12 @@ impl BaseDocument {
             });
         }
 
+        if let Some(id) = old_focus_node_id {
+            self.commit_focused_input_change(id, timestamp);
+        }
+
         self.focus_node_id = Some(focus_node_id);
+        self.snapshot_focused_input_value();
         self.has_changes = true;
 
         // The focus is styled (:focus, :focus-visible, :focus-within), so
@@ -1908,13 +2223,57 @@ impl BaseDocument {
         self.shell_provider.request_redraw();
 
         if let Some(id) = old_focus_node_id {
-            self.queue_ua_event(id, DomEventData::Blur(BlitzFocusEvent));
-            self.queue_ua_event(id, DomEventData::FocusOut(BlitzFocusEvent));
+            self.queue_ua_event(id, DomEventData::Blur(BlitzFocusEvent), timestamp);
+            self.queue_ua_event(id, DomEventData::FocusOut(BlitzFocusEvent), timestamp);
         }
-        self.queue_ua_event(focus_node_id, DomEventData::Focus(BlitzFocusEvent));
-        self.queue_ua_event(focus_node_id, DomEventData::FocusIn(BlitzFocusEvent));
+        self.queue_ua_event(
+            focus_node_id,
+            DomEventData::Focus(BlitzFocusEvent),
+            timestamp,
+        );
+        self.queue_ua_event(
+            focus_node_id,
+            DomEventData::FocusIn(BlitzFocusEvent),
+            timestamp,
+        );
 
         true
+    }
+
+    /// Focus the nearest inclusive ancestor of `target` that is focussable (including
+    /// `tabindex="-1"` elements), or clear focus if there is none. A disabled element
+    /// ends the search without changing focus.
+    pub fn focus_nearest_focussable_ancestor(&mut self, target: NodeId) {
+        self.focus_nearest_focussable_ancestor_at(target, self.frame_time());
+    }
+
+    pub(crate) fn focus_nearest_focussable_ancestor_at(
+        &mut self,
+        target: NodeId,
+        timestamp: Timestamp,
+    ) {
+        let mut maybe_node_id = Some(target);
+        let focus_target = loop {
+            let Some(node_id) = maybe_node_id else {
+                break None;
+            };
+            let node = &self.nodes[node_id];
+            if let Some(el) = node.element_data() {
+                if el.has_attr(local_name!("disabled")) {
+                    return;
+                }
+                if el.is_focussable || el.attr_parsed::<i32>(local_name!("tabindex")).is_some() {
+                    break Some(node_id);
+                }
+            }
+            maybe_node_id = node.parent;
+        };
+
+        if let Some(node_id) = focus_target {
+            self.set_focus_to_at(node_id, timestamp);
+        } else {
+            self.clear_focus_at(timestamp);
+        }
     }
 
     pub fn active_node(&mut self) -> bool {
@@ -1973,10 +2332,10 @@ impl BaseDocument {
         }
     }
 
-    /// The current opacity of `node_id`'s overlay scrollbars. They show at
-    /// full opacity on scroll and fade out after a delay (Chromium's overlay
-    /// timings); the pointer resting on a thumb, or dragging it, holds them
-    /// visible.
+    /// The opacity of `node_id`'s overlay scrollbars as of the last resolve.
+    /// They show at full opacity on scroll and fade
+    /// out after a delay (Chromium's overlay timings); the pointer resting on
+    /// a thumb, or dragging it, holds them visible.
     pub fn scrollbar_opacity(&self, node_id: NodeId) -> f32 {
         let interacting = |scrollbar: &crate::node::ScrollbarRef| scrollbar.node_id == node_id;
         if self.hovered_scrollbar.as_ref().is_some_and(interacting)
@@ -1987,26 +2346,24 @@ impl BaseDocument {
         {
             return 1.0;
         }
-        self.scrollbar_activity.get(&node_id).map_or(0.0, |last| {
-            crate::node::scrollbar::opacity_at(last.elapsed())
-        })
+        self.scrollbar_activity
+            .get(&node_id)
+            .map_or(0.0, ScrollbarFade::opacity)
     }
 
     /// Show `node_id`'s overlay scrollbars at full opacity and restart their
-    /// fade-out delay.
+    /// fade-out delay from the next resolved frame.
     pub(crate) fn show_scrollbars(&mut self, node_id: NodeId) {
         if cfg!(feature = "scrollbars") {
-            self.scrollbar_activity.insert(node_id, Instant::now());
+            self.scrollbar_activity
+                .insert(node_id, ScrollbarFade::shown());
         }
     }
 
     /// Whether any overlay scrollbars are awaiting or animating their
     /// fade-out (so frames must keep rendering until they finish).
     fn scrollbars_animating(&self) -> bool {
-        use crate::node::scrollbar::{FADE_DELAY, FADE_DURATION};
-        self.scrollbar_activity
-            .values()
-            .any(|last| last.elapsed() < FADE_DELAY + FADE_DURATION)
+        !self.scrollbar_activity.is_empty()
     }
 
     /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
@@ -2064,15 +2421,35 @@ impl BaseDocument {
         // not reference layout-generated nodes, whose ids die on box-tree
         // reconstruction).
         let hit_node_id = hit.map(|hit| hit.node_id);
-        let hover_node_id = hit_node_id.and_then(|id| self.nearest_non_anonymous_ancestor(id));
         let new_is_text = hit.map(|hit| hit.is_text).unwrap_or(false);
 
+        self.set_hover_node(hit_node_id, new_is_text) || scrollbar_changed
+    }
+
+    /// Like [`Self::set_hover_to`], except that a captured pointer hovers its capture
+    /// target wherever it is, so the target keeps `:hover` and its cursor during a drag.
+    pub fn set_pointer_hover_to(&mut self, pointer_id: BlitzPointerId, x: f32, y: f32) -> bool {
+        let Some(target) = self.pointer_capture_target(pointer_id) else {
+            return self.set_hover_to(x, y);
+        };
+
+        self.last_client_pointer_position = Some(taffy::Point {
+            x: x - self.viewport_scroll().x as f32,
+            y: y - self.viewport_scroll().y as f32,
+        });
+        self.set_hover_node(Some(target), false)
+    }
+
+    /// Hover the given (possibly anonymous) node, returning whether the hovered node changed
+    fn set_hover_node(&mut self, hit_node_id: Option<NodeId>, is_text: bool) -> bool {
+        let hover_node_id = hit_node_id.and_then(|id| self.nearest_non_anonymous_ancestor(id));
+
         self.hover_hit_node_id = hit_node_id;
-        self.hover_node_is_text = new_is_text;
+        self.hover_node_is_text = is_text;
 
         // Return early if the new node is the same as the already-hovered node
         if hover_node_id == self.hover_node_id {
-            return scrollbar_changed;
+            return false;
         }
 
         let old_node_path = self.maybe_node_element_ancestors(self.hover_node_id);
@@ -2130,6 +2507,10 @@ impl BaseDocument {
         let Some(pos) = self.last_client_pointer_position else {
             return false;
         };
+        // A captured pointer hovers its capture target, whatever is under it
+        if !self.pointer_captures.is_empty() {
+            return false;
+        }
         let x = pos.x + self.viewport_scroll().x as f32;
         let y = pos.y + self.viewport_scroll().y as f32;
         let prev_hover = self.hover_state();
@@ -2156,6 +2537,100 @@ impl BaseDocument {
     /// sub-document is only known once the sub-document has handled the event.
     pub(crate) fn update_cursor(&self) {
         self.shell_provider.set_cursor(self.get_cursor());
+    }
+
+    /// The node that the given pointer is captured by (if any)
+    pub fn pointer_capture_target(&self, pointer_id: BlitzPointerId) -> Option<NodeId> {
+        self.pointer_captures
+            .iter()
+            .find(|(id, _)| *id == pointer_id)
+            .map(|(_, target)| *target)
+    }
+
+    /// Whether the given node has captured the given pointer
+    pub fn has_pointer_capture(&self, node_id: NodeId, pointer_id: BlitzPointerId) -> bool {
+        self.pointer_capture_target(pointer_id) == Some(node_id)
+    }
+
+    /// Send the given pointer's events to the given node instead of the node under the
+    /// pointer, until the pointer is released or cancelled or the capture is released.
+    ///
+    /// This replaces any other node's capture of the pointer. Returns `false` if the node
+    /// is not in the document.
+    pub fn set_pointer_capture(&mut self, node_id: NodeId, pointer_id: BlitzPointerId) -> bool {
+        if !self
+            .get_node(node_id)
+            .is_some_and(|node| node.flags.is_in_document())
+        {
+            return false;
+        }
+        if self.has_pointer_capture(node_id, pointer_id) {
+            return true;
+        }
+
+        let timestamp = self.frame_time();
+        self.release_pointer_capture_at(pointer_id, None, timestamp);
+        self.pointer_captures.push((pointer_id, node_id));
+        self.queue_ua_event(
+            node_id,
+            DomEventData::GotPointerCapture(self.pointer_capture_event(pointer_id)),
+            timestamp,
+        );
+        true
+    }
+
+    /// Stop capturing the given pointer, returning whether it was captured. If `node_id`
+    /// is given then the capture is only released if that node holds it.
+    pub fn release_pointer_capture(
+        &mut self,
+        pointer_id: BlitzPointerId,
+        node_id: Option<NodeId>,
+    ) -> bool {
+        self.release_pointer_capture_at(pointer_id, node_id, self.frame_time())
+    }
+
+    pub(crate) fn release_pointer_capture_at(
+        &mut self,
+        pointer_id: BlitzPointerId,
+        node_id: Option<NodeId>,
+        timestamp: Timestamp,
+    ) -> bool {
+        let Some(idx) = self.pointer_captures.iter().position(|(id, target)| {
+            *id == pointer_id && node_id.is_none_or(|node_id| node_id == *target)
+        }) else {
+            return false;
+        };
+
+        let (_, target) = self.pointer_captures.remove(idx);
+        self.queue_ua_event(
+            target,
+            DomEventData::LostPointerCapture(self.pointer_capture_event(pointer_id)),
+            timestamp,
+        );
+        true
+    }
+
+    fn pointer_capture_event(&self, pointer_id: BlitzPointerId) -> BlitzPointerEvent {
+        let client = self.last_client_pointer_position.unwrap_or_default();
+        let scroll = self.viewport_scroll();
+        BlitzPointerEvent {
+            id: pointer_id,
+            is_primary: true,
+            coords: PointerCoords {
+                page_x: client.x + scroll.x as f32,
+                page_y: client.y + scroll.y as f32,
+                screen_x: client.x,
+                screen_y: client.y,
+                client_x: client.x,
+                client_y: client.y,
+            },
+            button: Default::default(),
+            buttons: MouseEventButtons::None,
+            mods: Default::default(),
+            details: Default::default(),
+            element: Default::default(),
+            active_pointers: Default::default(),
+        }
     }
 
     pub fn get_hover_node_id(&self) -> Option<NodeId> {
@@ -2246,6 +2721,50 @@ impl BaseDocument {
             .and_then(|el| el.sub_doc_data_mut())
     }
 
+    /// The time of the current frame, as set by [`set_frame_time`](Self::set_frame_time)
+    pub fn frame_time(&self) -> Timestamp {
+        self.frame_time
+    }
+
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)) without resolving. Followed by
+    /// [`resolve_at_frame_time`](Self::resolve_at_frame_time), this is equivalent to
+    /// [`resolve_frame`](Self::resolve_frame).
+    pub fn set_frame_time(&mut self, now: Timestamp) {
+        debug_assert!(
+            now >= self.frame_time,
+            "set_frame_time called with a time before the current frame"
+        );
+        self.frame_time = now;
+    }
+
+    /// The time the document was created, on the embedder's clock
+    pub fn time_origin(&self) -> Timestamp {
+        self.time_origin
+    }
+
+    /// Move the document onto another clock whose current time is `now`, keeping the time
+    /// elapsed on the document's timeline.
+    ///
+    /// For documents which join an embedder whose clock is already running (e.g. a page
+    /// loaded into a browser tab, or a replacement document), so that animations started
+    /// before they joined aren't fast-forwarded by the embedder's uptime.
+    pub fn rebase_clock(&mut self, now: Timestamp) {
+        let elapsed = self.frame_time - self.time_origin;
+        self.time_origin = Timestamp::from_duration(now.since_origin().saturating_sub(elapsed));
+        self.frame_time = now;
+    }
+
+    /// The current time of the document's animation timeline, in seconds
+    pub(crate) fn animation_time(&self) -> f64 {
+        self.frame_elapsed().as_secs_f64()
+    }
+
+    /// Frame time relative to the document origin, so animation state survives a clock rebase.
+    pub(crate) fn frame_elapsed(&self) -> Duration {
+        self.frame_time - self.time_origin
+    }
+
     pub fn is_animating(&self) -> bool {
         #[cfg(feature = "custom-widget")]
         let custom_widget_is_animating = self.custom_widget_nodes.iter().any(|&node_id| {
@@ -2263,6 +2782,33 @@ impl BaseDocument {
             | custom_widget_is_animating
             | (self.scroll_animation != ScrollAnimationState::None)
             | self.scrollbars_animating()
+    }
+
+    /// Whether `node_id` currently has any running or pending CSS animations or
+    /// transitions (excluding pseudo-elements).
+    ///
+    /// Reflects the state as of the last style resolve (call
+    /// [`resolve_at_frame_time`](Self::resolve_at_frame_time) first if DOM or
+    /// style mutations have not yet been resolved). Returns `false` for
+    /// finished, canceled, or paused animations, and for nodes that are not in
+    /// the document.
+    pub fn has_active_animations(&self, node_id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(node_id) else {
+            return false;
+        };
+        if !node.flags.is_in_document()
+            || !node
+                .element_data()
+                .is_some_and(|data| data.may_have_animations.load(Ordering::Relaxed))
+        {
+            return false;
+        }
+        let key = AnimationSetKey::new_for_non_pseudo(node.opaque());
+        self.animations
+            .sets
+            .read()
+            .get(&key)
+            .is_some_and(|set| set.needs_animation_ticks())
     }
 
     /// Record pending [`DeviceChanges`] and request a redraw so that they are
@@ -2285,11 +2831,24 @@ impl BaseDocument {
 
         let media_data = make_media_data(&self.viewport, self.media_type.clone());
         let device = self.stylist.device_mut();
+        let new_css_size = media_data.viewport_size;
+        let viewport_size_changed = device.viewport_size() != new_css_size;
         let old_viewport_size = device.au_viewport_size();
         device.set_media_data(media_data);
         let viewport_units_changed =
             old_viewport_size != device.au_viewport_size() && device.used_viewport_size();
         self.restyle_for_device_change(viewport_units_changed);
+
+        if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
+            self.queue_ua_event(
+                self.root_node().id,
+                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                    width: new_css_size.width,
+                    height: new_css_size.height,
+                }),
+                self.frame_time,
+            );
+        }
 
         // Text is shaped at a specific scale factor, so cached inline layouts
         // must be invalidated when the scale changes, as must every node's
@@ -2422,22 +2981,24 @@ impl BaseDocument {
             return Some(CursorIcon::Text);
         }
 
-        // Use "pointer" cursor if any ancestor is a link. Walk DOM parents: an atomic
-        // inline's layout parent is its inline root, which skips the inline elements
-        // (such as `<a>`) between them.
-        let mut maybe_node = Some(node);
-        while let Some(node) = maybe_node {
-            if node.data.is_element_with_tag_name(&local_name!("a")) {
-                return Some(CursorIcon::Pointer);
-            }
-
-            maybe_node = node.parent.map(|node_id| node.with(node_id));
-        }
-
         // Return text cursor for text nodes
         if self.hover_node_is_text {
             return Some(match user_select {
-                UserSelect::Text | UserSelect::All | UserSelect::Auto | UserSelect::Contain => {
+                UserSelect::Text | UserSelect::All | UserSelect::Contain => CursorIcon::Text,
+                UserSelect::Auto => {
+                    // `cursor: auto; user-select: auto` over button text resolves to the
+                    // default arrow cursor rather than an I-beam, matching browsers.
+                    let mut maybe_node = Some(node);
+                    while let Some(node) = maybe_node {
+                        if node
+                            .data
+                            .downcast_element()
+                            .is_some_and(|el| el.is_button())
+                        {
+                            return Some(CursorIcon::Default);
+                        }
+                        maybe_node = node.parent.map(|node_id| node.with(node_id));
+                    }
                     CursorIcon::Text
                 }
                 UserSelect::None => CursorIcon::Default,
@@ -2491,6 +3052,16 @@ impl BaseDocument {
         (pos, *self.nodes[node_id].unrounded_layout())
     }
 
+    /// The page scroll to take off a node's position to get client coordinates. Zero for a
+    /// box anchored to the viewport (see [`Node::is_viewport_anchored`]), which does not move
+    /// with the page.
+    fn client_scroll_offset(&self, node: &Node) -> crate::Point<f64> {
+        match node.is_viewport_anchored() {
+            true => crate::Point::ZERO,
+            false => self.viewport_scroll(),
+        }
+    }
+
     /// Computes the size and position of the `Node` relative to the viewport
     pub fn get_client_bounding_rect(&self, node_id: NodeId) -> Option<BoundingRect> {
         // Non-atomic inline elements have no layout box of their own: return
@@ -2499,13 +3070,14 @@ impl BaseDocument {
             return rects.reduce(BoundingRect::union);
         }
 
-        self.get_node(node_id)?;
+        let node = self.get_node(node_id)?;
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
+        let scroll = self.client_scroll_offset(node);
 
         Some(BoundingRect {
-            x: snap_to_layout_unit(pos.x as f64 - self.viewport_scroll().x),
-            y: snap_to_layout_unit(pos.y as f64 - self.viewport_scroll().y),
+            x: snap_to_layout_unit(pos.x as f64 - scroll.x),
+            y: snap_to_layout_unit(pos.y as f64 - scroll.y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
         })
@@ -2544,13 +3116,13 @@ impl BaseDocument {
         // Union the per-line-box fragments into a single bounding box
         let bounds = rects.reduce(BoundingRect::union)?;
 
-        // Fragment rects are viewport-relative; convert to document-relative
-        let scroll = self.viewport_scroll();
-        let mut x = bounds.x + scroll.x;
-        let mut y = bounds.y + scroll.y;
-
         // Resolve the offsetParent from the inline root (the root itself if it is positioned)
         let inline_root = node.inline_root_ancestor()?;
+
+        // Fragment rects are viewport-relative; convert to document-relative
+        let scroll = self.client_scroll_offset(inline_root);
+        let mut x = bounds.x + scroll.x;
+        let mut y = bounds.y + scroll.y;
         let offset_parent = if inline_root.is_offset_parent() {
             Some(inline_root)
         } else {
@@ -2599,8 +3171,9 @@ impl BaseDocument {
 
         // Fragment boxes are relative to the inline root's border box.
         let (root_pos, _) = self.physical_unrounded_geometry(inline_root.id);
-        let origin_x = root_pos.x as f64 - self.viewport_scroll().x;
-        let origin_y = root_pos.y as f64 - self.viewport_scroll().y;
+        let scroll = self.client_scroll_offset(inline_root);
+        let origin_x = root_pos.x as f64 - scroll.x;
+        let origin_y = root_pos.y as f64 - scroll.y;
 
         Some(fragments.map(move |rect| BoundingRect {
             x: snap_to_layout_unit(origin_x + rect.left as f64),
@@ -2650,7 +3223,7 @@ impl BaseDocument {
     pub fn with_text_input(
         &mut self,
         node_id: NodeId,
-        cb: impl FnOnce(PlainEditorDriver<TextBrush>),
+        cb: impl FnOnce(TextEditorDriver<TextBrush>),
     ) {
         let Some(node) = self.nodes.get_mut(node_id) else {
             return;
@@ -2838,19 +3411,22 @@ impl BaseDocument {
             let element_data = node.element_data()?;
             let inline_layout = element_data.inline_layout_data.as_ref()?;
 
-            if *end > inline_layout.text.len() {
+            let Some(text) = inline_layout.text.get(*start..*end) else {
+                continue;
+            };
+            let mut chars = text
+                .char_indices()
+                .filter(|&(i, _)| !inline_layout.is_inline_box_char(start + i))
+                .map(|(_, c)| c)
+                .peekable();
+            if chars.peek().is_none() {
                 continue;
             }
 
             if !result.is_empty() {
                 result.push(' ');
             }
-            let text = &inline_layout.text[*start..*end];
-            result.extend(
-                text.char_indices()
-                    .filter(|&(i, _)| !inline_layout.is_inline_box_char(start + i))
-                    .map(|(_, c)| c),
-            );
+            result.extend(chars);
         }
 
         if result.is_empty() {
@@ -3045,7 +3621,7 @@ mod zoom_tests {
             shell_provider: Some(shell_provider.clone() as _),
             ..Default::default()
         });
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
 
         let base = shell_provider.redraw_count.load(Ordering::SeqCst);
         doc.zoom_by(0.5);
@@ -3092,7 +3668,7 @@ mod hover_state_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         (doc, container)
     }
 
@@ -3195,7 +3771,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         (doc, div, span)
     }
 
@@ -3226,7 +3802,7 @@ mod hover_invalidation_tests {
         // Hover the div
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let hovered_bg = bg_color(&doc, div);
         let hovered_color = text_color(&doc, span);
         assert_ne!(initial_bg, hovered_bg, "hover should change div background");
@@ -3238,7 +3814,7 @@ mod hover_invalidation_tests {
         // Move the pointer off the div (below it, over the body)
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             bg_color(&doc, div),
             initial_bg,
@@ -3300,12 +3876,12 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let initial_color = text_color(&doc, span);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[a].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let hovered_color = text_color(&doc, span);
         assert_ne!(
             initial_color, hovered_color,
@@ -3314,7 +3890,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[a].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, span),
             initial_color,
@@ -3357,7 +3933,7 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let initial_input_color = text_color(&doc, input);
         let initial_label_color = text_color(&doc, label);
 
@@ -3368,7 +3944,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_ne!(
             text_color(&doc, input),
             initial_input_color,
@@ -3387,7 +3963,7 @@ mod hover_invalidation_tests {
             }
             node.mark_ancestors_dirty();
         });
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, input),
             initial_input_color,
@@ -3434,13 +4010,13 @@ mod hover_invalidation_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let before = doc.nodes[div].before().expect("::before node should exist");
         let initial_color = text_color(&doc, before);
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_ne!(
             text_color(&doc, before),
             initial_color,
@@ -3449,7 +4025,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             text_color(&doc, before),
             initial_color,
@@ -3497,7 +4073,7 @@ mod hover_invalidation_tests {
                 .map(|img| img.url.as_str().to_string())
         };
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3506,7 +4082,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 10.0);
         assert!(doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/b.png"),
@@ -3515,7 +4091,7 @@ mod hover_invalidation_tests {
 
         doc.set_hover_to(10.0, 200.0);
         assert!(!doc.nodes[div].is_hovered());
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert_eq!(
             background_image_url(&doc, div).as_deref(),
             Some("https://example.com/a.png"),
@@ -3549,7 +4125,7 @@ mod picture_display_tests {
         mutator.append_children(root_id, &[html]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         let display = doc.nodes[picture]
             .primary_styles()
             .expect("picture should be styled")
@@ -3640,7 +4216,7 @@ mod inline_with_only_block_children_tests {
         mutator.append_children(block_with_block, &[nested_block]);
         drop(mutator);
 
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[inline_with_block].is_inline_with_only_block_children());
         assert!(doc.nodes[inline_with_whitespace_and_block].is_inline_with_only_block_children());
         assert!(!doc.nodes[inline_with_text_and_block].is_inline_with_only_block_children());
@@ -3676,20 +4252,20 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.remove_and_drop_node(text);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let inline_child = mutator.create_element(qual_name!("span"), vec![]);
         mutator.append_children(span, &[inline_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -3715,13 +4291,13 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         mutator.append_text_to_node(whitespace, "x").unwrap();
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 
@@ -3749,14 +4325,14 @@ mod inline_with_only_block_children_tests {
         let block_child = mutator.create_element(qual_name!("div"), vec![]);
         mutator.append_children(span, &[block_child]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(doc.nodes[span].is_inline_with_only_block_children());
 
         let mut mutator = doc.mutate();
         let text = mutator.create_text_node("text");
         mutator.append_children(contents, &[text]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(!doc.nodes[span].is_inline_with_only_block_children());
     }
 }
@@ -3765,6 +4341,8 @@ mod inline_with_only_block_children_tests {
 mod font_face_override_tests {
     use super::*;
     use crate::net::{FontFaceOverrides, Resource, ResourceLoadResponse};
+    use crate::text::FaceDescriptors;
+    use crate::text::parlance::{FontStyle, FontWeight};
 
     /// Regression-pin for the `@font-face` descriptor-honouring fix.
     ///
@@ -3779,7 +4357,7 @@ mod font_face_override_tests {
     /// than go through HTML parsing → `fetch_font_face`, because the
     /// downstream HTML parser lives in `blitz-html` (would be a circular
     /// crate dependency). The mapping from `@font-face` descriptors into
-    /// `FontFaceOverrides` is covered by the unit tests in `net.rs`; this
+    /// `FontFaceOverrides` is covered by the unit tests in `text/fonts.rs`; this
     /// test pins the load-side of the pipeline.
     #[test]
     fn font_face_overrides_alias_family_name() {
@@ -3803,14 +4381,17 @@ mod font_face_override_tests {
         let response = ResourceLoadResponse {
             request_id: 0,
             node_id: None,
+            request_url: String::from("test://aliased-family"),
             resolved_url: Some(String::from("test://aliased-family")),
             result: Ok(Resource::Font(
                 blitz_traits::net::Bytes::from_static(crate::BULLET_FONT),
                 FontFaceOverrides {
                     family_name: Some(String::from(ALIAS)),
-                    weight: Some(800.0),
-                    style: Some(parley::fontique::FontStyle::Italic),
-                    width: None,
+                    descriptors: FaceDescriptors {
+                        weight: Some((FontWeight::new(800.0), FontWeight::new(800.0))),
+                        style: Some((FontStyle::Italic, FontStyle::Italic)),
+                        width: None,
+                    },
                 },
             )),
         };
@@ -3856,7 +4437,7 @@ mod change_tracking_tests {
         mutator.append_children(html, &[body]);
         mutator.append_children(root_id, &[html]);
         drop(mutator);
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         assert!(doc.has_changes());
 
         doc.clear_changes();

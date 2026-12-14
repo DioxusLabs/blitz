@@ -5,7 +5,7 @@
 //! and spans, and after an edit re-highlights from the first changed line until the state matches
 //! what it was before.
 
-use std::ops::Range;
+use std::range::Range;
 
 use floem_editor_core::buffer::{Buffer, InvalLines, rope_text::RopeText};
 use peniko::Color;
@@ -116,7 +116,7 @@ impl<H: SyntaxHighlighter> LineHighlights for HighlightCache<H> {
                 Some(prev) => self.lines[prev].as_ref().unwrap().end_state.clone(),
                 None => self.highlighter.initial_state(),
             };
-            let text = buffer.slice_to_cow(line_range(buffer, index));
+            let text = buffer.slice_to_cow(line_range(buffer, index).into());
             spans.clear();
             self.highlighter
                 .highlight_line(&text, &mut state, &mut spans);

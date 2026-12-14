@@ -24,7 +24,12 @@ scrollbars = ["blitz-dom/scrollbars"]
 [dependencies]
 # Blitz dependencies
 anyrender = { workspace = true }
-anyrender_svg = { workspace = true, optional = true }
+anyrender_svg = { workspace = true, optional = true, features = [
+    "image_format_png",
+    "image_format_gif",
+    "image_format_jpeg",
+    "image_format_webp",
+] }
 blitz-traits = { workspace = true }
 blitz-dom = { workspace = true }
 

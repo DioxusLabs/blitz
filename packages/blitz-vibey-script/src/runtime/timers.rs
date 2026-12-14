@@ -1,15 +1,20 @@
 //! Timer bindings and delivery of due callbacks.
 
+use blitz_traits::time::Timestamp;
 use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
-use web_time::{Duration, Instant};
+use web_time::Duration;
 
 use super::{ScriptRuntime, events::report_js_error};
 use crate::dom::dom_ctx;
 
+/// The interval between frames, as far as scripts can tell: the delay of a
+/// `requestAnimationFrame` callback, and how often an animating document wants a frame.
+pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
 impl ScriptRuntime {
     /// The deadline of the soonest pending timer (if any)
-    pub fn next_timer_deadline(&self) -> Option<Instant> {
+    pub fn next_timer_deadline(&self) -> Option<Timestamp> {
         self.ctx.state.borrow().timers.next_deadline()
     }
 
@@ -112,13 +117,9 @@ pub(super) fn request_animation_frame(
     let timestamp = JsValue::from(16.0);
     let mut state = ctx.state.borrow_mut();
     let now = state.clock.now();
-    let id = state.timers.add(
-        now,
-        Duration::from_millis(16),
-        None,
-        callback,
-        vec![timestamp],
-    );
+    let id = state
+        .timers
+        .add(now, FRAME_INTERVAL, None, callback, vec![timestamp]);
     Ok(JsValue::from(id as f64))
 }
 

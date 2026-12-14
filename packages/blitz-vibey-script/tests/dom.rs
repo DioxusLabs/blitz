@@ -1,8 +1,10 @@
 //! Tests for the JavaScript DOM APIs exposed by blitz-vibey-script
 
+use std::time::Duration;
+
 use blitz_dom::{Document, DocumentConfig};
-use blitz_traits::events::DomEvent;
-use blitz_traits::events::EventDispatchSource;
+use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
+use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
 
@@ -177,6 +179,8 @@ fn click_event_listeners() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -187,6 +191,7 @@ fn click_event_listeners() {
                 .unwrap()
                 .synthetic_click_event(Modifiers::empty()),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(click_event.clone());
@@ -198,6 +203,121 @@ fn click_event_listeners() {
     assert_eq!(
         text_of_selector(&doc, "#out"),
         "clicked 2 times; target=BUTTON; ct=btn"
+    );
+}
+
+#[test]
+fn click_timestamp_is_relative_to_the_document_origin() {
+    let time_origin = Timestamp::from_duration(Duration::from_secs(5));
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <button id="btn">Click me</button>
+        <output id="out"></output>
+        <script>
+            document.getElementById("btn").onclick = event => {
+                document.getElementById("out").textContent = String(event.timeStamp);
+            };
+        </script>
+        "#,
+        DocumentConfig {
+            time_origin,
+            ..Default::default()
+        },
+    )
+    .with_virtual_time();
+    doc.execute_scripts();
+    doc.inner_mut()
+        .resolve_frame(time_origin + Duration::from_millis(250));
+
+    let event = {
+        let base = doc.inner();
+        let target = base.query_selector("#btn").unwrap().unwrap();
+        let click = base
+            .get_node(target)
+            .unwrap()
+            .synthetic_click_event(Modifiers::empty());
+        DomEvent::new(
+            target,
+            click,
+            EventDispatchSource::UserAgent,
+            time_origin + Duration::from_millis(125),
+        )
+    };
+    doc.dispatch_dom_event(event);
+    assert_eq!(text_of_selector(&doc, "#out"), "125");
+}
+
+#[test]
+fn synthesized_events_inherit_ui_event_timestamp_and_programmatic_uses_frame_time() {
+    use blitz_traits::events::{
+        BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords,
+        PointerDetails, UiEvent, UiEventData,
+    };
+    let time_origin = Timestamp::from_duration(Duration::from_secs(5));
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <input id="box" type="checkbox" style="width: 40px; height: 40px; margin: 0;">
+        <output id="out"></output>
+        <script>
+            const log = [];
+            for (const type of ["click", "focus", "input", "change"]) {
+                document.getElementById("box").addEventListener(type, event => {
+                    log.push(type + ":" + event.timeStamp);
+                    document.getElementById("out").textContent = log.join(",");
+                });
+            }
+        </script>
+        "#,
+        DocumentConfig {
+            time_origin,
+            ..Default::default()
+        },
+    )
+    .with_virtual_time();
+    doc.execute_scripts();
+    doc.inner_mut()
+        .resolve_frame(time_origin + Duration::from_millis(250));
+
+    let pointer = BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords {
+            page_x: 20.0,
+            page_y: 20.0,
+            screen_x: 20.0,
+            screen_y: 20.0,
+            client_x: 20.0,
+            client_y: 20.0,
+        },
+        button: MouseEventButton::Main,
+        buttons: MouseEventButtons::Primary,
+        mods: Modifiers::empty(),
+        details: PointerDetails::default(),
+        element: Default::default(),
+        active_pointers: Default::default(),
+    };
+    let down_time = time_origin + Duration::from_millis(300);
+    let up_time = time_origin + Duration::from_millis(340);
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::PointerDown(pointer.clone()),
+        down_time,
+    ));
+    doc.handle_ui_event(UiEvent::new(UiEventData::PointerUp(pointer), up_time));
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "focus:300,click:340,input:340,change:340"
+    );
+
+    // Programmatic focus with no input behind it uses frame_time()
+    doc.inner_mut().clear_focus();
+    doc.inner_mut()
+        .resolve_frame(time_origin + Duration::from_millis(500));
+    let target = doc.inner().query_selector("#box").unwrap().unwrap();
+    doc.inner_mut().set_focus_to(target);
+    doc.poll(None);
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "focus:300,click:340,input:340,change:340,focus:500"
     );
 }
 
@@ -225,6 +345,8 @@ fn click_events_bubble_and_stop_propagation() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#inner").unwrap().unwrap();
@@ -235,6 +357,7 @@ fn click_events_bubble_and_stop_propagation() {
                 .unwrap()
                 .synthetic_click_event(Modifiers::empty()),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(click_event);
@@ -345,7 +468,9 @@ fn checkbox_click_fires_input_and_change_events() {
 
     // Resolve style/layout: this constructs the checkbox's internal state
     // (as would happen before rendering in a windowed application)
-    doc.inner_mut().resolve(0.0);
+    doc.inner_mut().resolve_at_time_origin();
+
+    let now = doc.clock_now();
 
     let click_event = {
         let inner = doc.inner();
@@ -357,10 +482,46 @@ fn checkbox_click_fires_input_and_change_events() {
                 .unwrap()
                 .synthetic_click_event(Modifiers::empty()),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(click_event);
     assert_eq!(text_of_selector(&doc, "#out"), "input:true,change:true");
+}
+
+#[test]
+fn text_control_select_fires_onselect_and_bubbles_to_event_listener() {
+    let mut doc = doc_from_html(
+        r#"
+        <div id="parent"><textarea id="field">a💜b</textarea></div>
+        <script>
+            const field = document.getElementById("field");
+            __blitz_send_message(String(field.onselect === null));
+            field.onselect = event => {
+                event.preventDefault();
+                __blitz_send_message(String(event.type === "select" && !event.defaultPrevented));
+            };
+            document.getElementById("parent").addEventListener("select", event => {
+                __blitz_send_message(`${event.target.id}:${event.bubbles}:${event.cancelable}:${event.isTrusted}`);
+            });
+        </script>
+        "#,
+    );
+    {
+        let mut base = doc.inner_mut();
+        base.resolve_at_time_origin();
+        let field = base.query_selector("#field").unwrap().unwrap();
+        base.set_focus_to(field);
+    }
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::AppleStandardKeybinding("selectAll:".into()),
+        doc.clock_now(),
+    ));
+    assert!(doc.take_js_errors().is_empty());
+    assert_eq!(
+        doc.take_messages(),
+        ["true", "true", "field:true:false:true"]
+    );
 }
 
 #[test]
@@ -399,6 +560,8 @@ fn on_event_idl_properties_are_dispatched() {
         "#,
     );
 
+    let now = doc.clock_now();
+
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -409,6 +572,7 @@ fn on_event_idl_properties_are_dispatched() {
                 .unwrap()
                 .synthetic_click_event(Modifiers::empty()),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(click_event);
@@ -511,6 +675,7 @@ fn event_get_modifier_state() {
         </body></html>
         "#,
     );
+    let now = doc.clock_now();
     let click_event = {
         let inner = doc.inner();
         let btn_id = inner.query_selector("#btn").unwrap().unwrap();
@@ -521,6 +686,7 @@ fn event_get_modifier_state() {
                 .unwrap()
                 .synthetic_click_event(Modifiers::SHIFT),
             EventDispatchSource::UserAgent,
+            now,
         )
     };
     doc.dispatch_dom_event(click_event);
@@ -984,5 +1150,216 @@ fn class_list_replace() {
     assert_eq!(
         text_of_selector(&doc, "#out"),
         "true|a x c|false|a x c|true|a x|true|c b"
+    );
+}
+
+#[test]
+fn submit_event_cancelable_in_js() {
+    use blitz_traits::events::{
+        BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point,
+        PointerCoords, PointerDetails, UiEvent, UiEventData,
+    };
+    use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+    use blitz_traits::shell::{ColorScheme, Viewport};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct RecordingNav(Mutex<Vec<String>>);
+    impl NavigationProvider for RecordingNav {
+        fn navigate_to(&self, options: NavigationOptions) {
+            self.0.lock().unwrap().push(options.url.to_string());
+        }
+    }
+
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <html><body style="margin:0">
+            <form id="f" action="/go">
+                <input name="q" value="ok">
+                <button id="btn" type="submit" style="position:fixed;left:0;top:0;width:80px;height:40px">Go</button>
+            </form>
+            <div id="out"></div>
+            <script>
+                const form = document.getElementById("f");
+                const btn = document.getElementById("btn");
+                form.addEventListener("submit", (e) => {
+                    e.preventDefault();
+                    document.getElementById("out").textContent = [
+                        e.type,
+                        e.bubbles,
+                        e.cancelable,
+                        e.defaultPrevented,
+                        e instanceof SubmitEvent,
+                        e.submitter === btn,
+                    ].join("|");
+                });
+            </script>
+        </body></html>
+        "#,
+        DocumentConfig {
+            base_url: Some("https://example.com/".into()),
+            viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+            navigation_provider: Some(nav.clone()),
+            ..Default::default()
+        },
+    );
+    doc.execute_scripts();
+    doc.inner_mut().resolve_at_time_origin();
+
+    let ev = BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords {
+            page_x: 20.0,
+            page_y: 20.0,
+            screen_x: 20.0,
+            screen_y: 20.0,
+            client_x: 20.0,
+            client_y: 20.0,
+        },
+        button: MouseEventButton::Main,
+        buttons: MouseEventButtons::from(MouseEventButton::Main),
+        mods: Default::default(),
+        details: PointerDetails::default(),
+        element: Point::default(),
+        active_pointers: Default::default(),
+    };
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
+
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "submit|true|true|true|true|true"
+    );
+    assert!(nav.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    use keyboard_types::{Code, Key, Location, Modifiers};
+
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <html><body>
+            <input id="inp" autofocus value="a">
+            <div id="log"></div>
+            <script>
+                const inp = document.getElementById("inp");
+                const log = document.getElementById("log");
+                const entries = [];
+                inp.focus();
+                inp.addEventListener("beforeinput", (e) => {
+                    entries.push([
+                        e instanceof InputEvent,
+                        e.type,
+                        e.inputType,
+                        e.data,
+                        e.isComposing,
+                        e.cancelable,
+                        e.dataTransfer === null,
+                        Array.isArray(e.getTargetRanges()),
+                    ].join(","));
+                    if (e.data === "x") {
+                        e.preventDefault();
+                    }
+                    log.textContent = entries.join("|");
+                });
+                inp.addEventListener("input", () => {
+                    entries.push("input:" + inp.value);
+                    log.textContent = entries.join("|");
+                });
+            </script>
+        </body></html>
+        "#,
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    doc.inner_mut().resolve_frame(Default::default());
+    let inp_id = doc.inner().query_selector("#inp").unwrap().unwrap();
+    doc.inner_mut().set_focus_to(inp_id);
+
+    let key_down = |ch: &str| {
+        UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+            key: Key::Character(ch.into()),
+            code: Code::Unidentified,
+            modifiers: Modifiers::empty(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: Some(ch.into()),
+        }))
+    };
+
+    doc.handle_ui_event(key_down("x"));
+    doc.handle_ui_event(key_down("b"));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true,beforeinput,insertText,x,false,true,true,true|true,beforeinput,insertText,b,false,true,true,true|input:ba"
+    );
+}
+
+#[test]
+fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState};
+    use keyboard_types::{Code, Key, Location};
+
+    let mut doc = doc_from_html(
+        r#"<html><body>
+            <button id="target">Button</button>
+            <div id="log"></div>
+            <script>
+                const button = document.getElementById("target");
+                button.addEventListener("copy", (event) => {
+                    event.clipboardData.setData("text/plain", "copied");
+                });
+                for (const name of ["copy", "paste"]) {
+                    document.body.addEventListener(name, (event) => {
+                        const data = event.clipboardData;
+                        if (name === "paste") data.setData("text/plain", "ignored");
+                        event.preventDefault();
+                        document.getElementById("log").textContent += [
+                            event instanceof ClipboardEvent,
+                            data instanceof DataTransfer,
+                            event.target === button,
+                            event.bubbles,
+                            event.cancelable,
+                            event.defaultPrevented,
+                            data.getData("text/plain"),
+                            data.getData("text/html") === "",
+                            data.types.join(","),
+                        ].join("|") + ";";
+                    });
+                }
+            </script>
+        </body></html>"#,
+    );
+    doc.inner_mut().resolve_frame(Default::default());
+    let target = doc.inner().query_selector("#target").unwrap().unwrap();
+    assert!(doc.inner_mut().set_focus_to(target));
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+        key: Key::Character("c".into()),
+        code: Code::KeyC,
+        modifiers,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: None,
+    })));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Paste("pasted".into())));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true|true|true|true|true|true|copied|true|text/plain;true|true|true|true|true|true|pasted|true|text/plain;"
     );
 }

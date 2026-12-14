@@ -13,7 +13,7 @@ rust-version.workspace = true
 [dev-dependencies]
 # Blitz dependencies
 blitz-test-harness = { workspace = true }
-blitz-dom = { workspace = true, features = ["accessibility", "autofocus", "floats", "system-fonts", "text-transform-icu"] }
+blitz-dom = { workspace = true, features = ["accessibility", "autofocus", "floats", "system-fonts", "text-transform-icu", "woff"] }
 blitz-html = { workspace = true }
 blitz-traits = { workspace = true }
 blitz-paint = { workspace = true, features = ["scrollbars", "svg"] }
@@ -22,8 +22,8 @@ anyrender = { workspace = true }
 anyrender_vello_cpu = { workspace = true }
 
 # DioxusLabs dependencies
-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
+dioxus-vdom = { workspace = true }
 
 # Other dependencies
 style = { workspace = true }

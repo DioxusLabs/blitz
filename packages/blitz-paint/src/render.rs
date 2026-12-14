@@ -45,6 +45,7 @@ use style::{
 use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
 use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
 use style::computed_values::isolation::T as Isolation;
+use style::computed_values::position::T as Position;
 use style::values::generics::color::GenericColor;
 use taffy::Layout;
 
@@ -118,6 +119,7 @@ pub struct BlitzDomPainter<'dom, 'a> {
     /// Input parameters (read only) for generating the Scene
     pub(crate) dom: &'dom BaseDocument,
     pub(crate) scale: f64,
+    pub(crate) visual_zoom: f64,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) initial_x: f64,
@@ -144,13 +146,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     /// Create a new BlitzDomPainter for the given document
     pub fn new(
         dom: &'dom BaseDocument,
-        scale: f64,
+        visual_zoom: f64,
         width: u32,
         height: u32,
         initial_x: f64,
         initial_y: f64,
         custom_widget_scenes: &'a CustomWidgetSceneMap,
     ) -> Self {
+        let scale = dom.viewport().scale_f64();
         let selection_ranges: HashMap<NodeId, (usize, usize)> = dom
             .get_text_selection_ranges()
             .into_iter()
@@ -180,6 +183,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         Self {
             dom,
             scale,
+            visual_zoom,
             width,
             height,
             initial_x,
@@ -231,10 +235,19 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     .resolve_to_absolute(&current_color)
             });
 
-        let root_parent_transform = Affine::translate(Vec2 {
-            x: self.initial_x - viewport_scroll.x * self.scale,
-            y: self.initial_y - viewport_scroll.y * self.scale,
-        });
+        let root_parent_transform = if self.visual_zoom == 1.0 {
+            Affine::translate(Vec2 {
+                x: self.initial_x - (viewport_scroll.x * self.scale),
+                y: self.initial_y - (viewport_scroll.y * self.scale),
+            })
+        } else {
+            Affine::translate(Vec2::new(self.initial_x, self.initial_y))
+                * Affine::scale(self.visual_zoom)
+                * Affine::translate(Vec2 {
+                    x: -(viewport_scroll.x * self.scale),
+                    y: -(viewport_scroll.y * self.scale),
+                })
+        };
         let root_transform = self.node_transform(root_element, root_parent_transform);
         let root_clip = root_element.primary_styles().and_then(|style| {
             use style::values::computed::basic_shape::ClipPath;
@@ -294,7 +307,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale,
+                    self.scale * self.visual_zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -312,7 +325,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale,
+                    self.scale * self.visual_zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -328,7 +341,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     }
 
     fn scrolled_transform(&self, node: &Node, transform: Affine) -> Affine {
-        transform.then_translate(Vec2 {
+        transform.pre_translate(Vec2 {
             x: -node.scroll_offset().x * self.scale,
             y: -node.scroll_offset().y * self.scale,
         })
@@ -401,14 +414,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         root: bool,
     ) {
         let node = &self.dom.as_ref().tree()[node_id];
-        if matches!(node.taffy_display(), taffy::Display::None) || (!root && node.is_out_of_flow())
-        {
-            return;
-        }
         let Some(styles) = node.primary_styles() else {
             return;
         };
-        if styles.get_inherited_box().visibility != StyloVisibility::Visible
+        if styles.clone_display().outside() == DisplayOutside::None
+            || (!root && node.is_out_of_flow())
+            || styles.get_inherited_box().visibility != StyloVisibility::Visible
             || node.element_data().is_none()
         {
             return;
@@ -449,6 +460,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     TextPaintOptions {
                         scale: self.scale,
                         brush_override: Some(Color::BLACK),
+                        hint: self.visual_zoom == 1.0,
                     },
                     node.id,
                     &mut self.draw_text_context.borrow_mut(),
@@ -487,15 +499,15 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     ) {
         let node = &self.dom.as_ref().tree()[node_id];
 
-        // Early return if the element is hidden
-        if matches!(node.taffy_display(), taffy::Display::None) {
-            return;
-        }
-
         // Only draw elements with a style
         let Some(styles) = node.primary_styles() else {
             return;
         };
+
+        // Neither display: none nor display: contents paints a box.
+        if styles.clone_display().outside() == DisplayOutside::None {
+            return;
+        }
 
         // Hide inputs with type=hidden
         // Implemented here rather than using the style engine for performance reasons
@@ -1101,6 +1113,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1113,7 +1126,7 @@ impl ElementCx<'_, '_> {
         if let Some(input_data) = self.text_input {
             // For single-line inputs, add an offset to vertically center the text input layout
             // within the content box of it's node.
-            let y_offset = self.node.text_input_v_centering_offset(self.scale);
+            let y_offset = self.node.text_input_v_centering_offset();
             let subpixel_offset = input_data.content_box_subpixel_offset;
             let pos = Point {
                 x: pos.x + subpixel_offset.x as f64,
@@ -1173,6 +1186,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1232,6 +1246,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1271,7 +1286,7 @@ impl ElementCx<'_, '_> {
                 // scroll (applied in `paint_scene`). A fixed box contained by a
                 // transformed ancestor scrolls with it like any out-of-flow box.
                 let child = &self.context.dom.as_ref().tree()[*child_id];
-                let child_transform = if child.taffy_position() == taffy::Position::Fixed
+                let child_transform = if child.position() == Position::Fixed
                     && Some(self.node.id) == self.context.root_element_id
                 {
                     let scroll = self.context.dom.as_ref().viewport_scroll();
@@ -1358,7 +1373,7 @@ impl ElementCx<'_, '_> {
         let y = y + y_offset.px() as f64;
 
         let viewport = svg_viewport_affine(svg, paint_size.width, paint_size.height);
-        let transform = (self.transform * viewport).then_translate(Vec2 { x, y });
+        let transform = self.transform * Affine::translate(Vec2 { x, y }) * viewport;
 
         // An inline `<svg>`'s `transform` attribute is applied inside the tree, so its
         // viewport clip is left to `overflow`.
@@ -1487,7 +1502,7 @@ impl ElementCx<'_, '_> {
     fn draw_custom_widget(&self, scene: &mut impl PaintScene) {
         if let Some(widget_scene) = self.custom_widget_scene {
             let Point { x, y } = self.frame.content_box().origin();
-            let transform = self.transform.then_translate(Vec2 { x, y });
+            let transform = self.transform.pre_translate(Vec2 { x, y });
 
             // TODO: eliminate clone
             scene.append_scene(widget_scene.clone(), transform);
@@ -1496,20 +1511,18 @@ impl ElementCx<'_, '_> {
 
     fn draw_sub_document(&self, scene: &mut impl PaintScene) {
         if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
-            let scale = self.scale;
             let content_box = self.frame.content_box();
-            let width = content_box.width() as u32;
-            let height = content_box.height() as u32;
+            let width = (content_box.width() * self.visual_zoom) as u32;
+            let height = (content_box.height() * self.visual_zoom) as u32;
 
             // TODO: Support arbitrary transforms of subdocuments
-            let translation = self.transform.translation();
-            let initial_x = translation.x + content_box.origin().x;
-            let initial_y = translation.y + content_box.origin().y;
-            // let transform = self.transform.then_translate(Vec2 { x, y });
+            let origin = self.transform * content_box.origin();
+            let initial_x = origin.x;
+            let initial_y = origin.y;
 
             let painter = BlitzDomPainter::new(
                 &sub_doc,
-                scale,
+                self.visual_zoom,
                 width,
                 height,
                 initial_x,
@@ -1525,13 +1538,20 @@ impl ElementCx<'_, '_> {
             let shape = &self.frame.border_box;
             let stroke = Stroke::new(self.scale);
 
-            let stroke_color = match self.node.taffy_display() {
-                taffy::Display::Block | taffy::Display::FlowRoot => {
+            let display_inside = self
+                .node
+                .display_style()
+                .map_or(DisplayInside::Flow, |display| display.inside());
+            let stroke_color = match display_inside {
+                DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell => {
                     Color::new([1.0, 0.0, 0.0, 1.0])
                 }
-                taffy::Display::Flex => Color::new([0.0, 1.0, 0.0, 1.0]),
-                taffy::Display::Grid => Color::new([0.0, 0.0, 1.0, 1.0]),
-                taffy::Display::None => Color::new([0.0, 0.0, 1.0, 1.0]),
+                DisplayInside::Grid
+                | DisplayInside::Table
+                | DisplayInside::None
+                | DisplayInside::Contents => Color::new([0.0, 0.0, 1.0, 1.0]),
+                // Unmapped display types fall back to flex layout.
+                _ => Color::new([0.0, 1.0, 0.0, 1.0]),
             };
 
             scene.stroke(
@@ -1570,7 +1590,6 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
     let border_box = Rect::new(0.0, 0.0, width * scale, height * scale);
     let border = insets_from_taffy_rect(layout.border.map(|p| p as f64 * scale));
     let padding = insets_from_taffy_rect(layout.padding.map(|p| p as f64 * scale));
-    let outline_width = style.get_outline().outline_width.0.to_f64_px() * scale;
 
     // Resolve the radii to a length. need to downscale since the radii are in document pixels
     let resolve_w = CSSPixelLength::new(width as _);
@@ -1589,7 +1608,7 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
         bottom_left: resolve_radii(&s_border.border_bottom_left_radius),
     };
 
-    CssBox::new(border_box, border, padding, outline_width, border_radii)
+    CssBox::new(border_box, border, padding, border_radii)
 }
 
 /// Far enough past any viewport that an unclipped axis never clips, and small enough

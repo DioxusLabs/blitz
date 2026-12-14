@@ -23,7 +23,7 @@ fn make_doc(incremental: bool) -> HtmlDocument {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -54,7 +54,7 @@ fn hover_transform_inside_anonymous_block() {
 
         assert!(doc.set_hover_to(10.0, 10.0));
         assert_eq!(doc.get_hover_node_id(), Some(target(&doc)));
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert_wrapped_in_anonymous_block(&doc);
         assert_eq!(translate_x(&doc), 100.0, "incremental={incremental}");
     }
@@ -70,7 +70,7 @@ fn style_attribute_transform_inside_anonymous_block() {
             QualName::new(None, ns!(), LocalName::from("style")),
             "transform: translateX(30px)",
         );
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         assert_wrapped_in_anonymous_block(&doc);
         assert_eq!(translate_x(&doc), 30.0, "incremental={incremental}");
     }

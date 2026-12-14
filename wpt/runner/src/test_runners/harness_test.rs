@@ -5,11 +5,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use blitz_dom::Document as _;
 use blitz_vibey_script::{FetchError, ScriptFetcher};
 use log::{debug, warn};
 use url::Url;
 
-use super::{SubtestResult, parse_and_resolve_document, pump_timers, run_document_scripts};
+use super::{
+    SubtestResult, parse_and_resolve_document, pump_timers_and_frames, run_document_scripts,
+};
 use crate::{SubtestCounts, TestStatus, ThreadCtx};
 
 /// How long to wait for the harness to complete (async tests, timers)
@@ -133,7 +136,9 @@ pub fn process_harness_test(
     // completed so far and completes the harness. So they don't end the run on
     // their own; they only decide the outcome if the harness never reports.
     let mut js_errors = Vec::new();
-    let outcome = pump_timers(&mut document, HARNESS_TIMEOUT, |document| {
+    let outcome = pump_timers_and_frames(&mut document, HARNESS_TIMEOUT, |document| {
+        let now = document.clock_now();
+        document.inner_mut().resolve_frame(now);
         let messages = document.take_messages();
         if let Some((feature, command)) = messages
             .iter()

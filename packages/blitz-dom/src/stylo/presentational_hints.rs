@@ -15,17 +15,12 @@ use style::stylesheets::layer_rule::LayerOrder;
 use style::values::computed::text::TextAlign as StyloTextAlign;
 use style::values::generics::{NonNegative, length::Size};
 use style::values::specified::{
-    BorderSideWidth, LengthPercentage, Margin, NoCalcLength, NoCalcPercentage, XLang,
+    BorderSideWidth, Color, ColorPropertyValue, LengthPercentage, Margin, NoCalcLength,
+    NoCalcPercentage, XLang,
 };
 
 use crate::node::{ElementData, Node};
-
-/// Whether the local name `$tag` is one of the listed names.
-macro_rules! matches_tag {
-    ($tag:expr, $($name:tt)|+) => {
-        matches!(*$tag, $(local_name!($name))|+)
-    };
-}
+use crate::{matches_tag, nsname};
 
 /// One declaration per listed longhand, each set to `value`.
 macro_rules! apply_to_all {
@@ -126,30 +121,33 @@ fn table_of_cell(cell: &Node) -> Option<&Node> {
 
 fn compute_presentational_hints(node: &Node, elem: &ElementData) -> PresentationalHints {
     let tag = &elem.name.local;
+    let expanded_name = elem.name.expanded();
 
     let mut hints = Hints(PropertyDeclarationBlock::new());
 
-    fn parse_color_attr(value: &str) -> Option<(u8, u8, u8, f32)> {
-        if !value.starts_with('#') {
+    /// The HTML "rules for parsing a legacy colour value" -- Stylo's
+    /// implementation of them. They take more than CSS does: color
+    /// names, `#rgb` as `#rrggbb`, hex digits without the `#`, spaces
+    /// around the value, and any other text read digit by digit.
+    ///
+    /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-legacy-colour-value
+    fn parse_color_attr(value: &str) -> Option<Color> {
+        if value.is_empty() {
             return None;
         }
-
-        let value = &value[1..];
-        if value.len() == 3 {
-            let r = u8::from_str_radix(&value[0..1], 16).ok()?;
-            let g = u8::from_str_radix(&value[1..2], 16).ok()?;
-            let b = u8::from_str_radix(&value[2..3], 16).ok()?;
-            return Some((r, g, b, 1.0));
-        }
-
-        if value.len() == 6 {
-            let r = u8::from_str_radix(&value[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&value[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&value[4..6], 16).ok()?;
-            return Some((r, g, b, 1.0));
-        }
-
-        None
+        // Stylo's `parse_legacy_color` trims ASCII whitespace and then indexes
+        // byte 0 without re-checking emptiness, panicking on whitespace-only
+        // values. Per the HTML spec (steps 3 and 11), a non-empty value that
+        // trims to empty pads to `"000"`, i.e. black.
+        let color = if value
+            .trim_matches(style::str::HTML_SPACE_CHARACTERS)
+            .is_empty()
+        {
+            AbsoluteColor::BLACK
+        } else {
+            style::servo::attr::parse_legacy_color(value).ok()?
+        };
+        Some(Color::from_absolute_color(color))
     }
 
     /// The HTML "rules for parsing dimension values" -- Stylo's
@@ -299,8 +297,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
     // the box like the CSS `transform` property it maps to.
     // https://svgwg.org/svg2-draft/coords.html#TransformProperty
     #[cfg(feature = "svg")]
-    let is_outermost_svg = *tag == local_name!("svg")
-        && elem.name.ns == ns!(svg)
+    let is_outermost_svg = expanded_name == nsname!(svg:"svg")
         && node
             .parent_node()
             .and_then(|parent| parent.data.downcast_element())
@@ -336,19 +333,26 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         let name = &attr.name.local;
         let value = attr.value.as_str();
 
-        if *name == local_name!("lang") {
-            if attr.name.ns == ns!(xml) {
-                lang = Some(value);
-            } else if attr.name.ns == ns!() && accepts_lang {
-                lang = lang.or(Some(value));
-            }
+        match attr.name.expanded() {
+            nsname!(xml:"lang") => lang = Some(value),
+            nsname!("lang") if accepts_lang => lang = lang.or(Some(value)),
+            _ => {}
         }
 
-        // A `font` element's `face` sets `font-family` to the attribute's value, and
-        // its `size` maps to a font size keyword.
+        // Presentation attributes are unqualified. xml:lang is handled above.
+        if attr.name.ns != ns!() {
+            continue;
+        }
+
+        // A `font` element's `color`, `face` and `size` map to `color`,
+        // `font-family` and `font-size`.
         // https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3
-        if *tag == local_name!("font") && elem.name.ns == ns!(html) {
-            if *name == local_name!("face")
+        if expanded_name == nsname!(html:"font") {
+            if *name == local_name!("color")
+                && let Some(color) = parse_color_attr(value)
+            {
+                hints.push(PropertyDeclaration::Color(ColorPropertyValue(color)));
+            } else if *name == local_name!("face")
                 && let Some(family) = parse_font_face_attr(value)
             {
                 hints.push(family);
@@ -480,13 +484,10 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // `noshade` also ask for is a UA rule in default.css.
         // https://html.spec.whatwg.org/multipage/rendering.html#the-hr-element-2
         if *tag == local_name!("hr") {
-            if *name == local_name!("color") {
-                use style::values::specified::{Color, ColorPropertyValue};
-                if let Ok(color) = style::servo::attr::parse_legacy_color(value) {
-                    hints.push(PropertyDeclaration::Color(ColorPropertyValue(
-                        Color::from_absolute_color(color),
-                    )));
-                }
+            if *name == local_name!("color")
+                && let Some(color) = parse_color_attr(value)
+            {
+                hints.push(PropertyDeclaration::Color(ColorPropertyValue(color)));
             }
             if *name == local_name!("size")
                 && let Some(hr_size) = parse_pixels(value)
@@ -529,7 +530,6 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // mapped below, for the box: the serialized source drops it.
         #[cfg(feature = "svg")]
         if let Some(url_data) = &svg_url_data
-            && attr.name.ns == ns!()
             && !is_svg_root_size
             && !(is_outermost_svg
                 && matches!(
@@ -543,7 +543,6 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
 
         #[cfg(feature = "svg")]
         if is_outermost_svg
-            && attr.name.ns == ns!()
             && *name == local_name!("transform")
             && let Some(transform) = parse_svg_transform_attr(value)
         {
@@ -578,12 +577,17 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // the spec does not define them and browsers ignore them in both
         // standards and quirks mode -- body-margin-3a/3b assert exactly
         // that.
-        if *tag == local_name!("body") {
+        if expanded_name == nsname!(html:"body") {
             // Matched as strings: these are not in the static atom set,
             // so `local_name!` will not compile for them.
             let margin =
                 || parse_pixels(value).map(|margin| Margin::LengthPercentage(px(margin as f32)));
             match &**name {
+                "text" => {
+                    if let Some(color) = parse_color_attr(value) {
+                        hints.push(PropertyDeclaration::Color(ColorPropertyValue(color)));
+                    }
+                }
                 "marginwidth" => {
                     if let Some(margin) = margin() {
                         hints.extend(apply_to_all!(margin => MarginLeft, MarginRight));
@@ -621,13 +625,19 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
             )));
         }
 
-        if *name == local_name!("bgcolor") {
-            use style::values::specified::Color;
-            if let Some((r, g, b, a)) = parse_color_attr(value) {
-                hints.push(PropertyDeclaration::BackgroundColor(
-                    Color::from_absolute_color(AbsoluteColor::srgb_legacy(r, g, b, a)),
-                ));
-            }
+        // `bgcolor` on `body`, `marquee` and table elements maps to
+        // `background-color` as a legacy colour value.
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-page
+        // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+        if *name == local_name!("bgcolor")
+            && elem.name.ns == ns!(html)
+            && matches_tag!(
+                tag,
+                "body" | "marquee" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+            )
+            && let Some(color) = parse_color_attr(value)
+        {
+            hints.push(PropertyDeclaration::BackgroundColor(color));
         }
 
         if *name == local_name!("hidden") {

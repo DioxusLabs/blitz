@@ -10,7 +10,7 @@ fn pseudo_elements_order_around_children() {
 <div id="p"><span id="c">x</span></div>"#,
         DocumentConfig::default(),
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let parent = doc.query_selector("#p").unwrap().unwrap();
     let child = doc.query_selector("#c").unwrap().unwrap();

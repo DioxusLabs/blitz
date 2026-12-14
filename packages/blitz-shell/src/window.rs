@@ -1,8 +1,8 @@
 use crate::BlitzShellProvider;
 use crate::convert_events::{
-    button_source_to_blitz, color_scheme_to_theme, pointer_kind_to_blitz, pointer_source_to_blitz,
-    pointer_source_to_blitz_details, theme_to_color_scheme, winit_ime_to_blitz,
-    winit_key_event_to_blitz, winit_modifiers_to_kbt_modifiers,
+    PointerIds, button_source_to_blitz, color_scheme_to_theme, pointer_kind_to_blitz,
+    pointer_source_to_blitz, pointer_source_to_blitz_details, theme_to_color_scheme,
+    winit_ime_to_blitz, winit_key_event_to_blitz, winit_modifiers_to_kbt_modifiers,
 };
 use crate::dnd::IncomingDrag;
 use crate::event::{BlitzShellEvent, BlitzShellProxy, create_waker};
@@ -12,20 +12,22 @@ use blitz_paint::paint_scene;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase,
     BlitzWheelSource, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+    UiEventData,
 };
 use blitz_traits::shell::Viewport;
-use winit::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
-use winit::keyboard::PhysicalKey;
+use blitz_traits::time::Timestamp;
+use dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
+use winit_core::keyboard::PhysicalKey;
 
 use atomic_refcell::AtomicRefCell;
 use std::any::Any;
 use std::sync::Arc;
 use std::task::Waker;
 use web_time::Instant;
-use winit::event::{ButtonSource, ElementState, MouseButton};
-use winit::event_loop::{ActiveEventLoop, DndAction};
-use winit::window::{Theme, WindowAttributes, WindowId};
-use winit::{event::Modifiers, event::WindowEvent, keyboard::KeyCode, window::Window};
+use winit_core::event::{ButtonSource, ElementState, MouseButton, PointerKind};
+use winit_core::event_loop::{ActiveEventLoop, DndAction};
+use winit_core::window::{Theme, WindowAttributes, WindowId};
+use winit_core::{event::Modifiers, event::WindowEvent, keyboard::KeyCode, window::Window};
 
 #[cfg(feature = "accessibility")]
 use crate::accessibility::AccessibilityState;
@@ -108,12 +110,14 @@ pub struct View<Rend: WindowRenderer> {
     /// The events stored here always have an empty `active_pointers` list to
     /// avoid a reference cycle.
     pub active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
-    pub animation_timer: Option<Instant>,
+    pointer_ids: PointerIds,
+    /// The origin of the clock which drives the document's frame times and input timestamps
+    clock_origin: Instant,
     pub is_visible: bool,
     pub safe_area_insets: PhysicalInsets<u32>,
 
     #[cfg(target_arch = "wasm32")]
-    pending_resize: Option<winit::dpi::PhysicalSize<u32>>,
+    pending_resize: Option<PhysicalSize<u32>>,
     #[cfg(target_arch = "wasm32")]
     last_resize_at: Option<web_time::Instant>,
     /// True iff a setTimeout has been scheduled and not yet observed by
@@ -132,6 +136,9 @@ pub struct View<Rend: WindowRenderer> {
     // See https://github.com/rust-windowing/winit/issues/3406
     #[cfg(target_os = "ios")]
     pub ios_request_redraw: std::cell::Cell<bool>,
+
+    /// When the document next needs a redraw without further input (see `needs_wakeup_at`)
+    pub(crate) wakeup_deadline: Option<Instant>,
 }
 
 impl<Rend: WindowRenderer> Drop for View<Rend> {
@@ -180,14 +187,14 @@ impl<Rend: WindowRenderer> View<Rend> {
         // initial `surface_size()` is 0×0 — its ResizeObserver hasn't fired yet.
         // Resuming the renderer at 0×0 trips a wgpu swapchain-size-0 error, so
         // seed from the canvas element's CSS layout box (host-stylesheet result).
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", feature = "winit"))]
         if size.width == 0 || size.height == 0 {
             use winit::platform::web::WindowExtWeb;
             if let Some(canvas) = winit_window.canvas() {
                 let css_w = canvas.offset_width().max(0) as u32;
                 let css_h = canvas.offset_height().max(0) as u32;
                 if css_w > 0 && css_h > 0 {
-                    size = winit::dpi::LogicalSize::new(css_w, css_h).to_physical(scale as f64);
+                    size = dpi::LogicalSize::new(css_w, css_h).to_physical(scale as f64);
                 }
             }
         }
@@ -219,7 +226,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         Self {
             renderer: config.renderer,
             waker: None,
-            animation_timer: None,
+            clock_origin: Instant::now(),
             keyboard_modifiers: Default::default(),
             incoming_drag: None,
             proxy: proxy.clone(),
@@ -228,6 +235,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             theme_override: None,
             buttons: MouseEventButtons::None,
             active_events: Arc::new(AtomicRefCell::new(Vec::new())),
+            pointer_ids: PointerIds::default(),
             safe_area_insets,
             #[cfg(target_arch = "wasm32")]
             pending_resize: None,
@@ -242,6 +250,8 @@ impl<Rend: WindowRenderer> View<Rend> {
 
             #[cfg(target_os = "ios")]
             ios_request_redraw: std::cell::Cell::new(false),
+
+            wakeup_deadline: None,
         }
     }
 
@@ -254,7 +264,9 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         self.doc = new_doc;
 
+        let now = self.now();
         let mut inner = self.doc.inner_mut();
+        inner.rebase_clock(now);
         inner.set_viewport(viewport);
         inner.set_shell_provider(shell_provider);
         drop(inner);
@@ -287,14 +299,19 @@ impl<Rend: WindowRenderer> View<Rend> {
             .unwrap()
     }
 
-    pub fn current_animation_time(&mut self) -> f64 {
-        match &self.animation_timer {
-            Some(start) => Instant::now().duration_since(*start).as_secs_f64(),
-            None => {
-                self.animation_timer = Some(Instant::now());
-                0.0
-            }
-        }
+    /// The current time on the clock which drives the document's frame times
+    pub fn now(&self) -> Timestamp {
+        Timestamp::from_duration(self.clock_origin.elapsed())
+    }
+
+    /// Schedule the next redraw the document needs without further input (see
+    /// [`needs_wakeup_at`](blitz_dom::BaseDocument::needs_wakeup_at))
+    fn update_wakeup_deadline(&mut self) {
+        self.wakeup_deadline = self
+            .doc
+            .inner()
+            .needs_wakeup_at()
+            .map(|at| self.clock_origin + at.since_origin());
     }
 }
 
@@ -306,11 +323,11 @@ impl<Rend: WindowRenderer> View<Rend> {
     /// [`WindowRenderer::is_pending`]) are completed from [`redraw`](Self::redraw).
     pub fn resume(&mut self) {
         let window_id = self.window_id();
-        let animation_time = self.current_animation_time();
+        let now = self.now();
 
         let (width, height) = {
             let mut inner = self.doc.inner_mut();
-            inner.resolve(animation_time);
+            inner.resolve_frame(now);
             inner.viewport().window_size
         };
 
@@ -348,11 +365,12 @@ impl<Rend: WindowRenderer> View<Rend> {
         // arrived while the renderer was Pending were no-ops on the renderer
         // (its `set_size` only matches Active), so the surface created during
         // resume could be at a stale size by the time we get here.
-        let animation_time = self.current_animation_time();
+        self.waker = Some(create_waker(&self.proxy, window_id));
+        let now = self.now();
+        self.doc.resolve_and_settle(now, self.waker.as_ref());
+        self.update_wakeup_deadline();
         let mut inner = self.doc.inner_mut();
-        inner.resolve(animation_time);
         let (width, height) = inner.viewport().window_size;
-        let scale = inner.viewport().scale_f64();
         let insets = self.safe_area_insets;
 
         #[cfg(feature = "custom-widget")]
@@ -368,7 +386,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             paint_scene(
                 scene,
                 &mut inner,
-                scale,
+                1.0,
                 width,
                 height,
                 insets.left,
@@ -376,7 +394,6 @@ impl<Rend: WindowRenderer> View<Rend> {
             )
         });
 
-        self.waker = Some(create_waker(&self.proxy, window_id));
         true
     }
 
@@ -422,11 +439,13 @@ impl<Rend: WindowRenderer> View<Rend> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_safe_area();
 
-        let animation_time = self.current_animation_time();
+        let now = self.now();
         let is_visible = self.is_visible;
 
+        self.doc.resolve_and_settle(now, self.waker.as_ref());
+        self.update_wakeup_deadline();
+
         let mut inner = self.doc.inner_mut();
-        inner.resolve(animation_time);
 
         // Unregister resources (e.g. textures) from dropped custom widget nodes
         #[cfg(feature = "custom-widget")]
@@ -435,7 +454,6 @@ impl<Rend: WindowRenderer> View<Rend> {
         }
 
         let (width, height) = inner.viewport().window_size;
-        let scale = inner.viewport().scale_f64();
         let is_animating = inner.is_animating();
         let is_blocked = inner.has_pending_critical_resources();
         let insets = self.safe_area_insets;
@@ -453,7 +471,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 paint_scene(
                     scene,
                     &mut inner,
-                    scale,
+                    1.0,
                     width,
                     height,
                     insets.left,
@@ -617,7 +635,10 @@ impl<Rend: WindowRenderer> View<Rend> {
     #[cfg(target_os = "macos")]
     pub fn handle_apple_standard_keybinding(&mut self, command: &str) {
         use blitz_traits::SmolStr;
-        let event = UiEvent::AppleStandardKeybinding(SmolStr::new(command));
+        let event = UiEvent::new(
+            UiEventData::AppleStandardKeybinding(SmolStr::new(command)),
+            self.now(),
+        );
         self.doc.handle_ui_event(event);
     }
 
@@ -627,11 +648,19 @@ impl<Rend: WindowRenderer> View<Rend> {
         event_loop: &dyn ActiveEventLoop,
         position: PhysicalPosition<f64>,
         proposed_action: Option<DndAction>,
+        timestamp: Timestamp,
     ) {
         let coords = self.pointer_coords(position);
         let mods = winit_modifiers_to_kbt_modifiers(self.keyboard_modifiers.state());
         if let Some(drag) = &mut self.incoming_drag {
-            drag.moved(event_loop, &mut *self.doc, coords, mods, proposed_action);
+            drag.moved(
+                event_loop,
+                &mut *self.doc,
+                coords,
+                mods,
+                proposed_action,
+                timestamp,
+            );
         }
     }
 
@@ -640,6 +669,10 @@ impl<Rend: WindowRenderer> View<Rend> {
         #[cfg(feature = "accessibility")]
         self.accessibility
             .process_window_event(&*self.window, &event);
+
+        // winit doesn't report when an event happened, so stamp it with the time it
+        // was received.
+        let now = self.now();
 
         match event {
             WindowEvent::Destroyed => {}
@@ -687,7 +720,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 inner.viewport_mut().color_scheme = color_scheme;
             }
             WindowEvent::Ime(ime_event) => {
-                self.doc.handle_ui_event(UiEvent::Ime(winit_ime_to_blitz(ime_event)));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::Ime(winit_ime_to_blitz(ime_event)), now));
                 self.request_redraw();
             },
             WindowEvent::ModifiersChanged(new_state) => {
@@ -741,16 +774,17 @@ impl<Rend: WindowRenderer> View<Rend> {
                 // Unmodified keypresses
                 let key_event_data = winit_key_event_to_blitz(&event, self.keyboard_modifiers.state());
                 let event = if event.state.is_pressed() {
-                    UiEvent::KeyDown(key_event_data)
+                    UiEventData::KeyDown(key_event_data)
                 } else {
-                    UiEvent::KeyUp(key_event_data)
+                    UiEventData::KeyUp(key_event_data)
                 };
+                let event = UiEvent::new(event, now);
 
                 self.doc.handle_ui_event(event);
             }
             WindowEvent::PointerEntered { /*device_id*/.. } => {}
             WindowEvent::PointerLeft { position, primary, kind, .. } => {
-                let id = pointer_kind_to_blitz(&kind);
+                let id = pointer_kind_to_blitz(&kind, &mut self.pointer_ids);
 
                 // A `PointerLeft` for a non-mouse pointer that is still pressed
                 // (i.e. we never saw a `PointerButton` with `Released` for it)
@@ -760,7 +794,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 // Remove from the active list first so the cancelled pointer is
                 // excluded from this event's `touches`. `remove_active_pointer`
                 // reports whether the pointer was actually active.
-                if id != BlitzPointerId::Mouse && self.remove_active_pointer(id) {
+                if !id.is_mouse() && self.remove_active_pointer(id) {
                     let position = position.unwrap_or(self.pointer_pos);
                     self.pointer_pos = position;
 
@@ -779,7 +813,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         active_pointers: Arc::clone(&self.active_events),
                     };
 
-                    self.doc.handle_ui_event(UiEvent::PointerCancel(event));
+                    self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerCancel(event), now));
                 }
 
                 // The pointer left the window: end hover
@@ -796,12 +830,15 @@ impl<Rend: WindowRenderer> View<Rend> {
                     active_pointers: Arc::clone(&self.active_events),
                 };
 
-                self.doc.handle_ui_event(UiEvent::PointerLeave(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerLeave(event), now));
+                if let PointerKind::Touch(finger_id) = kind {
+                    self.pointer_ids.remove(finger_id);
+                }
                 self.request_redraw();
             }
             WindowEvent::PointerMoved { position, source, primary, .. } => {
                 self.pointer_pos = position;
-                let id = pointer_source_to_blitz(&source);
+                let id = pointer_source_to_blitz(&source, &mut self.pointer_ids);
                 let event = BlitzPointerEvent {
                     id,
                     is_primary: primary,
@@ -814,13 +851,13 @@ impl<Rend: WindowRenderer> View<Rend> {
                     active_pointers: Arc::clone(&self.active_events),
                 };
                 // Keep multi-touch positions current (no-op for non-active pointers).
-                if id != BlitzPointerId::Mouse {
+                if !id.is_mouse() {
                     self.update_active_pointer(&event);
                 }
-                self.doc.handle_ui_event(UiEvent::PointerMove(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerMove(event), now));
             }
             WindowEvent::PointerButton { button, state, primary, position, .. } => {
-                let id = button_source_to_blitz(&button);
+                let id = button_source_to_blitz(&button, &mut self.pointer_ids);
                 let coords = self.pointer_coords(position);
                 self.pointer_pos = position;
                 let button = match &button {
@@ -858,14 +895,14 @@ impl<Rend: WindowRenderer> View<Rend> {
                 // `touches` includes it). A release is handled after the
                 // synthetic move below so the move still sees it, but before the
                 // pointerup so touchend's `touches` excludes it.
-                if id != BlitzPointerId::Mouse && state == ElementState::Pressed {
+                if !id.is_mouse() && state == ElementState::Pressed {
                     self.set_active_pointer(&pointer_event);
                 }
 
                 // Touch input doesn't emit a `PointerMoved` before the button
                 // event the way a mouse does, so synthesise a move to update the
                 // hover/hit position to the touch location.
-                if id != BlitzPointerId::Mouse {
+                if !id.is_mouse() {
                     let event = BlitzPointerEvent {
                         id,
                         is_primary: primary,
@@ -877,27 +914,28 @@ impl<Rend: WindowRenderer> View<Rend> {
                         element: Default::default(),
                         active_pointers: Arc::clone(&self.active_events),
                     };
-                    self.doc.handle_ui_event(UiEvent::PointerMove(event));
+                    self.doc.handle_ui_event(UiEvent::new(UiEventData::PointerMove(event), now));
                 }
 
-                if id != BlitzPointerId::Mouse && state == ElementState::Released {
+                if !id.is_mouse() && state == ElementState::Released {
                     self.remove_active_pointer(id);
                 }
 
                 let event = pointer_event;
 
                 let event = match state {
-                    ElementState::Pressed => UiEvent::PointerDown(event),
-                    ElementState::Released => UiEvent::PointerUp(event),
+                    ElementState::Pressed => UiEventData::PointerDown(event),
+                    ElementState::Released => UiEventData::PointerUp(event),
                 };
+                let event = UiEvent::new(event, now);
 
                 self.doc.handle_ui_event(event);
                 self.request_redraw();
             }
             WindowEvent::MouseWheel { delta, phase, source, .. } => {
                 let blitz_delta = match delta {
-                    winit::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
-                    winit::event::MouseScrollDelta::PixelDelta(pos) => BlitzWheelDelta::Pixels(pos.x, pos.y),
+                    winit_core::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
+                    winit_core::event::MouseScrollDelta::PixelDelta(pos) => BlitzWheelDelta::Pixels(pos.x, pos.y),
                     _ =>  {
                         #[cfg(feature = "tracing")]
                         tracing::error!("unsupported MouseScrollDelta variant: {delta:?}");
@@ -908,24 +946,25 @@ impl<Rend: WindowRenderer> View<Rend> {
                 let event = BlitzWheelEvent {
                     delta: blitz_delta,
                     phase: match phase {
-                        winit::event::TouchPhase::Started => BlitzWheelPhase::Started,
-                        winit::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
-                        winit::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
-                        winit::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
+                        winit_core::event::TouchPhase::Started => BlitzWheelPhase::Started,
+                        winit_core::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
+                        winit_core::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
+                        winit_core::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
                     },
                     source: match source {
-                        winit::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
-                        winit::event::ScrollSource::Finger => BlitzWheelSource::Finger,
-                        winit::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
+                        winit_core::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
+                        winit_core::event::ScrollSource::Finger => BlitzWheelSource::Finger,
+                        winit_core::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
                         _ => BlitzWheelSource::Unknown,
                     },
                     coords: self.pointer_coords(self.pointer_pos),
                     buttons: self.buttons,
                     mods: winit_modifiers_to_kbt_modifiers(self.keyboard_modifiers.state()),
-                    element: Default::default()
+                    element: Default::default(),
                 };
 
-                self.doc.handle_ui_event(UiEvent::Wheel(event));
+                self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
+                self.update_wakeup_deadline();
             }
             WindowEvent::Focused(_) => {}
             WindowEvent::TouchpadPressure { .. } => {}
@@ -942,28 +981,28 @@ impl<Rend: WindowRenderer> View<Rend> {
                     self.buttons,
                 ));
                 if let Some(position) = position {
-                    self.handle_drag_position(event_loop, position, None);
+                    self.handle_drag_position(event_loop, position, None, now);
                 }
             },
             WindowEvent::DragPosition { id, position, proposed_action } => {
                 if self.incoming_drag.as_ref().is_some_and(|drag| drag.id() == id) {
-                    self.handle_drag_position(event_loop, position, proposed_action);
+                    self.handle_drag_position(event_loop, position, proposed_action, now);
                 }
             },
             WindowEvent::DragDropped { id, .. } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
-                    self.incoming_drag = drag.dropped(event_loop, &mut *self.doc);
+                    self.incoming_drag = drag.dropped(event_loop, &mut *self.doc, now);
                 }
             },
             WindowEvent::DataTransferReceived { id, serial, value } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
                     self.incoming_drag =
-                        drag.data_received(event_loop, &mut *self.doc, serial, &*value);
+                        drag.data_received(event_loop, &mut *self.doc, serial, &*value, now);
                 }
             },
             WindowEvent::DragLeft { id } => {
                 if let Some(drag) = self.incoming_drag.take_if(|drag| drag.id() == id) {
-                    self.incoming_drag = drag.left(&mut *self.doc);
+                    self.incoming_drag = drag.left(&mut *self.doc, now);
                 }
             },
             _ => {}

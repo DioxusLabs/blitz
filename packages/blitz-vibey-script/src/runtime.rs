@@ -24,6 +24,7 @@ mod events;
 mod fetch;
 mod modules;
 mod timers;
+pub(crate) use timers::FRAME_INTERVAL;
 mod window;
 
 /// Console logger which routes all console output to the `log` crate at
