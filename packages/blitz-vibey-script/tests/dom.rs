@@ -1304,7 +1304,7 @@ fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
 }
 
 #[test]
-fn clipboard_events_expose_shared_data_and_bubble_to_document() {
+fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
     use blitz_traits::events::{BlitzKeyEvent, KeyState};
     use keyboard_types::{Code, Key, Location};
 
@@ -1318,7 +1318,7 @@ fn clipboard_events_expose_shared_data_and_bubble_to_document() {
                     event.clipboardData.setData("text/plain", "copied");
                 });
                 for (const name of ["copy", "paste"]) {
-                    document.addEventListener(name, (event) => {
+                    document.body.addEventListener(name, (event) => {
                         const data = event.clipboardData;
                         if (name === "paste") data.setData("text/plain", "ignored");
                         event.preventDefault();

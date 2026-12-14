@@ -586,19 +586,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     ) -> EventState {
         let chain = if event.bubbles {
             let doc = self.doc.inner();
-            let mut chain = doc.node_chain(event.target);
-            let root = doc.root_node().id;
-            if matches!(
-                event.data,
-                DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_)
-            ) && event.target != root
-                && doc
-                    .get_node(event.target)
-                    .is_some_and(|node| node.flags.is_in_document())
-            {
-                chain.push(root);
-            }
-            chain
+            doc.node_chain(event.target)
         } else {
             vec![event.target]
         };
