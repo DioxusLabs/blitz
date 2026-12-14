@@ -4,7 +4,6 @@ use blitz_traits::{
         BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
         BlitzSelectionDirection,
     },
-    shell::ShellProvider,
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
@@ -297,7 +296,6 @@ impl TextInputData {
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
-        shell_provider: &dyn ShellProvider,
         event: &BlitzBeforeInputEvent,
     ) -> Option<GeneratedTextInputEvent> {
         let mut driver = self.editor.driver(font_ctx, layout_ctx);
@@ -349,8 +347,7 @@ impl TextInputData {
                 driver.delete_selection();
             }
             BlitzInputType::DeleteByCut => {
-                let text = driver.editor().selected_text()?;
-                let _ = shell_provider.set_clipboard_text(text.to_owned());
+                driver.editor().selected_text()?;
                 driver.delete_selection();
             }
         }
@@ -381,12 +378,11 @@ impl TextInputData {
     }
 
     /// Apply the default action of a `keydown` event that does not generate a `keypress`
-    /// event: navigation, deletion and clipboard shortcuts
+    /// event: navigation and deletion
     pub(crate) fn apply_keydown_event(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
-        shell_provider: &dyn ShellProvider,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
         // Do nothing if it is a keyup event
@@ -399,29 +395,6 @@ impl TextInputData {
         let action_mod = mods.contains(ACTION_MOD);
 
         match event.key {
-            Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
-                match c.to_lowercase().as_str() {
-                    // Copying leaves the value as it was: no `beforeinput` or `input` event.
-                    "c" => {
-                        if let Some(text) = self.editor.selected_text() {
-                            let _ = shell_provider.set_clipboard_text(text.to_owned());
-                        }
-                        return None;
-                    }
-                    // A cut is an edit only when it removes something.
-                    "x" => {
-                        self.editor.selected_text()?;
-                        return Some(GeneratedTextInputEvent::BeforeInput(
-                            self.before_input_event(BlitzInputType::DeleteByCut, None, false),
-                        ));
-                    }
-                    "v" => {
-                        let _ = shell_provider.request_clipboard_text();
-                        return None;
-                    }
-                    _ => unreachable!(),
-                }
-            }
             Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
@@ -990,7 +963,6 @@ impl TextInputData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blitz_traits::shell::DummyShellProvider;
 
     fn apply_ime_and_before_input(
         input: &mut TextInputData,
@@ -1001,12 +973,7 @@ mod tests {
         if let Some(GeneratedTextInputEvent::BeforeInput(before_input)) =
             input.apply_ime_event(font_ctx, layout_ctx, event)
         {
-            input.apply_before_input_event(
-                font_ctx,
-                layout_ctx,
-                &DummyShellProvider,
-                &before_input,
-            );
+            input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
         }
     }
 

@@ -103,6 +103,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
         DomEventData::BeforeInput(_) => None,
+        DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
         DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
@@ -173,6 +174,12 @@ pub(crate) fn handle_dom_event(
                 let mut data_transfer = data.data_transfer_mut();
                 let drop_effect = data_transfer.allowed_drop_effect();
                 data_transfer.set_drop_effect(drop_effect);
+            }
+            DomEventData::Copy(_) | DomEventData::Cut(_) => {
+                doc.handle_clipboard_event(event, true);
+            }
+            DomEventData::BeforeInput(data) if event.is_trusted() => {
+                handle_before_input_event(doc, event.target, data, event.timestamp, true);
             }
             _ => {}
         }
@@ -318,8 +325,11 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::BeforeInput(before_input) => {
             if event.is_trusted() {
-                handle_before_input_event(doc, target_node_id, before_input, timestamp);
+                handle_before_input_event(doc, target_node_id, before_input, timestamp, false);
             }
+        }
+        DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => {
+            doc.handle_clipboard_event(event, false);
         }
         DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => {
             // Do nothing (no default action)

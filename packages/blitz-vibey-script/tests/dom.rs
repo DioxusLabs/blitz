@@ -1302,3 +1302,64 @@ fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
         "true,beforeinput,insertText,x,false,true,true,true|true,beforeinput,insertText,b,false,true,true,true|input:ba"
     );
 }
+
+#[test]
+fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState};
+    use keyboard_types::{Code, Key, Location};
+
+    let mut doc = doc_from_html(
+        r#"<html><body>
+            <button id="target">Button</button>
+            <div id="log"></div>
+            <script>
+                const button = document.getElementById("target");
+                button.addEventListener("copy", (event) => {
+                    event.clipboardData.setData("text/plain", "copied");
+                });
+                for (const name of ["copy", "paste"]) {
+                    document.body.addEventListener(name, (event) => {
+                        const data = event.clipboardData;
+                        if (name === "paste") data.setData("text/plain", "ignored");
+                        event.preventDefault();
+                        document.getElementById("log").textContent += [
+                            event instanceof ClipboardEvent,
+                            data instanceof DataTransfer,
+                            event.target === button,
+                            event.bubbles,
+                            event.cancelable,
+                            event.defaultPrevented,
+                            data.getData("text/plain"),
+                            data.getData("text/html") === "",
+                            data.types.join(","),
+                        ].join("|") + ";";
+                    });
+                }
+            </script>
+        </body></html>"#,
+    );
+    doc.inner_mut().resolve_frame(Default::default());
+    let target = doc.inner().query_selector("#target").unwrap().unwrap();
+    assert!(doc.inner_mut().set_focus_to(target));
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+        key: Key::Character("c".into()),
+        code: Code::KeyC,
+        modifiers,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: None,
+    })));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Paste("pasted".into())));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true|true|true|true|true|true|copied|true|text/plain;true|true|true|true|true|true|pasted|true|text/plain;"
+    );
+}
