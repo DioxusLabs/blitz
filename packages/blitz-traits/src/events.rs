@@ -1427,7 +1427,7 @@ pub struct BlitzInputEvent {
 
 #[derive(Clone, Debug)]
 pub struct BlitzCompositionEvent {
-    pub data: String,
+    pub data: SmolStr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

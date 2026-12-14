@@ -668,7 +668,7 @@ pub struct NativeCompositionData(pub BlitzCompositionEvent);
 
 impl HasCompositionData for NativeCompositionData {
     fn data(&self) -> String {
-        self.0.data.clone()
+        self.0.data.to_string()
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -1,8 +1,8 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzClipboardEvent, BlitzCompositionEvent, BlitzDragDataStoreMode, BlitzDragEvent,
-    BlitzDragOperation, BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState,
-    Point, PointerCoords, UiEvent, UiEventData,
+    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
+    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
+    PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
@@ -214,15 +214,6 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         }
     }
 
-    fn is_composing(&self, focused_node_id: Option<NodeId>) -> bool {
-        let doc = self.doc.inner();
-        focused_node_id
-            .and_then(|id| doc.get_node(id))
-            .and_then(|node| node.element_data())
-            .and_then(|element| element.text_input_data())
-            .is_some_and(|input| input.is_composing())
-    }
-
     pub fn handle_ui_event(&mut self, event: UiEvent) {
         // Events queued on the document since a driver last ran come before the new event
         self.flush_pending_events();
@@ -257,6 +248,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                if let Some(target) = hover_node_id
+                    && doc.focus_node_id == Some(target)
+                {
+                    doc.finish_pending_composition(target, timestamp);
+                }
             }
             UiEventData::PointerUp(event) => {
                 hover_node_id = self.handle_pointer_move(event, timestamp);
@@ -375,28 +371,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
             UiEventData::KeyUp(mut data) => {
-                data.is_composing |= self.is_composing(focussed_node_id);
+                data.is_composing |= self.doc.inner().is_composing_node(target);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
             UiEventData::KeyDown(mut data) => {
-                if let Some(focused) = focussed_node_id {
-                    let mut doc = self.doc.inner_mut();
-                    if doc
-                        .get_node_mut(focused)
-                        .and_then(|node| node.element_data_mut())
-                        .and_then(|element| element.text_input_data_mut())
-                        .is_some_and(|input| input.finish_pending_composition())
-                    {
-                        doc.queue_ua_event(
-                            focused,
-                            DomEventData::CompositionEnd(BlitzCompositionEvent {
-                                data: String::new(),
-                            }),
-                            timestamp,
-                        );
-                    }
-                }
-                data.is_composing |= self.is_composing(focussed_node_id);
+                let mut doc = self.doc.inner_mut();
+                doc.finish_pending_composition(target, timestamp);
+                data.is_composing |= doc.is_composing_node(target);
+                drop(doc);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {

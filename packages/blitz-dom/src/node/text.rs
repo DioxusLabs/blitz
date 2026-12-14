@@ -1,14 +1,13 @@
 use blitz_traits::{
     SmolStr,
     events::{
-        BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
+        BlitzBeforeInputEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
         BlitzSelectionDirection,
     },
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
 use parley_web::TextEditor;
-use smallvec::SmallVec;
 use std::range::Range;
 
 use crate::text::parley::TextBrush;
@@ -20,17 +19,9 @@ pub enum GeneratedTextInputEvent {
     Select,
     PreEditChange,
     CompositionStart,
-    CompositionUpdate(String),
-    CompositionEnd(String),
+    CompositionUpdate(SmolStr),
+    CompositionEnd(SmolStr),
     Submit,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CompositionState {
-    Idle,
-    Composing,
-    // An empty preedit may precede a commit or cancel the current composition.
-    PendingEnd,
 }
 
 #[derive(PartialEq, Eq)]
@@ -42,7 +33,6 @@ pub(crate) struct TextSelectionEndpoints {
 pub struct TextInputData {
     /// The editor holding the input's value, selection and text layout
     pub editor: Box<TextEditor<TextBrush>>,
-    composition_state: CompositionState,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -70,25 +60,11 @@ impl TextInputData {
         let editor = Box::new(TextEditor::new(16.0));
         Self {
             editor,
-            composition_state: CompositionState::Idle,
             wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
-    }
-
-    /// Whether an IME composition is in progress.
-    pub fn is_composing(&self) -> bool {
-        self.composition_state != CompositionState::Idle
-    }
-
-    pub(crate) fn finish_pending_composition(&mut self) -> bool {
-        if self.composition_state != CompositionState::PendingEnd {
-            return false;
-        }
-        self.composition_state = CompositionState::Idle;
-        true
     }
 
     pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
@@ -412,7 +388,7 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        if !event.state.is_pressed() || event.is_composing || self.is_composing() {
+        if !event.state.is_pressed() || event.is_composing {
             return None;
         }
 
@@ -937,96 +913,11 @@ impl TextInputData {
 
         None
     }
-
-    pub(crate) fn apply_ime_event(
-        &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        event: BlitzImeEvent,
-    ) -> SmallVec<[GeneratedTextInputEvent; 4]> {
-        let mut events = SmallVec::new();
-        match event {
-            BlitzImeEvent::Enabled => {}
-            BlitzImeEvent::Disabled => {
-                self.editor.driver(font_ctx, layout_ctx).clear_compose();
-                if self.is_composing() {
-                    self.composition_state = CompositionState::Idle;
-                    events.push(GeneratedTextInputEvent::CompositionEnd(String::new()));
-                }
-                events.push(GeneratedTextInputEvent::PreEditChange);
-            }
-            BlitzImeEvent::Commit(text) => {
-                let is_composing = self.is_composing();
-                let data = SmolStr::from(text.as_str());
-                let input_type = if is_composing {
-                    events.push(GeneratedTextInputEvent::CompositionUpdate(text));
-                    BlitzInputType::InsertCompositionText
-                } else {
-                    BlitzInputType::InsertText
-                };
-                events.push(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, Some(data), is_composing),
-                ));
-            }
-            BlitzImeEvent::Preedit(text, cursor) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if text.is_empty() {
-                    driver.clear_compose();
-                    if self.composition_state != CompositionState::Idle {
-                        self.composition_state = CompositionState::PendingEnd;
-                    }
-                } else {
-                    driver.set_compose(&text, cursor);
-                    if self.composition_state == CompositionState::PendingEnd {
-                        events.push(GeneratedTextInputEvent::CompositionEnd(String::new()));
-                    }
-                    if self.composition_state != CompositionState::Composing {
-                        events.push(GeneratedTextInputEvent::CompositionStart);
-                    }
-                    self.composition_state = CompositionState::Composing;
-                    events.push(GeneratedTextInputEvent::CompositionUpdate(text));
-                }
-                events.push(GeneratedTextInputEvent::PreEditChange);
-            }
-            BlitzImeEvent::DeleteSurrounding { .. } => {}
-        }
-        events
-    }
-
-    pub(crate) fn finish_ime_commit(
-        &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        event: &BlitzBeforeInputEvent,
-    ) -> Option<GeneratedTextInputEvent> {
-        if event.input_type != BlitzInputType::InsertCompositionText || !self.is_composing() {
-            return None;
-        }
-        self.editor.driver(font_ctx, layout_ctx).clear_compose();
-        self.composition_state = CompositionState::Idle;
-        Some(GeneratedTextInputEvent::CompositionEnd(
-            event.data.as_deref().unwrap_or_default().to_owned(),
-        ))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn apply_ime_and_before_input(
-        input: &mut TextInputData,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        event: BlitzImeEvent,
-    ) {
-        for event in input.apply_ime_event(font_ctx, layout_ctx, event) {
-            if let GeneratedTextInputEvent::BeforeInput(before_input) = event {
-                input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
-                input.finish_ime_commit(font_ctx, layout_ctx, &before_input);
-            }
-        }
-    }
 
     #[test]
     fn a_new_value_puts_the_caret_at_its_end() {
@@ -1049,48 +940,5 @@ mod tests {
             .select_byte_range(6, 6);
         input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
         assert_eq!(input.editor.selection_focus(), 6);
-    }
-
-    #[test]
-    fn ime_commit_replaces_preedit() {
-        for committed in ["完成", ""] {
-            for cursor in [Some((3, 3)), None] {
-                let mut input = TextInputData::new(false);
-                let mut font_ctx = FontContext::new();
-                let mut layout_ctx = LayoutContext::new();
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Preedit("仮".into(), cursor),
-                );
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Commit(committed.into()),
-                );
-                assert_eq!(input.editor.text(), committed);
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Disabled,
-                );
-                assert_eq!(input.editor.text(), committed);
-            }
-        }
-    }
-
-    #[test]
-    fn ime_commit_without_preedit() {
-        let mut input = TextInputData::new(false);
-        apply_ime_and_before_input(
-            &mut input,
-            &mut FontContext::new(),
-            &mut LayoutContext::new(),
-            BlitzImeEvent::Commit("text".into()),
-        );
-        assert_eq!(input.editor.text(), "text");
     }
 }

@@ -1,8 +1,10 @@
 //! IME default actions generate ordered composition events for HTML and Dioxus inputs.
 
-use blitz_test_harness::Harness;
+use blitz_dom::{Document, EventDriver, EventHandler, NodeId};
+use blitz_test_harness::{Harness, mouse_pointer_event};
 use blitz_traits::events::{
-    BlitzCompositionEvent, BlitzImeEvent, DomEventData, DomEventKind, UiEvent, UiEventData,
+    BlitzBeforeInputEvent, BlitzCompositionEvent, BlitzImeEvent, BlitzInputType, DomEvent,
+    DomEventData, DomEventKind, EventDispatchSource, EventState, UiEvent, UiEventData,
 };
 use dioxus_core::prelude::*;
 use std::str::FromStr;
@@ -11,6 +13,7 @@ fn input_harness() -> Harness {
     let mut harness = Harness::from_html(
         r#"<html><body style="margin:0">
             <input id="text" type="text" style="width:200px; height:20px;">
+            <input id="other" type="text">
         </body></html>"#,
     );
     harness.click("#text");
@@ -57,6 +60,27 @@ fn assert_value<D: blitz_dom::Document>(harness: &Harness<D>, expected: &str) {
     assert_eq!(element.text_input_data().unwrap().editor.text(), expected);
 }
 
+struct FocusEventLog<'a>(&'a mut Vec<String>);
+
+impl EventHandler for FocusEventLog<'_> {
+    fn handle_event(
+        &mut self,
+        _chain: &[NodeId],
+        event: &mut DomEvent,
+        _doc: &mut dyn Document,
+        _event_state: &mut EventState,
+    ) {
+        match &event.data {
+            DomEventData::CompositionEnd(data) => self.0.push(format!("end:{}", data.data)),
+            DomEventData::Change(data) => self.0.push(format!("change:{}", data.value)),
+            DomEventData::Blur(_) | DomEventData::FocusOut(_) => {
+                self.0.push(event.name().to_owned());
+            }
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn korean_preedit_and_commit_are_ordered() {
     let mut harness = input_harness();
@@ -77,7 +101,6 @@ fn korean_preedit_and_commit_are_ordered() {
             "compositionupdate",
             "compositionupdate",
             "compositionupdate",
-            "compositionupdate",
             "beforeinput",
             "input",
             "compositionend",
@@ -94,13 +117,63 @@ fn commit_without_empty_preedit() {
         [
             "compositionstart",
             "compositionupdate",
-            "compositionupdate",
             "beforeinput",
             "input",
             "compositionend",
         ]
     );
     assert_value(&harness, "가");
+}
+
+#[test]
+fn repeated_preedit_updates_the_cursor_without_an_event() {
+    let mut harness = input_harness();
+    let target = harness.node("#text");
+    harness.ime(preedit("한"));
+    harness.base_mut().with_text_input(target, |driver| {
+        assert_eq!(driver.editor().selection_focus(), "한".len());
+    });
+    assert!(
+        record(
+            &mut harness,
+            [BlitzImeEvent::Preedit("한".into(), Some((0, 0)))]
+        )
+        .is_empty()
+    );
+    harness.base_mut().with_text_input(target, |driver| {
+        assert_eq!(driver.editor().selection_focus(), 0);
+    });
+    assert_eq!(
+        record(&mut harness, [preedit(""), commit("韓")]),
+        [
+            "compositionupdate",
+            "beforeinput",
+            "input",
+            "compositionend"
+        ]
+    );
+    assert_value(&harness, "韓");
+}
+
+#[test]
+fn ime_commit_replaces_preedit() {
+    for committed in ["完成", ""] {
+        for cursor in [Some((3, 3)), None] {
+            let mut harness = input_harness();
+            harness.ime(BlitzImeEvent::Preedit("仮".into(), cursor));
+            harness.ime(commit(committed));
+            assert_value(&harness, committed);
+            harness.ime(BlitzImeEvent::Disabled);
+            assert_value(&harness, committed);
+        }
+    }
+}
+
+#[test]
+fn ime_commit_without_preedit() {
+    let mut harness = input_harness();
+    harness.ime(commit("text"));
+    assert_value(&harness, "text");
 }
 
 #[test]
@@ -145,12 +218,10 @@ fn separately_committed_syllables_have_separate_cycles() {
         [
             "compositionstart",
             "compositionupdate",
-            "compositionupdate",
             "beforeinput",
             "input",
             "compositionend",
             "compositionstart",
-            "compositionupdate",
             "compositionupdate",
             "beforeinput",
             "input",
@@ -198,14 +269,109 @@ fn enabled_and_delete_surrounding_do_not_end_composition() {
     );
     assert_eq!(
         record(&mut harness, [commit("a")]),
-        [
-            "compositionupdate",
-            "beforeinput",
-            "input",
-            "compositionend"
-        ]
+        ["beforeinput", "input", "compositionend"]
     );
     assert_value(&harness, "a");
+}
+
+#[test]
+fn blur_clears_preedit_before_change_and_focus_events() {
+    for switch_focus in [false, true] {
+        for committed in ["", "x"] {
+            let mut harness = input_harness();
+            let target = harness.node("#text");
+            let other = harness.node("#other");
+            harness.type_text(committed);
+            harness.ime(preedit("한"));
+            let mut events = Vec::new();
+            {
+                let mut doc = harness.base_mut();
+                doc.with_text_input(target, |driver| {
+                    assert_eq!(driver.editor().raw_text(), format!("{committed}한"));
+                });
+                if switch_focus {
+                    assert!(doc.set_focus_to(other));
+                } else {
+                    doc.clear_focus();
+                }
+                doc.with_text_input(target, |driver| {
+                    assert_eq!(driver.editor().raw_text(), committed);
+                });
+                EventDriver::new(&mut *doc, FocusEventLog(&mut events)).flush_pending_events();
+            }
+            if committed.is_empty() {
+                assert_eq!(events, ["end:", "blur", "focusout"]);
+            } else {
+                assert_eq!(events, ["end:", "change:x", "blur", "focusout"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_composing_input_resets_state_without_dispatching_end() {
+    let mut harness = input_harness();
+    let target = harness.node("#text");
+    harness.ime(preedit("한"));
+    {
+        let mut doc = harness.base_mut();
+        let parent = doc.get_node(target).unwrap().parent_node().unwrap().id;
+        let mut events = Vec::new();
+        doc.mutate().remove_node(target);
+        EventDriver::new(&mut *doc, FocusEventLog(&mut events)).flush_pending_events();
+        assert!(events.is_empty());
+        doc.mutate().append_children(parent, &[target]);
+        assert!(doc.set_focus_to(target));
+    }
+    assert_eq!(
+        record(&mut harness, [commit("x")]),
+        ["beforeinput", "input"]
+    );
+    assert_value(&harness, "x");
+}
+
+#[test]
+fn finishing_commit_does_not_end_composition_on_another_input() {
+    let mut harness = input_harness();
+    let other = harness.node("#other");
+    harness.ime(preedit("한"));
+    {
+        let mut doc = harness.base_mut();
+        let mut events = Vec::new();
+        EventDriver::new(&mut *doc, FocusEventLog(&mut events)).handle_dom_event(DomEvent::new(
+            other,
+            DomEventData::BeforeInput(BlitzBeforeInputEvent {
+                input_type: BlitzInputType::InsertCompositionText,
+                data: Some("x".into()),
+                is_composing: true,
+            }),
+            EventDispatchSource::UserAgent,
+            Default::default(),
+        ));
+        assert!(events.is_empty());
+    }
+    assert_eq!(
+        record(&mut harness, [commit("한")]),
+        ["beforeinput", "input", "compositionend"]
+    );
+    assert_value(&harness, "한");
+}
+
+#[test]
+fn pointerdown_on_focused_input_ends_pending_composition() {
+    let mut harness = input_harness();
+    let (x, y) = harness.center_of("#text");
+    harness.ime(preedit("한"));
+    harness.ime(preedit(""));
+    let events = harness.dispatch_recorded([UiEvent::untimed(UiEventData::PointerDown(
+        mouse_pointer_event(x, y),
+    ))]);
+    assert!(events.starts_with(&["compositionend".into(), "pointerdown".into()]));
+    assert_eq!(
+        record(&mut harness, [commit("x")]),
+        ["beforeinput", "input"]
+    );
+    assert_value(&harness, "x");
 }
 
 #[test]
@@ -277,7 +443,7 @@ fn dioxus_receives_data_in_order_despite_cancelled_start() {
     }
     assert_eq!(
         harness.text_content("#log"),
-        "start:|update:ㅎ|update:하|update:한|update:한|input:한|end:한|start:|update:글|update:글|input:한글|end:글"
+        "start:|update:ㅎ|update:하|update:한|input:한|end:한|start:|update:글|input:한글|end:글"
     );
     assert_value(&harness, "한글");
 }

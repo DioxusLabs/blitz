@@ -10,7 +10,7 @@ use blitz_traits::events::{
     BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent, UiEventData,
 };
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
-pub(crate) use ime::handle_ime_event;
+pub(crate) use ime::ImeComposition;
 use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{
@@ -324,7 +324,7 @@ pub(crate) fn handle_dom_event(
             );
         }
         DomEventData::Ime(event) => {
-            handle_ime_event(doc, event.clone(), timestamp);
+            doc.handle_ime_event(event.clone(), timestamp);
         }
         DomEventData::BeforeInput(before_input) => {
             if event.is_trusted() {

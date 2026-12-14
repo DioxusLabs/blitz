@@ -1,5 +1,5 @@
 use crate::NodeTree;
-use crate::events::{DragMode, EventQueue, WheelGesture, handle_dom_event};
+use crate::events::{DragMode, EventQueue, ImeComposition, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
 use crate::mutator::ViewportMut;
@@ -348,6 +348,7 @@ pub struct BaseDocument {
     /// The last committed value of the currently focused text input (if any), used to
     /// decide whether to dispatch a `change` event on Enter or blur.
     pub(crate) focused_input_committed_value: Option<String>,
+    pub(crate) ime_composition: Option<ImeComposition>,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
@@ -586,6 +587,7 @@ impl BaseDocument {
             last_client_pointer_position: None,
             focus_node_id: None,
             focused_input_committed_value: None,
+            ime_composition: None,
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
@@ -1252,6 +1254,7 @@ impl BaseDocument {
             return;
         }
 
+        self.reset_ime_composition(node_id);
         if self.hover_node_id == Some(node_id) {
             self.hover_node_id = self.nearest_surviving_element_ancestor(node_id);
             self.hover_node_is_text = false;
@@ -2097,6 +2100,7 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
+            self.cancel_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
             self.focused_input_committed_value = None;
@@ -2210,6 +2214,7 @@ impl BaseDocument {
         }
 
         if let Some(id) = old_focus_node_id {
+            self.cancel_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
         }
 

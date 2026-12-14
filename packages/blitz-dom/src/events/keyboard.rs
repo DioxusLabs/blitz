@@ -132,23 +132,19 @@ pub(crate) fn handle_before_input_event(
         };
         let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
     }
-    let (input, composition_end) = {
-        let mut font_ctx = doc.font_ctx.lock().unwrap();
-        let layout_ctx = &mut doc.layout_ctx;
-        let input = if default_prevented {
-            None
-        } else {
-            input_data.apply_before_input_event(&mut font_ctx, layout_ctx, event)
-        };
-        let composition_end = input_data.finish_ime_commit(&mut font_ctx, layout_ctx, event);
-        (input, composition_end)
+    let input = if default_prevented {
+        None
+    } else {
+        input_data.apply_before_input_event(
+            &mut doc.font_ctx.lock().unwrap(),
+            &mut doc.layout_ctx,
+            event,
+        )
     };
-    if input.is_none() && composition_end.is_some() {
-        doc.shell_provider.request_redraw();
+    if let Some(input) = input {
+        doc.apply_generated_text_input_event(target, input, timestamp);
     }
-    for event in input.into_iter().chain(composition_end) {
-        doc.apply_generated_text_input_event(target, event, timestamp);
-    }
+    doc.finish_ime_commit(target, event, timestamp);
 }
 
 impl BaseDocument {
@@ -230,7 +226,7 @@ impl BaseDocument {
             GeneratedTextInputEvent::CompositionStart => self.queue_ua_event(
                 node_id,
                 DomEventData::CompositionStart(BlitzCompositionEvent {
-                    data: String::new(),
+                    data: SmolStr::default(),
                 }),
                 timestamp,
             ),
