@@ -672,7 +672,7 @@ impl HasSelectionData for NativeSelectionData {
             BlitzSelectionDirection::Forward => SelectionDirection::Forward,
             BlitzSelectionDirection::Backward => SelectionDirection::Backward,
         };
-        Some(TextSelection::new(self.0.range.clone(), direction))
+        Some(TextSelection::new(self.0.utf16_range.clone(), direction))
     }
 
     fn as_any(&self) -> &dyn Any {

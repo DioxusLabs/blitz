@@ -107,15 +107,18 @@ fn keyboard_select_reports_utf16_offsets_and_direction_only_when_changed() {
             selections,
             [
                 BlitzSelectEvent {
-                    range: 1..3,
+                    utf8_range: 1..5,
+                    utf16_range: 1..3,
                     direction: BlitzSelectionDirection::Forward
                 },
                 BlitzSelectEvent {
-                    range: 1..3,
+                    utf8_range: 1..5,
+                    utf16_range: 1..3,
                     direction: BlitzSelectionDirection::Backward
                 },
                 BlitzSelectEvent {
-                    range: 0..4,
+                    utf8_range: 0..6,
+                    utf16_range: 0..4,
                     direction: BlitzSelectionDirection::Forward
                 },
             ]
@@ -154,7 +157,8 @@ fn pointer_select_fires_for_drag_double_click_and_shift_click_but_not_plain_clic
     assert_eq!(
         selections,
         [BlitzSelectEvent {
-            range: 0..5,
+            utf8_range: 0..5,
+            utf16_range: 0..5,
             direction: BlitzSelectionDirection::Backward
         },]
     );
@@ -171,7 +175,8 @@ fn pointer_select_fires_for_drag_double_click_and_shift_click_but_not_plain_clic
     assert_eq!(
         selections,
         [BlitzSelectEvent {
-            range: 0..5,
+            utf8_range: 0..5,
+            utf16_range: 0..5,
             direction: BlitzSelectionDirection::Backward
         },]
     );
@@ -185,7 +190,8 @@ fn pointer_select_fires_for_drag_double_click_and_shift_click_but_not_plain_clic
     assert_eq!(
         selections,
         [BlitzSelectEvent {
-            range: 0..5,
+            utf8_range: 0..5,
+            utf16_range: 0..5,
             direction: BlitzSelectionDirection::Forward
         },]
     );

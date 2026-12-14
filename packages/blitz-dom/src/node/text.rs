@@ -89,7 +89,8 @@ impl TextInputData {
         let start_utf16 = text[..start].encode_utf16().count();
         let end_utf16 = start_utf16 + text[start..end].encode_utf16().count();
         Some(BlitzSelectEvent {
-            range: start_utf16..end_utf16,
+            utf8_range: start..end,
+            utf16_range: start_utf16..end_utf16,
             direction,
         })
     }

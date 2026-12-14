@@ -1333,8 +1333,10 @@ pub struct BlitzInputEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlitzSelectEvent {
+    /// The selected range in UTF-8 bytes.
+    pub utf8_range: Range<usize>,
     /// The selected range in UTF-16 code units.
-    pub range: Range<usize>,
+    pub utf16_range: Range<usize>,
     pub direction: BlitzSelectionDirection,
 }
 
