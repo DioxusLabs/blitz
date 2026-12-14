@@ -105,6 +105,9 @@ fn map_dom_event_to_ui_event(
         DomEventData::BeforeInput(_) => None,
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
         DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
+        DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -331,7 +334,12 @@ pub(crate) fn handle_dom_event(
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => {
             doc.handle_clipboard_event(event, false);
         }
-        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => {
+        DomEventData::Input(_)
+        | DomEventData::Change(_)
+        | DomEventData::Select(_)
+        | DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {

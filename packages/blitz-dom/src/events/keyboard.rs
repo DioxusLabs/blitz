@@ -3,8 +3,8 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
     events::{
-        BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzInputEvent, BlitzInputType, BlitzKeyEvent,
-        DomEvent, DomEventData,
+        BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzCompositionEvent, BlitzInputEvent,
+        BlitzInputType, BlitzKeyEvent, DomEvent, DomEventData,
     },
     time::Timestamp,
 };
@@ -24,6 +24,9 @@ pub(crate) fn handle_key_or_input_event(
     timestamp: Timestamp,
 ) {
     if let KeyboardOrTextInputEvent::KeyDown(event) = &event {
+        if event.is_composing {
+            return;
+        }
         if event.key == Key::Named(NamedKey::Tab) {
             let backwards = event.modifiers.contains(Modifiers::SHIFT);
             if backwards {
@@ -129,17 +132,22 @@ pub(crate) fn handle_before_input_event(
         };
         let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
     }
-    if default_prevented {
-        return;
+    let (input, composition_end) = {
+        let mut font_ctx = doc.font_ctx.lock().unwrap();
+        let layout_ctx = &mut doc.layout_ctx;
+        let input = if default_prevented {
+            None
+        } else {
+            input_data.apply_before_input_event(&mut font_ctx, layout_ctx, event)
+        };
+        let composition_end = input_data.finish_ime_commit(&mut font_ctx, layout_ctx, event);
+        (input, composition_end)
+    };
+    if input.is_none() && composition_end.is_some() {
+        doc.shell_provider.request_redraw();
     }
-
-    let generated_event = input_data.apply_before_input_event(
-        &mut doc.font_ctx.lock().unwrap(),
-        &mut doc.layout_ctx,
-        event,
-    );
-    if let Some(generated_event) = generated_event {
-        doc.apply_generated_text_input_event(target, generated_event, timestamp);
+    for event in input.into_iter().chain(composition_end) {
+        doc.apply_generated_text_input_event(target, event, timestamp);
     }
 }
 
@@ -219,6 +227,23 @@ impl BaseDocument {
                 );
                 self.shell_provider.request_redraw();
             }
+            GeneratedTextInputEvent::CompositionStart => self.queue_ua_event(
+                node_id,
+                DomEventData::CompositionStart(BlitzCompositionEvent {
+                    data: String::new(),
+                }),
+                timestamp,
+            ),
+            GeneratedTextInputEvent::CompositionUpdate(data) => self.queue_ua_event(
+                node_id,
+                DomEventData::CompositionUpdate(BlitzCompositionEvent { data }),
+                timestamp,
+            ),
+            GeneratedTextInputEvent::CompositionEnd(data) => self.queue_ua_event(
+                node_id,
+                DomEventData::CompositionEnd(BlitzCompositionEvent { data }),
+                timestamp,
+            ),
             GeneratedTextInputEvent::Select | GeneratedTextInputEvent::PreEditChange => {
                 self.shell_provider.request_redraw();
             }

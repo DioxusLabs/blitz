@@ -3,9 +3,9 @@ use blitz_dom::{
     ScrollLogicalPosition as BlitzScrollLogicalPosition,
 };
 use blitz_traits::events::{
-    BlitzAnimationEvent, BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzDataTransferArc,
-    BlitzDragEvent, BlitzInputType, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId,
-    BlitzResizeEvent, BlitzScrollEvent, BlitzSelectEvent, BlitzSelectionDirection,
+    BlitzAnimationEvent, BlitzBeforeInputEvent, BlitzClipboardEvent, BlitzCompositionEvent,
+    BlitzDataTransferArc, BlitzDragEvent, BlitzInputType, BlitzKeyEvent, BlitzPointerEvent,
+    BlitzPointerId, BlitzResizeEvent, BlitzScrollEvent, BlitzSelectEvent, BlitzSelectionDirection,
     BlitzTransitionEvent, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource,
     MouseEventButton, PointerKind,
 };
@@ -13,12 +13,12 @@ use blitz_traits::net::Bytes;
 use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
     DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
-    HasClipboardData, HasDataTransferData, HasDragData, HasFileData, HasFocusData, HasFormData,
-    HasKeyboardData, HasMouseData, HasPointerData, HasResizeData, HasScrollData, HasSelectionData,
-    HasTouchData, HasTouchPointData, HasTransitionData, HasWheelData, HtmlEventConverter,
-    ImageData, InputType, KeyboardData, MediaData, MountedData, MountedError, MountedResult,
-    MouseData, NativeDataTransfer, NativeFileData, PlatformEventData, PointerData,
-    RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
+    HasClipboardData, HasCompositionData, HasDataTransferData, HasDragData, HasFileData,
+    HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData, HasResizeData,
+    HasScrollData, HasSelectionData, HasTouchData, HasTouchPointData, HasTransitionData,
+    HasWheelData, HtmlEventConverter, ImageData, InputType, KeyboardData, MediaData, MountedData,
+    MountedError, MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData,
+    PointerData, RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
     ScrollLogicalPosition, ScrollToOptions, SelectionData, SelectionDirection, TextSelection,
     ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
     geometry::{
@@ -101,8 +101,12 @@ impl HtmlEventConverter for NativeConverter {
             .into()
     }
 
-    fn convert_composition_data(&self, _event: &PlatformEventData) -> CompositionData {
-        unimplemented!("todo: convert_composition_data in dioxus-native. requires support in blitz")
+    fn convert_composition_data(&self, event: &PlatformEventData) -> CompositionData {
+        event
+            .downcast::<NativeCompositionData>()
+            .unwrap()
+            .clone()
+            .into()
     }
 
     fn convert_drag_data(&self, event: &PlatformEventData) -> DragData {
@@ -656,6 +660,19 @@ impl HasTouchPointData for NativeTouchPointData {
 
     fn as_any(&self) -> &dyn Any {
         self as &dyn Any
+    }
+}
+
+#[derive(Clone)]
+pub struct NativeCompositionData(pub BlitzCompositionEvent);
+
+impl HasCompositionData for NativeCompositionData {
+    fn data(&self) -> String {
+        self.0.data.clone()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 

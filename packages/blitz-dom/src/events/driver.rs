@@ -214,6 +214,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         }
     }
 
+    fn is_composing(&self, focused_node_id: Option<NodeId>) -> bool {
+        let doc = self.doc.inner();
+        focused_node_id
+            .and_then(|id| doc.get_node(id))
+            .and_then(|node| node.element_data())
+            .and_then(|element| element.text_input_data())
+            .is_some_and(|input| input.is_composing())
+    }
+
     pub fn handle_ui_event(&mut self, event: UiEvent) {
         // Events queued on the document since a driver last ran come before the new event
         self.flush_pending_events();
@@ -365,10 +374,12 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
-            UiEventData::KeyUp(data) => {
+            UiEventData::KeyUp(mut data) => {
+                data.is_composing |= self.is_composing(focussed_node_id);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
-            UiEventData::KeyDown(data) => {
+            UiEventData::KeyDown(mut data) => {
+                data.is_composing |= self.is_composing(focussed_node_id);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {

@@ -18,7 +18,18 @@ pub enum GeneratedTextInputEvent {
     Input,
     Select,
     PreEditChange,
+    CompositionStart,
+    CompositionUpdate(String),
+    CompositionEnd(String),
     Submit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompositionState {
+    Idle,
+    Composing,
+    // An empty preedit may precede a commit or cancel the current composition.
+    PendingEnd,
 }
 
 #[derive(PartialEq, Eq)]
@@ -30,6 +41,7 @@ pub(crate) struct TextSelectionEndpoints {
 pub struct TextInputData {
     /// The editor holding the input's value, selection and text layout
     pub editor: Box<TextEditor<TextBrush>>,
+    composition_state: CompositionState,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -57,11 +69,17 @@ impl TextInputData {
         let editor = Box::new(TextEditor::new(16.0));
         Self {
             editor,
+            composition_state: CompositionState::Idle,
             wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
+    }
+
+    /// Whether an IME composition is in progress.
+    pub fn is_composing(&self) -> bool {
+        self.composition_state != CompositionState::Idle
     }
 
     pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
@@ -385,8 +403,7 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        // Do nothing if it is a keyup event
-        if !event.state.is_pressed() {
+        if !event.state.is_pressed() || event.is_composing || self.is_composing() {
             return None;
         }
 
@@ -917,46 +934,70 @@ impl TextInputData {
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
-    ) -> Option<GeneratedTextInputEvent> {
+    ) -> Vec<GeneratedTextInputEvent> {
+        let mut events = Vec::new();
         match event {
-            BlitzImeEvent::Enabled => {
-                // Do nothing
-                None
-            }
+            BlitzImeEvent::Enabled => {}
             BlitzImeEvent::Disabled => {
                 self.editor.driver(font_ctx, layout_ctx).clear_compose();
-                Some(GeneratedTextInputEvent::PreEditChange)
+                if self.is_composing() {
+                    self.composition_state = CompositionState::Idle;
+                    events.push(GeneratedTextInputEvent::CompositionEnd(String::new()));
+                }
+                events.push(GeneratedTextInputEvent::PreEditChange);
             }
             BlitzImeEvent::Commit(text) => {
-                let is_composing = self.editor.is_composing();
+                let is_composing = self.is_composing();
+                let data = SmolStr::from(text.as_str());
                 let input_type = if is_composing {
+                    events.push(GeneratedTextInputEvent::CompositionUpdate(text));
                     BlitzInputType::InsertCompositionText
                 } else {
                     BlitzInputType::InsertText
                 };
-                Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, Some(SmolStr::from(text)), is_composing),
-                ))
+                events.push(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(input_type, Some(data), is_composing),
+                ));
             }
             BlitzImeEvent::Preedit(text, cursor) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if text.is_empty() {
                     driver.clear_compose();
+                    if self.composition_state != CompositionState::Idle {
+                        self.composition_state = CompositionState::PendingEnd;
+                    }
                 } else {
                     driver.set_compose(&text, cursor);
+                    if self.composition_state == CompositionState::PendingEnd {
+                        events.push(GeneratedTextInputEvent::CompositionEnd(String::new()));
+                    }
+                    if self.composition_state != CompositionState::Composing {
+                        events.push(GeneratedTextInputEvent::CompositionStart);
+                    }
+                    self.composition_state = CompositionState::Composing;
+                    events.push(GeneratedTextInputEvent::CompositionUpdate(text));
                 }
-                Some(GeneratedTextInputEvent::PreEditChange)
+                events.push(GeneratedTextInputEvent::PreEditChange);
             }
-            BlitzImeEvent::DeleteSurrounding {
-                before_bytes,
-                after_bytes,
-            } => {
-                let _ = before_bytes;
-                let _ = after_bytes;
-                // TODO
-                None
-            }
+            BlitzImeEvent::DeleteSurrounding { .. } => {}
         }
+        events
+    }
+
+    pub(crate) fn finish_ime_commit(
+        &mut self,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        event: &BlitzBeforeInputEvent,
+    ) -> Option<GeneratedTextInputEvent> {
+        if event.input_type != BlitzInputType::InsertCompositionText || !self.is_composing() {
+            return None;
+        }
+        self.editor.driver(font_ctx, layout_ctx).clear_compose();
+        self.composition_state = CompositionState::Idle;
+        Some(GeneratedTextInputEvent::CompositionEnd(
+            event.data.as_deref().unwrap_or_default().to_owned(),
+        ))
     }
 }
 
@@ -970,10 +1011,11 @@ mod tests {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
     ) {
-        if let Some(GeneratedTextInputEvent::BeforeInput(before_input)) =
-            input.apply_ime_event(font_ctx, layout_ctx, event)
-        {
-            input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
+        for event in input.apply_ime_event(font_ctx, layout_ctx, event) {
+            if let GeneratedTextInputEvent::BeforeInput(before_input) = event {
+                input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
+                input.finish_ime_commit(font_ctx, layout_ctx, &before_input);
+            }
         }
     }
 

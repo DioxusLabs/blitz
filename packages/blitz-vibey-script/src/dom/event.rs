@@ -458,6 +458,13 @@ pub(crate) fn create_event_for_dom_event(
             set_event_interface(ctx, &event, "ClipboardEvent", context);
         }
 
+        DomEventData::CompositionStart(composition)
+        | DomEventData::CompositionUpdate(composition)
+        | DomEventData::CompositionEnd(composition) => {
+            define_value(&event, "data", js_str(&composition.data), context);
+            set_event_interface(ctx, &event, "CompositionEvent", context);
+        }
+
         DomEventData::BeforeInput(before_input) => {
             let data = match &before_input.data {
                 Some(data) => js_str(data),
