@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use blitz_test_harness::{Harness, HarnessOptions, mouse_pointer_event};
-use blitz_traits::events::UiEvent;
+use blitz_traits::events::{UiEvent, UiEventData};
 use dioxus_core::prelude::*;
 use dioxus_vdom::VirtualDom;
 
@@ -102,12 +102,18 @@ fn captured_pointer_events_go_to_the_capturing_element() {
     let mut harness = Harness::from_component(lifecycle_app);
 
     harness.mouse_down_at(50.0, 50.0);
-    harness.dispatch(UiEvent::PointerMove(mouse_pointer_event(150.0, 50.0)));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(
+        mouse_pointer_event(150.0, 50.0),
+    )));
     harness.pump();
     // The pointer leaves the window while captured
-    harness.dispatch(UiEvent::PointerLeave(mouse_pointer_event(150.0, 50.0)));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerLeave(
+        mouse_pointer_event(150.0, 50.0),
+    )));
     harness.pump();
-    harness.dispatch(UiEvent::PointerMove(mouse_pointer_event(900.0, -40.0)));
+    harness.dispatch(UiEvent::untimed(UiEventData::PointerMove(
+        mouse_pointer_event(900.0, -40.0),
+    )));
     harness.pump();
     harness.mouse_up_at(150.0, 50.0);
     harness.move_mouse_to(150.0, 60.0);

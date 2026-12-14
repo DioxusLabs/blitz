@@ -3,13 +3,13 @@ use blitz_traits::events::{
 };
 use blitz_traits::shell::ColorScheme;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
-use winit::event::KeyEvent as WinitKeyEvent;
-use winit::event::{ButtonSource, ElementState};
-use winit::event::{FingerId, Ime, PointerKind, PointerSource};
-use winit::keyboard::Key as WinitKey;
-use winit::keyboard::ModifiersState as WinitModifiers;
-use winit::keyboard::PhysicalKey as WinitPhysicalKey;
-use winit::window::Theme;
+use winit_core::event::KeyEvent as WinitKeyEvent;
+use winit_core::event::{ButtonSource, ElementState};
+use winit_core::event::{FingerId, Ime, PointerKind, PointerSource};
+use winit_core::keyboard::Key as WinitKey;
+use winit_core::keyboard::ModifiersState as WinitModifiers;
+use winit_core::keyboard::PhysicalKey as WinitPhysicalKey;
+use winit_core::window::Theme;
 
 pub(crate) fn theme_to_color_scheme(theme: Theme) -> ColorScheme {
     match theme {

@@ -34,12 +34,12 @@ pub(crate) fn init_stylo_prefs() {
         style_config::set_pref!("layout.css.math-properties.enabled", true);
         style_config::set_pref!("layout.css.motion-path.enabled", true);
         style_config::set_pref!("layout.css.overscroll-behavior.enabled", true);
-        style_config::set_pref!("layout.css.scroll-driven-animations.enabled", true);
         style_config::set_pref!("layout.css.scroll-behavior.enabled", true);
         style_config::set_pref!("layout.css.scrollbar-styling.enabled", true);
         style_config::set_pref!("layout.css.text-decoration-inset.enabled", true);
         style_config::set_pref!("layout.css.text-overflow.enabled", true);
         style_config::set_pref!("layout.css.text-underline-position.enabled", true);
+        style_config::set_pref!("layout.css.transform-box.enabled", true);
         style_config::set_pref!("layout.css.view-transitions.enabled", true);
         style_config::set_pref!("layout.css.writing-mode.text-orientation.enabled", true);
         style_config::set_pref!("layout.css.zoom.enabled", true);

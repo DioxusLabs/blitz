@@ -7,13 +7,18 @@ use url::{Position, Url};
 
 #[derive(Clone)]
 pub(crate) struct DocumentUrl {
-    base_url: ServoArc<Url>,
+    base_url: UrlExtraData,
 }
 
 impl DocumentUrl {
     /// Create a stylo `UrlExtraData` from the URL
     pub(crate) fn url_extra_data(&self) -> UrlExtraData {
-        UrlExtraData(ServoArc::clone(&self.base_url))
+        self.base_url.clone()
+    }
+
+    /// Borrow the URL as a stylo `UrlExtraData`
+    pub(crate) fn url_data(&self) -> &UrlExtraData {
+        &self.base_url
     }
 
     pub(crate) fn resolve_relative(&self, raw: &str) -> Option<url::Url> {
@@ -22,9 +27,9 @@ impl DocumentUrl {
         if cfg!(windows)
             && let Some(path) = windows_absolute_path_as_url_path(raw)
         {
-            return self.base_url.join(&path).ok();
+            return self.base_url.0.join(&path).ok();
         }
-        self.base_url.join(raw).ok()
+        self.base_url.0.join(raw).ok()
     }
 
     /// Returns `true` if `other` refers to the same document as this URL, i.e. it is
@@ -33,7 +38,7 @@ impl DocumentUrl {
     /// This is used to decide whether following a link should perform in-page fragment
     /// navigation (scrolling) rather than a full navigation.
     pub(crate) fn is_same_document(&self, other: &Url) -> bool {
-        let this: &Url = &self.base_url;
+        let this: &Url = &self.base_url.0;
         this[..Position::AfterQuery] == other[..Position::AfterQuery]
     }
 }
@@ -46,26 +51,27 @@ impl Default for DocumentUrl {
 impl FromStr for DocumentUrl {
     type Err = <Url as FromStr>::Err;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let base_url = ServoArc::new(Url::parse(s)?);
-        Ok(Self { base_url })
+        Ok(Self::from(Url::parse(s)?))
     }
 }
 impl From<Url> for DocumentUrl {
     fn from(base_url: Url) -> Self {
         Self {
-            base_url: ServoArc::new(base_url),
+            base_url: UrlExtraData::from(base_url),
         }
     }
 }
 impl From<ServoArc<Url>> for DocumentUrl {
     fn from(base_url: ServoArc<Url>) -> Self {
-        Self { base_url }
+        Self {
+            base_url: UrlExtraData(base_url),
+        }
     }
 }
 impl Deref for DocumentUrl {
     type Target = Url;
     fn deref(&self) -> &Self::Target {
-        &self.base_url
+        &self.base_url.0
     }
 }
 

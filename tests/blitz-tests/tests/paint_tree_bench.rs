@@ -25,8 +25,8 @@ fn make_doc(html: &str, incremental: bool) -> HtmlDocument {
         },
     );
     // Two frames: on `main` hoisted positions are one frame behind layout.
-    doc.resolve(0.0);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -184,15 +184,15 @@ fn bench_page(name: &'static str, html: &str) -> Row {
         } else {
             doc.set_hover_to(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0);
         }
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     });
 
     let mut doc = make_doc(html, false);
     let full_frame = time_median(30, || {
         doc.set_hover_to(hx2 + 1.0, hy2 + 1.0);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         doc.set_hover_to(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     }) / 2;
 
     Row {
@@ -230,7 +230,7 @@ fn resolve_phase_timings() {
     println!("nodes: {}", doc.tree().len());
     println!("--- non-incremental frames");
     for _ in 0..5 {
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     }
 
     let mut doc = make_doc(&html, true);
@@ -251,7 +251,7 @@ fn resolve_phase_timings() {
         } else {
             doc.set_hover_to(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0);
         }
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     }
 }
 
@@ -317,16 +317,16 @@ fn external_page_timings() {
         } else {
             doc.set_hover_to(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0);
         }
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     });
 
     println!("--- non-incremental frames");
     let mut doc = make_doc(&html, false);
     let full_frame = time_median(5, || {
         doc.set_hover_to(ax + 1.0, ay + 1.0);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         doc.set_hover_to(WIDTH as f32 - 1.0, HEIGHT as f32 - 1.0);
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
     }) / 2;
 
     println!(

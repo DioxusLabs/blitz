@@ -159,7 +159,12 @@ fn only_input_pointer_events_dispatch_a_mouse_event() {
         .synthetic_click_event_data(Default::default());
 
     let names_for = |doc: &mut blitz_dom::BaseDocument, source| {
-        let event = DomEvent::new(a, DomEventData::PointerMove(data.clone()), source);
+        let event = DomEvent::new(
+            a,
+            DomEventData::PointerMove(data.clone()),
+            source,
+            doc.frame_time(),
+        );
         assert_eq!(event.is_trusted(), source != EventDispatchSource::Script);
         doc.queue_event(event);
         let handler = RecordingHandler::default();

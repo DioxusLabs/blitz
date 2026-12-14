@@ -110,7 +110,7 @@ fn launch_internal(
     mut application: BlitzApplication<WindowRenderer>,
     net_provider: Arc<dyn NetProvider>,
 ) {
-    let doc = HtmlDocument::from_html(
+    let doc = HtmlDocument::from_markup(
         html,
         DocumentConfig {
             base_url: cfg.base_url,
@@ -133,7 +133,7 @@ fn launch_internal(
     application.add_window(window);
 
     // Run event loop
-    event_loop.run_app(application).unwrap()
+    event_loop.run_app(Box::new(application)).unwrap()
 }
 
 #[cfg(feature = "net")]

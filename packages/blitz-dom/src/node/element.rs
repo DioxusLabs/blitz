@@ -2,18 +2,17 @@ use blitz_traits::node_id::NodeId;
 use cssparser::Parser;
 use kurbo::{Affine, Rect as KurboRect};
 use linebender_resource_handle::Blob;
-use markup5ever::{LocalName, QualName, local_name, ns};
-use selectors::matching::{ElementSelectorFlags, QuirksMode};
-use std::cell::Cell;
+use markup5ever::{LocalName, QualName, local_name};
+use selectors::matching::QuirksMode;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use crate::stylo::PresentationalHints;
+use crate::stylo::author_parser_context;
 use style::Atom;
-use style::parser::ParserContext;
 use style::properties::{Importance, PropertyDeclaration, PropertyId, SourcePropertyDeclaration};
-use style::stylesheets::{DocumentStyleSheet, Origin, UrlExtraData};
+use style::stylesheets::{DocumentStyleSheet, UrlExtraData};
 use style::values::computed::Display as StyloDisplay;
 use style::{
     properties::{PropertyDeclarationBlock, parse_style_attribute},
@@ -22,18 +21,18 @@ use style::{
     stylesheets::CssRuleType,
 };
 use style_dom::ElementState;
-use style_traits::ParsingMode;
 use taffy::{Cache, prelude::Layout};
 use thin_vec::ThinVec;
 use url::Url;
 
+use super::AtomicSelectorFlags;
 use super::stylo_data::StyloData;
 #[cfg(feature = "svg")]
 use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
-use crate::Document;
 use crate::layout::table::TableContext;
 use crate::node::{TextBrush, TextInputData, TextLayout};
+use crate::{Document, ExpandedName, nsname};
 
 #[cfg(feature = "custom-widget")]
 use super::custom_widget::CustomWidgetData;
@@ -103,7 +102,7 @@ pub struct ElementData {
     // ---------------------------------------------------------------------
     /// Style data from stylo, plus a lock guard that allows access to it.
     pub stylo_element_data: StyloData,
-    pub selector_flags: Cell<ElementSelectorFlags>,
+    pub selector_flags: AtomicSelectorFlags,
     /// A clone of the document's shared style lock. Set when the owning
     /// [`Node`](super::Node) is constructed.
     pub guard: Option<SharedRwLock>,
@@ -221,7 +220,7 @@ pub struct DocumentData {
     /// Selector flags deposited here by `apply_selector_flags` when a
     /// `for_parent()` flag is applied while matching the root `<html>` element,
     /// whose parent node is the document.
-    pub selector_flags: Cell<ElementSelectorFlags>,
+    pub selector_flags: AtomicSelectorFlags,
     /// A clone of the document's shared style lock. Set when the owning
     /// [`Node`](super::Node) is constructed.
     pub guard: Option<SharedRwLock>,
@@ -259,7 +258,7 @@ impl DocumentData {
     pub fn new() -> Self {
         Self {
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: None,
             dirty_descendants: AtomicBool::new(true),
             damaged_descendants: AtomicBool::new(true),
@@ -334,7 +333,7 @@ impl Clone for ElementData {
             // Runtime state: reset to defaults.
             presentational_hints: OnceLock::new(),
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: self.guard.clone(),
             element_state: self.element_state,
             has_snapshot: false,
@@ -424,12 +423,12 @@ impl ElementData {
     pub fn new(name: QualName, attrs: Vec<Attribute>) -> Self {
         let id_attr_atom = attrs
             .iter()
-            .find(|attr| attr.name.ns == markup5ever::ns!() && &attr.name.local == "id")
+            .find(|attr| attr.name.expanded() == nsname!("id"))
             .map(|attr| attr.value.as_ref())
             .map(|value: &str| Atom::from(value));
         let classes = attrs
             .iter()
-            .find(|attr| attr.name.ns == markup5ever::ns!() && &attr.name.local == "class")
+            .find(|attr| attr.name.expanded() == nsname!("class"))
             .map(|attr| parse_classes(&attr.value))
             .unwrap_or_default();
 
@@ -449,7 +448,7 @@ impl ElementData {
             mask_images: ThinVec::new(),
 
             stylo_element_data: Default::default(),
-            selector_flags: Cell::new(ElementSelectorFlags::empty()),
+            selector_flags: AtomicSelectorFlags::default(),
             guard: None,
             element_state: ElementState::empty(),
             has_snapshot: false,
@@ -488,6 +487,7 @@ impl ElementData {
                 });
         }
 
+        data.flush_required_state();
         data.flush_open_state();
 
         data
@@ -534,13 +534,37 @@ impl ElementData {
     /// The `href` of an SVG element such as `<image>` or `<use>`. As in SVG 2,
     /// an unprefixed `href` takes precedence over `xlink:href`.
     pub fn svg_href(&self) -> Option<&str> {
-        let href = |namespace| {
+        let href = |name: ExpandedName<'_>| {
             self.attrs
                 .iter()
-                .find(|attr| attr.name.local == local_name!("href") && attr.name.ns == namespace)
+                .find(|attr| attr.name.expanded() == name)
                 .map(|attr| &*attr.value)
         };
-        href(ns!()).or_else(|| href(ns!(xlink)))
+        href(nsname!("href")).or_else(|| href(nsname!(xlink:"href")))
+    }
+
+    pub(crate) fn flush_required_state(&mut self) {
+        if !matches!(
+            self.name.expanded(),
+            nsname!(html:"input") | nsname!(html:"select") | nsname!(html:"textarea")
+        ) {
+            return;
+        }
+
+        let mut required = self.attrs.get(&crate::qual_name!("required")).is_some();
+        if required
+            && self.name.local == local_name!("input")
+            && let Some(ty) = self.attrs.get(&crate::qual_name!("type"))
+        {
+            required = ![
+                "hidden", "range", "color", "submit", "image", "reset", "button",
+            ]
+            .iter()
+            .any(|name| ty.value.eq_ignore_ascii_case(name));
+        }
+
+        self.element_state.set(ElementState::REQUIRED, required);
+        self.element_state.set(ElementState::OPTIONAL_, !required);
     }
 
     pub fn can_be_disabled(&self) -> bool {
@@ -738,9 +762,10 @@ impl ElementData {
     }
 
     pub fn flush_style_attribute(&mut self, guard: &SharedRwLock, url_extra_data: &UrlExtraData) {
-        let style = self.attrs.iter().find(|attr| {
-            attr.name.ns == markup5ever::ns!() && attr.name.local == local_name!("style")
-        });
+        let style = self
+            .attrs
+            .iter()
+            .find(|attr| attr.name.expanded() == nsname!("style"));
         self.style_attribute = style.map(|attr| {
             ServoArc::new(guard.wrap(parse_style_attribute(
                 &attr.value,
@@ -759,17 +784,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let mut context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let mut context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
 
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
@@ -826,17 +842,8 @@ impl ElementData {
         guard: &SharedRwLock,
         url_extra_data: UrlExtraData,
     ) -> bool {
-        let context = ParserContext::new(
-            Origin::Author,
-            &url_extra_data,
-            Some(CssRuleType::Style),
-            ParsingMode::DEFAULT,
-            QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
-            None,
-            None,
-            /* attr_taint = */ Default::default(),
-        );
+        let context =
+            author_parser_context(&url_extra_data, CssRuleType::Style, QuirksMode::NoQuirks);
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
             tracing::warn!(property = name, "Unsupported property");
@@ -894,22 +901,33 @@ impl ElementData {
 
     pub(crate) fn is_button_input(&self) -> bool {
         self.name.local == local_name!("input")
-            && matches!(
-                self.attr(local_name!("type")),
-                Some("button" | "submit" | "reset")
-            )
+            && (matches!(self.attr(local_name!("type")), Some("button" | "submit"))
+                || self.is_reset_button())
     }
 
     pub fn is_submit_button(&self) -> bool {
-        if self.name.local != local_name!("button") {
-            return false;
+        match self.name.local {
+            local_name!("button") => match self.attr(local_name!("type")) {
+                Some(ty) => ty == "submit",
+                None => {
+                    !self.has_attr(LocalName::from("command"))
+                        && !self.has_attr(LocalName::from("commandfor"))
+                }
+            },
+            local_name!("input") => self.attr(local_name!("type")).is_some_and(|ty| {
+                ty.eq_ignore_ascii_case("submit") || ty.eq_ignore_ascii_case("image")
+            }),
+            _ => false,
         }
-        let type_attr = self.attr(local_name!("type"));
-        let is_submit = type_attr == Some("submit");
-        let is_auto_submit = type_attr.is_none()
-            && self.attr(LocalName::from("command")).is_none()
-            && self.attr(LocalName::from("commandfor")).is_none();
-        is_submit || is_auto_submit
+    }
+
+    pub fn is_reset_button(&self) -> bool {
+        matches!(
+            self.name.local,
+            local_name!("button") | local_name!("input")
+        ) && self
+            .attr(local_name!("type"))
+            .is_some_and(|ty| ty.eq_ignore_ascii_case("reset"))
     }
 }
 

@@ -164,7 +164,7 @@ fn utf16_to_byte(text: &str, utf16_offset: usize) -> usize {
 fn selection_utf16_range(doc: &blitz_dom::BaseDocument, node_id: NodeId) -> Option<(usize, usize)> {
     let input = doc.get_node(node_id)?.element_data()?.text_input_data()?;
     let text = input.editor.raw_text();
-    let range = input.editor.raw_selection().text_range();
+    let range = input.editor.selection_range();
     Some((
         byte_to_utf16(text, range.start),
         byte_to_utf16(text, range.end),
@@ -179,7 +179,7 @@ fn set_selection_utf16_range(
     end: usize,
 ) {
     doc.with_text_input(node_id, |mut driver| {
-        let text = driver.editor.raw_text().to_string();
+        let text = driver.editor().raw_text().to_string();
         let start_byte = utf16_to_byte(&text, start);
         let end_byte = utf16_to_byte(&text, start.max(end));
         driver.select_byte_range(start_byte, end_byte);
@@ -195,7 +195,7 @@ pub(super) fn get_selection_start(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     // The text editor is created during layout construction
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     Ok(match selection_utf16_range(&doc, node_id) {
         Some((start, _)) => JsValue::from(start as u32),
         None => JsValue::null(),
@@ -211,7 +211,7 @@ pub(super) fn get_selection_end(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     // The text editor is created during layout construction
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     Ok(match selection_utf16_range(&doc, node_id) {
         Some((_, end)) => JsValue::from(end as u32),
         None => JsValue::null(),
@@ -231,7 +231,7 @@ pub(super) fn set_selection_start(
         .to_number(context)?
         .max(0.0) as usize;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     if let Some((_, end)) = selection_utf16_range(&doc, node_id) {
         set_selection_utf16_range(&mut doc, node_id, start, end.max(start));
     }
@@ -251,7 +251,7 @@ pub(super) fn set_selection_end(
         .to_number(context)?
         .max(0.0) as usize;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     if let Some((start, _)) = selection_utf16_range(&doc, node_id) {
         set_selection_utf16_range(&mut doc, node_id, start.min(end), end);
     }
@@ -276,7 +276,7 @@ pub(super) fn set_selection_range(
         .to_number(context)?
         .max(0.0) as usize;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     set_selection_utf16_range(&mut doc, node_id, start, end);
     Ok(JsValue::undefined())
 }

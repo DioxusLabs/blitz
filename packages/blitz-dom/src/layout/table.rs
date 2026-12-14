@@ -1,5 +1,5 @@
 use blitz_traits::node_id::NodeId;
-use std::{ops::Range, sync::Arc};
+use std::{range, sync::Arc};
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use stylo_taffy::CopyStyleGetters;
@@ -743,7 +743,13 @@ fn collect_table_cells(
         | DisplayInside::FlowRoot
         | DisplayInside::Flex
         | DisplayInside::Grid
-        | DisplayInside::GridLanes => {
+        | DisplayInside::GridLanes
+        | DisplayInside::Ruby
+        | DisplayInside::RubyBase
+        | DisplayInside::RubyBaseContainer
+        | DisplayInside::RubyText
+        | DisplayInside::RubyTextContainer
+        | DisplayInside::WebkitBox => {
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             // Probably a table caption: ignore
             // println!(
@@ -755,6 +761,10 @@ fn collect_table_cells(
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             //Ignore
         }
+        DisplayInside::Math => {
+            node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+            // Ignore unsupported MathML layout.
+        }
         DisplayInside::None => {
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             // Ignore
@@ -762,7 +772,7 @@ fn collect_table_cells(
     }
 }
 
-pub struct RangeIter(Range<usize>);
+pub struct RangeIter(range::RangeIter<usize>);
 
 impl Iterator for RangeIter {
     type Item = taffy::NodeId;
@@ -780,7 +790,7 @@ impl taffy::TraversePartialTree for TableTreeWrapper<'_, '_> {
 
     #[inline(always)]
     fn child_ids(&self, _node_id: taffy::NodeId) -> Self::ChildIter<'_> {
-        RangeIter(0..self.ctx.cells.len())
+        RangeIter(range::Range::from(0..self.ctx.cells.len()).into_iter())
     }
 
     #[inline(always)]
