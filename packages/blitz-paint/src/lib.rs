@@ -42,19 +42,19 @@ type CustomWidgetSceneMap = HashMap<(usize, NodeId), Scene>;
 /// The implementation of [`PaintScene`] is responsible for handling the commands that are pushed into it.
 /// Generally this will involve executing them to draw a rasterized image/texture. But in some cases it may choose to
 /// transform them to a vector format (e.g. SVG/PDF) or serialize them in raw form for later use.
-/// `zoom` is an optional visual zoom factor applied on top of the document's layout scale
+/// `visual_zoom` is an optional visual zoom factor applied on top of the document's layout scale
 /// (`doc.viewport().scale_f64()`). Pass `1.0` to paint at the layout scale without an extra
 /// transform, or another positive value to zoom without re-running layout.
 pub fn paint_scene(
     scene: &mut impl PaintScene,
     doc: &mut BaseDocument,
-    zoom: f64,
+    visual_zoom: f64,
     width: u32,
     height: u32,
     x_offset: u32,
     y_offset: u32,
 ) {
-    if zoom <= 0.0 || !zoom.is_finite() {
+    if visual_zoom <= 0.0 || !visual_zoom.is_finite() {
         return;
     }
 
@@ -69,7 +69,7 @@ pub fn paint_scene(
 
     let generator = BlitzDomPainter::new(
         doc,
-        zoom,
+        visual_zoom,
         width,
         height,
         x_offset as f64,

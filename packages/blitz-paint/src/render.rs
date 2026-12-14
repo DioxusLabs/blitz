@@ -119,7 +119,7 @@ pub struct BlitzDomPainter<'dom, 'a> {
     /// Input parameters (read only) for generating the Scene
     pub(crate) dom: &'dom BaseDocument,
     pub(crate) scale: f64,
-    pub(crate) zoom: f64,
+    pub(crate) visual_zoom: f64,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) initial_x: f64,
@@ -146,7 +146,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
     /// Create a new BlitzDomPainter for the given document
     pub fn new(
         dom: &'dom BaseDocument,
-        zoom: f64,
+        visual_zoom: f64,
         width: u32,
         height: u32,
         initial_x: f64,
@@ -183,7 +183,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         Self {
             dom,
             scale,
-            zoom,
+            visual_zoom,
             width,
             height,
             initial_x,
@@ -256,14 +256,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         // scrollports narrow this rectangle further for their descendants.
         let viewport_clip_rect = Rect::new(0.0, 0.0, self.width as f64, self.height as f64);
 
-        let root_transform = if self.zoom == 1.0 {
+        let root_transform = if self.visual_zoom == 1.0 {
             Affine::translate(Vec2 {
                 x: self.initial_x - (viewport_scroll.x * self.scale),
                 y: self.initial_y - (viewport_scroll.y * self.scale),
             })
         } else {
             Affine::translate(Vec2::new(self.initial_x, self.initial_y))
-                * Affine::scale(self.zoom)
+                * Affine::scale(self.visual_zoom)
                 * Affine::translate(Vec2 {
                     x: -(viewport_scroll.x * self.scale),
                     y: -(viewport_scroll.y * self.scale),
@@ -279,7 +279,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale * self.zoom,
+                    self.scale * self.visual_zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -297,7 +297,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     scene,
                     self.dom,
                     node_id,
-                    self.scale * self.zoom,
+                    self.scale * self.visual_zoom,
                     self.initial_x,
                     self.initial_y,
                 );
@@ -432,7 +432,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     TextPaintOptions {
                         scale: self.scale,
                         brush_override: Some(Color::BLACK),
-                        hint: self.zoom == 1.0,
+                        hint: self.visual_zoom == 1.0,
                     },
                     node.id,
                     &mut self.draw_text_context.borrow_mut(),
@@ -1081,7 +1081,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
-                    hint: self.zoom == 1.0,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1154,7 +1154,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
-                    hint: self.zoom == 1.0,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1214,7 +1214,7 @@ impl ElementCx<'_, '_> {
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
-                    hint: self.zoom == 1.0,
+                    hint: self.visual_zoom == 1.0,
                 },
                 self.node.id,
                 &mut draw_text_context,
@@ -1480,8 +1480,8 @@ impl ElementCx<'_, '_> {
     fn draw_sub_document(&self, scene: &mut impl PaintScene) {
         if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
             let content_box = self.frame.content_box();
-            let width = (content_box.width() * self.zoom) as u32;
-            let height = (content_box.height() * self.zoom) as u32;
+            let width = (content_box.width() * self.visual_zoom) as u32;
+            let height = (content_box.height() * self.visual_zoom) as u32;
 
             // TODO: Support arbitrary transforms of subdocuments
             let origin = self.transform * content_box.origin();
@@ -1490,7 +1490,7 @@ impl ElementCx<'_, '_> {
 
             let painter = BlitzDomPainter::new(
                 &sub_doc,
-                self.zoom,
+                self.visual_zoom,
                 width,
                 height,
                 initial_x,

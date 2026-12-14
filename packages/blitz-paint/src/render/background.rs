@@ -419,14 +419,14 @@ impl ElementCx<'_, '_> {
         let viewport_rect = Rect::new(
             0.0,
             0.0,
-            self.context.width as f64 / self.context.zoom,
-            self.context.height as f64 / self.context.zoom,
+            self.context.width as f64 / self.context.visual_zoom,
+            self.context.height as f64 / self.context.visual_zoom,
         );
-        let transform = if self.context.zoom == 1.0 {
+        let transform = if self.context.visual_zoom == 1.0 {
             Affine::translate((self.context.initial_x, self.context.initial_y))
         } else {
             Affine::translate((self.context.initial_x, self.context.initial_y))
-                * Affine::scale(self.context.zoom)
+                * Affine::scale(self.context.visual_zoom)
         };
         (viewport_rect, transform)
     }
