@@ -371,7 +371,6 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.update_wakeup_deadline();
         let mut inner = self.doc.inner_mut();
         let (width, height) = inner.viewport().window_size;
-        let scale = inner.viewport().scale_f64();
         let insets = self.safe_area_insets;
 
         #[cfg(feature = "custom-widget")]
@@ -387,7 +386,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             paint_scene(
                 scene,
                 &mut inner,
-                scale,
+                1.0,
                 width,
                 height,
                 insets.left,
@@ -455,7 +454,6 @@ impl<Rend: WindowRenderer> View<Rend> {
         }
 
         let (width, height) = inner.viewport().window_size;
-        let scale = inner.viewport().scale_f64();
         let is_animating = inner.is_animating();
         let is_blocked = inner.has_pending_critical_resources();
         let insets = self.safe_area_insets;
@@ -473,7 +471,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 paint_scene(
                     scene,
                     &mut inner,
-                    scale,
+                    1.0,
                     width,
                     height,
                     insets.left,
