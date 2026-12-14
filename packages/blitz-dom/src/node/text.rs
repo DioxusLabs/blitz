@@ -1,23 +1,35 @@
 use blitz_traits::{
-    events::{BlitzImeEvent, BlitzKeyEvent},
-    shell::ShellProvider,
+    SmolStr,
+    events::{
+        BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
+        BlitzSelectionDirection,
+    },
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
+use parley_web::TextEditor;
+use std::range::Range;
 
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
 
 pub enum GeneratedTextInputEvent {
+    BeforeInput(BlitzBeforeInputEvent),
     Input,
     Select,
     PreEditChange,
     Submit,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct TextSelectionEndpoints {
+    anchor: usize,
+    focus: usize,
+}
+
 pub struct TextInputData {
-    /// A parley TextEditor instance
-    pub editor: Box<parley::PlainEditor<TextBrush>>,
+    /// The editor holding the input's value, selection and text layout
+    pub editor: Box<TextEditor<TextBrush>>,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -42,7 +54,7 @@ impl Clone for TextInputData {
 
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(parley::PlainEditor::new(16.0));
+        let editor = Box::new(TextEditor::new(16.0));
         Self {
             editor,
             wrap_width: None,
@@ -50,6 +62,37 @@ impl TextInputData {
             scroll_offset: 0.0,
             content_box_subpixel_offset: taffy::Point::ZERO,
         }
+    }
+
+    pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
+        TextSelectionEndpoints {
+            anchor: self.editor.selection_anchor(),
+            focus: self.editor.selection_focus(),
+        }
+    }
+
+    pub(crate) fn selection_change(
+        &self,
+        previous: TextSelectionEndpoints,
+    ) -> Option<BlitzSelectEvent> {
+        let current = self.selection_endpoints();
+        let TextSelectionEndpoints { anchor, focus } = current;
+        if anchor == focus || current == previous {
+            return None;
+        }
+        let (start, end, direction) = if anchor < focus {
+            (anchor, focus, BlitzSelectionDirection::Forward)
+        } else {
+            (focus, anchor, BlitzSelectionDirection::Backward)
+        };
+        let text = self.editor.raw_text();
+        let start_utf16 = text[..start].encode_utf16().count();
+        let end_utf16 = start_utf16 + text[start..end].encode_utf16().count();
+        Some(BlitzSelectEvent {
+            utf8_range: Range::from(start..end),
+            utf16_range: Range::from(start_utf16..end_utf16),
+            direction,
+        })
     }
 
     pub(crate) fn set_scale(&mut self, scale: f32) {
@@ -63,7 +106,7 @@ impl TextInputData {
     pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
         self.wrap_width = width;
         self.editor
-            .set_width(width.map(|width| width * self.editor.get_scale()));
+            .set_width(width.map(|width| width * self.editor.scale()));
     }
 
     /// Returns the CSS-pixel offset that centers a single line in the content box.
@@ -85,7 +128,7 @@ impl TextInputData {
         click_count: u16,
         shift: bool,
     ) {
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
         let (x, y) = (point.x * scale, point.y * scale);
         let mut driver = self.editor.driver(font_ctx, layout_ctx);
         match click_count {
@@ -103,7 +146,7 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         point: taffy::Point<f32>,
     ) {
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
         self.editor
             .driver(font_ctx, layout_ctx)
             .extend_selection_to_point(point.x * scale, point.y * scale);
@@ -115,9 +158,13 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
+        // As the HTML standard has it for a value set by script: when it changes, the caret moves
+        // to the end of the new value, and nothing stays selected.
         if self.editor.text() != text {
             self.editor.set_text(text);
-            self.editor.driver(font_ctx, layout_ctx).refresh_layout();
+            let mut driver = self.editor.driver(font_ctx, layout_ctx);
+            driver.refresh_layout();
+            driver.move_to_text_end();
         }
     }
 
@@ -147,7 +194,7 @@ impl TextInputData {
             return;
         };
         // Convert the caret from device pixels to CSS pixels to match the text size.
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
 
         // The caret geometry relative to the start of the text content.
         let Some(caret) = self.editor.cursor_geometry(1.5) else {
@@ -231,36 +278,111 @@ impl TextInputData {
         delta - consumed
     }
 
-    /// Apply the default action of a `keypress` event: insert the character the key produces
-    pub(crate) fn apply_keypress_event(
+    pub(crate) fn before_input_event(
+        &self,
+        input_type: BlitzInputType,
+        data: Option<SmolStr>,
+        is_composing: bool,
+    ) -> BlitzBeforeInputEvent {
+        BlitzBeforeInputEvent {
+            input_type,
+            data,
+            is_composing,
+        }
+    }
+
+    /// Apply the default action of a `beforeinput` event to the editor.
+    pub(crate) fn apply_before_input_event(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
-        event: BlitzKeyEvent,
+        event: &BlitzBeforeInputEvent,
     ) -> Option<GeneratedTextInputEvent> {
         let mut driver = self.editor.driver(font_ctx, layout_ctx);
-        match event.key {
-            Key::Named(NamedKey::Enter) if self.is_multiline => {
-                driver.insert_or_replace_selection("\n")
+        match event.input_type {
+            BlitzInputType::InsertText
+            | BlitzInputType::InsertFromPaste
+            | BlitzInputType::InsertCompositionText => {
+                let text = event.data.as_deref()?;
+                driver.clear_compose();
+                driver.insert_or_replace_selection(text);
             }
-            Key::Character(c) if c == "\n" && self.is_multiline => {
-                driver.insert_or_replace_selection("\n")
+            BlitzInputType::InsertLineBreak | BlitzInputType::InsertParagraph => {
+                driver.insert_or_replace_selection("\n");
             }
-            Key::Named(NamedKey::Enter) => return Some(GeneratedTextInputEvent::Submit),
-            Key::Character(c) if c == "\n" => return Some(GeneratedTextInputEvent::Submit),
-            Key::Character(c) => driver.insert_or_replace_selection(&c),
-            _ => return None,
+            BlitzInputType::DeleteContentBackward => {
+                driver.backdelete();
+            }
+            BlitzInputType::DeleteContentForward => {
+                driver.delete();
+            }
+            BlitzInputType::DeleteWordBackward => {
+                driver.backdelete_word();
+            }
+            BlitzInputType::DeleteWordForward => {
+                driver.delete_word();
+            }
+            BlitzInputType::DeleteSoftLineBackward => {
+                if driver.editor().selection_is_collapsed() {
+                    driver.select_to_line_start();
+                }
+                driver.delete_selection();
+            }
+            BlitzInputType::DeleteSoftLineForward => {
+                if driver.editor().selection_is_collapsed() {
+                    driver.select_to_line_end();
+                }
+                driver.delete_selection();
+            }
+            BlitzInputType::DeleteHardLineBackward => {
+                if driver.editor().selection_is_collapsed() {
+                    driver.select_to_hard_line_start();
+                }
+                driver.delete_selection();
+            }
+            BlitzInputType::DeleteHardLineForward => {
+                if driver.editor().selection_is_collapsed() {
+                    driver.select_to_hard_line_end();
+                }
+                driver.delete_selection();
+            }
+            BlitzInputType::DeleteByCut => {
+                driver.editor().selected_text()?;
+                driver.delete_selection();
+            }
         }
         Some(GeneratedTextInputEvent::Input)
     }
 
+    /// Apply the default action of a `keypress` event: queue `beforeinput` for the character
+    /// the key produces, or submit on Enter in a single-line input.
+    pub(crate) fn apply_keypress_event(
+        &self,
+        event: BlitzKeyEvent,
+    ) -> Option<GeneratedTextInputEvent> {
+        let before_input = match event.key {
+            Key::Named(NamedKey::Enter) if self.is_multiline => {
+                self.before_input_event(BlitzInputType::InsertLineBreak, None, false)
+            }
+            Key::Character(c) if c == "\n" && self.is_multiline => {
+                self.before_input_event(BlitzInputType::InsertLineBreak, None, false)
+            }
+            Key::Named(NamedKey::Enter) => return Some(GeneratedTextInputEvent::Submit),
+            Key::Character(c) if c == "\n" => return Some(GeneratedTextInputEvent::Submit),
+            Key::Character(c) => {
+                self.before_input_event(BlitzInputType::InsertText, Some(SmolStr::from(c)), false)
+            }
+            _ => return None,
+        };
+        Some(GeneratedTextInputEvent::BeforeInput(before_input))
+    }
+
     /// Apply the default action of a `keydown` event that does not generate a `keypress`
-    /// event: navigation, deletion and clipboard shortcuts
+    /// event: navigation and deletion
     pub(crate) fn apply_keydown_event(
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
-        shell_provider: &dyn ShellProvider,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
         // Do nothing if it is a keyup event
@@ -272,34 +394,9 @@ impl TextInputData {
         let shift = mods.contains(Modifiers::SHIFT);
         let action_mod = mods.contains(ACTION_MOD);
 
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
         match event.key {
-            Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
-                match c.to_lowercase().as_str() {
-                    // Copying leaves the value as it was: no `input` event.
-                    "c" => {
-                        if let Some(text) = driver.editor.selected_text() {
-                            let _ = shell_provider.set_clipboard_text(text.to_owned());
-                        }
-                        return None;
-                    }
-                    // A cut is an edit only when it removed something.
-                    "x" => {
-                        let text = driver.editor.selected_text()?;
-                        let _ = shell_provider.set_clipboard_text(text.to_owned());
-                        driver.delete_selection()
-                    }
-                    "v" => {
-                        let _ = shell_provider.request_clipboard_text();
-                        return None;
-                    }
-                    _ => unreachable!(),
-                }
-
-                return Some(GeneratedTextInputEvent::Input);
-            }
             Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
                     driver.collapse_selection()
                 } else {
@@ -308,6 +405,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowLeft) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
                         driver.select_word_left()
@@ -322,6 +420,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowRight) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
                         driver.select_word_right()
@@ -336,6 +435,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowUp) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
                     driver.select_up()
                 } else {
@@ -344,6 +444,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::ArrowDown) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if shift {
                     driver.select_down()
                 } else {
@@ -352,6 +453,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Home) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
                         driver.select_to_text_start()
@@ -366,6 +468,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::End) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
                         driver.select_to_text_end()
@@ -380,23 +483,27 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Delete) => {
-                if action_mod {
-                    driver.delete_word()
+                let input_type = if action_mod {
+                    BlitzInputType::DeleteWordForward
                 } else {
-                    driver.delete()
-                }
-                return Some(GeneratedTextInputEvent::Input);
+                    BlitzInputType::DeleteContentForward
+                };
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(input_type, None, false),
+                ));
             }
 
             // On macOS this is handled by the apple standard keybindings
             #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::Backspace) => {
-                if action_mod {
-                    driver.backdelete_word()
+                let input_type = if action_mod {
+                    BlitzInputType::DeleteWordBackward
                 } else {
-                    driver.backdelete()
-                }
-                return Some(GeneratedTextInputEvent::Input);
+                    BlitzInputType::DeleteContentBackward
+                };
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(input_type, None, false),
+                ));
             }
 
             _ => {}
@@ -409,123 +516,132 @@ impl TextInputData {
         &mut self,
         font_ctx: &mut FontContext,
         layout_ctx: &mut LayoutContext<TextBrush>,
-        shell_provider: &dyn ShellProvider,
         command: &str,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
-        let is_multiline = self.is_multiline;
-
         match command {
             // Inserting Content
 
             // Inserts a backtab character.
-            "insertBacktab:" => {}
+            "insertBacktab:" => return None,
             // Inserts a container break, such as a new page break.
-            "insertContainerBreak:" => {}
+            "insertContainerBreak:" => return None,
             // Inserts a double quotation mark without substituting a curly quotation mark.
             "insertDoubleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("\"");
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(
+                        BlitzInputType::InsertText,
+                        Some(SmolStr::new_static("\"")),
+                        false,
+                    ),
+                ));
             }
             // Inserts a line break character.
             "insertLineBreak:" => {
-                driver.insert_or_replace_selection("\n");
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::InsertLineBreak, None, false),
+                ));
             }
             // Inserts a newline character.
             "insertNewline:" => {
-                if is_multiline {
-                    driver.insert_or_replace_selection("\n");
-                    return Some(GeneratedTextInputEvent::Input);
+                if self.is_multiline {
+                    return Some(GeneratedTextInputEvent::BeforeInput(
+                        self.before_input_event(BlitzInputType::InsertLineBreak, None, false),
+                    ));
                 } else {
                     return Some(GeneratedTextInputEvent::Submit);
                 }
             }
             // Inserts a newline character without invoking the field editor’s normal handling to end editing.
             "insertNewlineIgnoringFieldEditor:" => {
-                driver.insert_or_replace_selection("\n");
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::InsertLineBreak, None, false),
+                ));
             }
             // Inserts a paragraph separator.
             "insertParagraphSeparator:" => {
-                driver.insert_or_replace_selection("\n");
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::InsertParagraph, None, false),
+                ));
             }
             "insertSingleQuoteIgnoringSubstitution:" => {
-                driver.insert_or_replace_selection("'");
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(
+                        BlitzInputType::InsertText,
+                        Some(SmolStr::new_static("'")),
+                        false,
+                    ),
+                ));
             }
             // Inserts a tab character.
             "insertTab:" | "insertTabIgnoringFieldEditor:" => {
                 // Ignore for now seeing as parley has poor support for laying out tabs
+                return None;
             }
             // Inserts the text you specify.
-            "insertText:" => {}
+            "insertText:" => return None,
 
             // Deleting Content
 
             // Deletes content moving backward from the current insertion point.
             // TODO: handle deleteBackwardByDecomposingPreviousCharacter separately
             "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => {
-                driver.backdelete();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteContentBackward, None, false),
+                ));
             }
             "deleteForward:" => {
-                driver.delete();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteContentForward, None, false),
+                ));
             }
             // Deletes content from the insertion point to the beginning of the current line.
             "deleteToBeginningOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_start();
-                }
-                driver.delete_selection();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteSoftLineBackward, None, false),
+                ));
             }
-            // Deletes content from the insertion point to the beginning of the current paragraph.
+            // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_line_end();
-                }
-                driver.delete_selection();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteSoftLineForward, None, false),
+                ));
             }
             "deleteToBeginningOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_start();
-                }
-                driver.delete_selection();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteHardLineBackward, None, false),
+                ));
             }
-
-            // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
-                    driver.select_to_hard_line_end();
-                }
-                driver.delete_selection();
-                return Some(GeneratedTextInputEvent::Input);
-            }
-            // Deletes content from the insertion point to the end of the current paragraph.
-            "deleteWordBackward:" => {
-                driver.backdelete_word();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteHardLineForward, None, false),
+                ));
             }
             // Deletes the word preceding the current insertion point.
+            "deleteWordBackward:" => {
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteWordBackward, None, false),
+                ));
+            }
+            // Deletes the word following the current insertion point.
             "deleteWordForward:" => {
-                driver.delete_word();
-                return Some(GeneratedTextInputEvent::Input);
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteWordForward, None, false),
+                ));
             }
             // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
             "yank:" => {
-                if let Some(text) = driver.editor.selected_text() {
-                    let _ = shell_provider.set_clipboard_text(text.to_owned());
-                    driver.delete_selection();
-                    return Some(GeneratedTextInputEvent::Input);
-                }
+                self.editor.selected_text()?;
+                return Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(BlitzInputType::DeleteByCut, None, false),
+                ));
             }
+            _ => {}
+        }
 
+        let editor = &mut self.editor;
+        let mut driver = editor.driver(font_ctx, layout_ctx);
+
+        match command {
             // Moving the Insertion Pointer
 
             // Moves the insertion pointer backward in the current content.
@@ -802,24 +918,28 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzImeEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        let editor = &mut self.editor;
-        let mut driver = editor.driver(font_ctx, layout_ctx);
-
         match event {
             BlitzImeEvent::Enabled => {
                 // Do nothing
                 None
             }
             BlitzImeEvent::Disabled => {
-                driver.clear_compose();
+                self.editor.driver(font_ctx, layout_ctx).clear_compose();
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
             BlitzImeEvent::Commit(text) => {
-                driver.clear_compose();
-                driver.insert_or_replace_selection(&text);
-                Some(GeneratedTextInputEvent::Input)
+                let is_composing = self.editor.is_composing();
+                let input_type = if is_composing {
+                    BlitzInputType::InsertCompositionText
+                } else {
+                    BlitzInputType::InsertText
+                };
+                Some(GeneratedTextInputEvent::BeforeInput(
+                    self.before_input_event(input_type, Some(SmolStr::from(text)), is_composing),
+                ))
             }
             BlitzImeEvent::Preedit(text, cursor) => {
+                let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if text.is_empty() {
                     driver.clear_compose();
                 } else {
@@ -844,6 +964,42 @@ impl TextInputData {
 mod tests {
     use super::*;
 
+    fn apply_ime_and_before_input(
+        input: &mut TextInputData,
+        font_ctx: &mut FontContext,
+        layout_ctx: &mut LayoutContext<TextBrush>,
+        event: BlitzImeEvent,
+    ) {
+        if let Some(GeneratedTextInputEvent::BeforeInput(before_input)) =
+            input.apply_ime_event(font_ctx, layout_ctx, event)
+        {
+            input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
+        }
+    }
+
+    #[test]
+    fn a_new_value_puts_the_caret_at_its_end() {
+        let mut input = TextInputData::new(true);
+        let mut font_ctx = FontContext::new();
+        let mut layout_ctx = LayoutContext::new();
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @wo");
+        // The person put the caret back before the @.
+        input
+            .editor
+            .driver(&mut font_ctx, &mut layout_ctx)
+            .select_byte_range(6, 6);
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
+        assert!(input.editor.selection_is_collapsed());
+        assert_eq!(input.editor.selection_focus(), "Hello @world ".len());
+        // The same value leaves the caret where it is.
+        input
+            .editor
+            .driver(&mut font_ctx, &mut layout_ctx)
+            .select_byte_range(6, 6);
+        input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
+        assert_eq!(input.editor.selection_focus(), 6);
+    }
+
     #[test]
     fn ime_commit_replaces_preedit() {
         for committed in ["完成", ""] {
@@ -851,18 +1007,25 @@ mod tests {
                 let mut input = TextInputData::new(false);
                 let mut font_ctx = FontContext::new();
                 let mut layout_ctx = LayoutContext::new();
-                input.apply_ime_event(
+                apply_ime_and_before_input(
+                    &mut input,
                     &mut font_ctx,
                     &mut layout_ctx,
                     BlitzImeEvent::Preedit("仮".into(), cursor),
                 );
-                input.apply_ime_event(
+                apply_ime_and_before_input(
+                    &mut input,
                     &mut font_ctx,
                     &mut layout_ctx,
                     BlitzImeEvent::Commit(committed.into()),
                 );
                 assert_eq!(input.editor.text(), committed);
-                input.apply_ime_event(&mut font_ctx, &mut layout_ctx, BlitzImeEvent::Disabled);
+                apply_ime_and_before_input(
+                    &mut input,
+                    &mut font_ctx,
+                    &mut layout_ctx,
+                    BlitzImeEvent::Disabled,
+                );
                 assert_eq!(input.editor.text(), committed);
             }
         }
@@ -871,7 +1034,8 @@ mod tests {
     #[test]
     fn ime_commit_without_preedit() {
         let mut input = TextInputData::new(false);
-        input.apply_ime_event(
+        apply_ime_and_before_input(
+            &mut input,
             &mut FontContext::new(),
             &mut LayoutContext::new(),
             BlitzImeEvent::Commit("text".into()),

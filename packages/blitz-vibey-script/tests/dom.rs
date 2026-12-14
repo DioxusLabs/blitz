@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use blitz_dom::{Document, DocumentConfig};
-use blitz_traits::events::{DomEvent, EventDispatchSource};
+use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
 use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
@@ -487,6 +487,41 @@ fn checkbox_click_fires_input_and_change_events() {
     };
     doc.dispatch_dom_event(click_event);
     assert_eq!(text_of_selector(&doc, "#out"), "input:true,change:true");
+}
+
+#[test]
+fn text_control_select_fires_onselect_and_bubbles_to_event_listener() {
+    let mut doc = doc_from_html(
+        r#"
+        <div id="parent"><textarea id="field">a💜b</textarea></div>
+        <script>
+            const field = document.getElementById("field");
+            __blitz_send_message(String(field.onselect === null));
+            field.onselect = event => {
+                event.preventDefault();
+                __blitz_send_message(String(event.type === "select" && !event.defaultPrevented));
+            };
+            document.getElementById("parent").addEventListener("select", event => {
+                __blitz_send_message(`${event.target.id}:${event.bubbles}:${event.cancelable}:${event.isTrusted}`);
+            });
+        </script>
+        "#,
+    );
+    {
+        let mut base = doc.inner_mut();
+        base.resolve_at_time_origin();
+        let field = base.query_selector("#field").unwrap().unwrap();
+        base.set_focus_to(field);
+    }
+    doc.handle_ui_event(UiEvent::new(
+        UiEventData::AppleStandardKeybinding("selectAll:".into()),
+        doc.clock_now(),
+    ));
+    assert!(doc.take_js_errors().is_empty());
+    assert_eq!(
+        doc.take_messages(),
+        ["true", "true", "field:true:false:true"]
+    );
 }
 
 #[test]
@@ -1199,4 +1234,132 @@ fn submit_event_cancelable_in_js() {
         "submit|true|true|true|true|true"
     );
     assert!(nav.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent, UiEventData};
+    use keyboard_types::{Code, Key, Location, Modifiers};
+
+    let mut doc = ScriptDocument::from_html(
+        r#"
+        <html><body>
+            <input id="inp" autofocus value="a">
+            <div id="log"></div>
+            <script>
+                const inp = document.getElementById("inp");
+                const log = document.getElementById("log");
+                const entries = [];
+                inp.focus();
+                inp.addEventListener("beforeinput", (e) => {
+                    entries.push([
+                        e instanceof InputEvent,
+                        e.type,
+                        e.inputType,
+                        e.data,
+                        e.isComposing,
+                        e.cancelable,
+                        e.dataTransfer === null,
+                        Array.isArray(e.getTargetRanges()),
+                    ].join(","));
+                    if (e.data === "x") {
+                        e.preventDefault();
+                    }
+                    log.textContent = entries.join("|");
+                });
+                inp.addEventListener("input", () => {
+                    entries.push("input:" + inp.value);
+                    log.textContent = entries.join("|");
+                });
+            </script>
+        </body></html>
+        "#,
+        DocumentConfig::default(),
+    );
+    doc.execute_scripts();
+    doc.inner_mut().resolve_frame(Default::default());
+    let inp_id = doc.inner().query_selector("#inp").unwrap().unwrap();
+    doc.inner_mut().set_focus_to(inp_id);
+
+    let key_down = |ch: &str| {
+        UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+            key: Key::Character(ch.into()),
+            code: Code::Unidentified,
+            modifiers: Modifiers::empty(),
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: Some(ch.into()),
+        }))
+    };
+
+    doc.handle_ui_event(key_down("x"));
+    doc.handle_ui_event(key_down("b"));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true,beforeinput,insertText,x,false,true,true,true|true,beforeinput,insertText,b,false,true,true,true|input:ba"
+    );
+}
+
+#[test]
+fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
+    use blitz_traits::events::{BlitzKeyEvent, KeyState};
+    use keyboard_types::{Code, Key, Location};
+
+    let mut doc = doc_from_html(
+        r#"<html><body>
+            <button id="target">Button</button>
+            <div id="log"></div>
+            <script>
+                const button = document.getElementById("target");
+                button.addEventListener("copy", (event) => {
+                    event.clipboardData.setData("text/plain", "copied");
+                });
+                for (const name of ["copy", "paste"]) {
+                    document.body.addEventListener(name, (event) => {
+                        const data = event.clipboardData;
+                        if (name === "paste") data.setData("text/plain", "ignored");
+                        event.preventDefault();
+                        document.getElementById("log").textContent += [
+                            event instanceof ClipboardEvent,
+                            data instanceof DataTransfer,
+                            event.target === button,
+                            event.bubbles,
+                            event.cancelable,
+                            event.defaultPrevented,
+                            data.getData("text/plain"),
+                            data.getData("text/html") === "",
+                            data.types.join(","),
+                        ].join("|") + ";";
+                    });
+                }
+            </script>
+        </body></html>"#,
+    );
+    doc.inner_mut().resolve_frame(Default::default());
+    let target = doc.inner().query_selector("#target").unwrap().unwrap();
+    assert!(doc.inner_mut().set_focus_to(target));
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+        key: Key::Character("c".into()),
+        code: Code::KeyC,
+        modifiers,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        text: None,
+    })));
+    doc.handle_ui_event(UiEvent::untimed(UiEventData::Paste("pasted".into())));
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        "true|true|true|true|true|true|copied|true|text/plain;true|true|true|true|true|true|pasted|true|text/plain;"
+    );
 }

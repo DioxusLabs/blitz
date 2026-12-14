@@ -11,7 +11,7 @@ use blitz_traits::events::{
 };
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::handle_ime_event;
-use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
+use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{
     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
@@ -102,7 +102,9 @@ fn map_dom_event_to_ui_event(
         DomEventData::AuxClick(_) => None,
         DomEventData::ContextMenu(_) => None,
         DomEventData::DoubleClick(_) => None,
-        DomEventData::Input(_) | DomEventData::Change(_) => None,
+        DomEventData::BeforeInput(_) => None,
+        DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
+        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -114,12 +116,12 @@ fn map_dom_event_to_ui_event(
         DomEventData::TransitionStart(_) => None,
         DomEventData::TransitionEnd(_) => None,
         DomEventData::TransitionCancel(_) => None,
-        DomEventData::Resize(_) => None,
+        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
         DomEventData::FocusOut(_) => None,
-        DomEventData::Submit(_) => None,
+        DomEventData::Submit(_) | DomEventData::Reset(_) => None,
 
         // `dragenter` will be recreated by the sub-document's event driver from
         // `DragOver` events
@@ -173,6 +175,12 @@ pub(crate) fn handle_dom_event(
                 let drop_effect = data_transfer.allowed_drop_effect();
                 data_transfer.set_drop_effect(drop_effect);
             }
+            DomEventData::Copy(_) | DomEventData::Cut(_) => {
+                doc.handle_clipboard_event(event, true);
+            }
+            DomEventData::BeforeInput(data) if event.is_trusted() => {
+                handle_before_input_event(doc, event.target, data, event.timestamp, true);
+            }
             _ => {}
         }
         return;
@@ -187,6 +195,7 @@ pub(crate) fn handle_dom_event(
     let may_move_text_input_caret = match &event.data {
         DomEventData::KeyDown(_)
         | DomEventData::KeyPress(_)
+        | DomEventData::BeforeInput(_)
         | DomEventData::AppleStandardKeybinding(_)
         | DomEventData::Ime(_)
         | DomEventData::Click(_) => true,
@@ -314,7 +323,15 @@ pub(crate) fn handle_dom_event(
         DomEventData::Ime(event) => {
             handle_ime_event(doc, event.clone(), timestamp);
         }
-        DomEventData::Input(_) | DomEventData::Change(_) => {
+        DomEventData::BeforeInput(before_input) => {
+            if event.is_trusted() {
+                handle_before_input_event(doc, target_node_id, before_input, timestamp, false);
+            }
+        }
+        DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => {
+            doc.handle_clipboard_event(event, false);
+        }
+        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {
@@ -365,7 +382,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
             // Handled elsewhere
         }
-        DomEventData::Resize(_) => {
+        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => {
             // Do nothing (no default action)
         }
         DomEventData::AnimationStart(_)
@@ -395,6 +412,9 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::Submit(data) => {
             doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
+        }
+        DomEventData::Reset(_) => {
+            doc.reset_form(target_node_id);
         }
         DomEventData::DragEnter(_) => {
             // Do nothing (no default action)

@@ -19,14 +19,15 @@ use crate::url::DocumentUrl;
 use crate::util::ImageType;
 use crate::{
     DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData, EventDriver,
-    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData,
+    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData, nsname,
 };
 use bitflags::bitflags;
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
-    BlitzFocusEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent, DomEvent, DomEventData,
-    HitResult, MouseEventButtons, PointerCoords, UiEvent,
+    BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
+    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
@@ -36,8 +37,8 @@ use blitz_traits::time::Timestamp;
 use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
-use parley::{FontContext, PlainEditorDriver};
-use parley_web::InlineBuilderScratch;
+use parley::FontContext;
+use parley_web::{InlineBuilderScratch, TextEditorDriver};
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
@@ -60,7 +61,7 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::selector_parser::ServoElementSnapshot;
+use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
 use style::values::GenericAtomIdent;
 use style::values::computed::UserSelect;
@@ -270,6 +271,7 @@ pub struct BaseDocument {
     pub(crate) devtool_settings: DevtoolSettings,
     // Viewport details such as the dimensions, HiDPI scale, and zoom factor,
     pub(crate) viewport: Viewport,
+    viewport_initialized: bool,
     /// CSS media type used to evaluate `@media` rules.
     pub(crate) media_type: MediaType,
     /// Changes to the stylist [`Device`] that have been requested since the
@@ -345,6 +347,9 @@ pub struct BaseDocument {
     pub(crate) pointer_captures: SmallVec<[(BlitzPointerId, NodeId); 2]>,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
+    /// The last committed value of the currently focused text input (if any), used to
+    /// decide whether to dispatch a `change` event on Enter or blur.
+    pub(crate) focused_input_committed_value: Option<String>,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
@@ -556,6 +561,7 @@ impl BaseDocument {
             animations: DocumentAnimationSet::default(),
             snapshots,
             nodes_to_id,
+            viewport_initialized: viewport.window_size != (0, 0),
             viewport,
             media_type,
             pending_device_changes: DeviceChanges::empty(),
@@ -583,6 +589,7 @@ impl BaseDocument {
             hover_node_is_text: false,
             last_client_pointer_position: None,
             focus_node_id: None,
+            focused_input_committed_value: None,
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
@@ -877,10 +884,10 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll` or `resize` event replaces an event of the same kind for the same target
-    /// at the back of the queue, so several of them queued before the queue is drained
-    /// dispatch one event with the latest data. Only the back of the queue is considered,
-    /// which keeps these events in order relative to other events.
+    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// kind for the same target at the back of the queue, so several of them queued before
+    /// the queue is drained dispatch one event with the latest data. Only the back of the
+    /// queue is considered, which keeps these events in order relative to other events.
     pub fn queue_event(&mut self, event: DomEvent) {
         self.pending_events.push(event);
     }
@@ -1316,6 +1323,7 @@ impl BaseDocument {
                 }
             }
             self.focus_node_id = None;
+            self.focused_input_committed_value = None;
         }
         if self.mousedown_node_id == Some(node_id) {
             self.mousedown_node_id = None;
@@ -1641,9 +1649,10 @@ impl BaseDocument {
 
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
         if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
-            element.attrs.iter().find(|attr| {
-                attr.name.ns == markup5ever::ns!() && attr.name.local == local_name!("media")
-            })
+            element
+                .attrs
+                .iter()
+                .find(|attr| attr.name.expanded() == nsname!("media"))
         }) {
             self.set_stylesheet_media(&stylesheet, &media.value);
         }
@@ -1964,9 +1973,11 @@ impl BaseDocument {
             if needs_attrs {
                 snapshot.attrs = attrs;
                 snapshot.changed_attrs = changed_attrs;
-                snapshot.class_changed = true;
-                snapshot.id_changed = true;
-                snapshot.other_attributes_changed = true;
+                snapshot.flags.insert(
+                    SnapshotFlags::CLASS_CHANGED
+                        | SnapshotFlags::ID_CHANGED
+                        | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED,
+                );
             } else if let Some(attr) = changed_attr {
                 if !snapshot.changed_attrs.iter().any(|name| name.0 == *attr) {
                     snapshot.changed_attrs.push(GenericAtomIdent(attr.clone()));
@@ -1979,9 +1990,13 @@ impl BaseDocument {
                     state: Some(*self.nodes[node_id].element_state()),
                     attrs,
                     changed_attrs,
-                    class_changed: needs_attrs,
-                    id_changed: needs_attrs,
-                    other_attributes_changed: needs_attrs,
+                    flags: if needs_attrs {
+                        SnapshotFlags::CLASS_CHANGED
+                            | SnapshotFlags::ID_CHANGED
+                            | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED
+                    } else {
+                        SnapshotFlags::empty()
+                    },
                 },
             );
         }
@@ -2141,12 +2156,54 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
+            self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
+            self.focused_input_committed_value = None;
             self.has_changes = true;
             self.shell_provider.request_redraw();
 
             self.queue_ua_event(id, DomEventData::Blur(BlitzFocusEvent), timestamp);
             self.queue_ua_event(id, DomEventData::FocusOut(BlitzFocusEvent), timestamp);
+        }
+    }
+
+    /// Snapshot the currently focused text input's value as its committed baseline for
+    /// `change` event detection, or clear the baseline if the focused node is not a text input.
+    pub(crate) fn snapshot_focused_input_value(&mut self) {
+        self.focused_input_committed_value = self
+            .focus_node_id
+            .and_then(|id| self.nodes.get(id))
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.text_input_data())
+            .map(|input| input.editor.raw_text().to_string());
+    }
+
+    /// If `node_id` is the focused text input and its current value differs from the last
+    /// committed baseline, queue a `change` event and update the baseline.
+    pub(crate) fn commit_focused_input_change(&mut self, node_id: NodeId, timestamp: Timestamp) {
+        if self.focus_node_id != Some(node_id) {
+            return;
+        }
+        let Some(committed) = self.focused_input_committed_value.as_deref() else {
+            return;
+        };
+        let Some(current) = self
+            .nodes
+            .get(node_id)
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.text_input_data())
+            .map(|input| input.editor.raw_text())
+        else {
+            return;
+        };
+        if current != committed {
+            let value = current.to_string();
+            self.focused_input_committed_value = Some(value.clone());
+            self.queue_ua_event(
+                node_id,
+                DomEventData::Change(BlitzInputEvent { value }),
+                timestamp,
+            );
         }
     }
 
@@ -2211,7 +2268,12 @@ impl BaseDocument {
             });
         }
 
+        if let Some(id) = old_focus_node_id {
+            self.commit_focused_input_change(id, timestamp);
+        }
+
         self.focus_node_id = Some(focus_node_id);
+        self.snapshot_focused_input_value();
         self.has_changes = true;
 
         // The focus is styled (:focus, :focus-visible, :focus-within), so
@@ -2828,11 +2890,24 @@ impl BaseDocument {
 
         let media_data = make_media_data(&self.viewport, self.media_type.clone());
         let device = self.stylist.device_mut();
+        let new_css_size = media_data.viewport_size;
+        let viewport_size_changed = device.viewport_size() != new_css_size;
         let old_viewport_size = device.au_viewport_size();
         device.set_media_data(media_data);
         let viewport_units_changed =
             old_viewport_size != device.au_viewport_size() && device.used_viewport_size();
         self.restyle_for_device_change(viewport_units_changed);
+
+        if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
+            self.queue_ua_event(
+                self.root_node().id,
+                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                    width: new_css_size.width,
+                    height: new_css_size.height,
+                }),
+                self.frame_time,
+            );
+        }
 
         // Text is shaped at a specific scale factor, so cached inline layouts
         // must be invalidated when the scale changes, as must every node's
@@ -3207,7 +3282,7 @@ impl BaseDocument {
     pub fn with_text_input(
         &mut self,
         node_id: NodeId,
-        cb: impl FnOnce(PlainEditorDriver<TextBrush>),
+        cb: impl FnOnce(TextEditorDriver<TextBrush>),
     ) {
         let Some(node) = self.nodes.get_mut(node_id) else {
             return;

@@ -156,10 +156,20 @@ jobs:
             echo "$var=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           done
 
+      - name: Cache Android Gradle dependencies
+        if: ${{ matrix.platform.target == 'aarch64-linux-android' }}
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('.github/workflows/publish-browser.yml') }}
+          restore-keys: gradle-android-
+
       - name: Bundle browser
         shell: bash
         run: |
-          attempts=${{ startsWith(matrix.platform.os, 'macos') && 3 || 1 }}
+          attempts=${{ (startsWith(matrix.platform.os, 'macos') || matrix.platform.target == 'aarch64-linux-android') && 3 || 1 }}
           for ((attempt = 1; attempt <= attempts; attempt++)); do
             if dx bundle --package browser --release --profile production --target ${{ matrix.platform.target }} --locked --verbose --trace ${{ matrix.platform.args }}; then
               exit 0

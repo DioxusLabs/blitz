@@ -1,7 +1,8 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation, BlitzPointerEvent, DomEvent,
-    DomEventData, EventDispatchSource, EventState, Point, PointerCoords, UiEvent, UiEventData,
+    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
+    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
+    PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
@@ -379,13 +380,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 if let Some(sub_doc) = doc.subdoc_mut(target) {
                     sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
                 } else {
-                    super::ime::handle_ime_event(
-                        &mut doc,
-                        blitz_traits::events::BlitzImeEvent::Commit(text),
+                    let target = focussed_node_id
+                        .or_else(|| doc.find_body_node().map(|body| body.id))
+                        .unwrap_or(target);
+                    drop(doc);
+                    self.dispatch_input_event(
+                        target,
+                        DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
                         timestamp,
                     );
-                    drop(doc);
-                    self.flush_pending_events();
                 }
             }
             UiEventData::AppleStandardKeybinding(data) => {
