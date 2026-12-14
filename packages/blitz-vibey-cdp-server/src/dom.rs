@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use blitz_dom::BaseDocument;
 use blitz_dom::node::{ElementData, Node, NodeData};
-use blitz_dom::ns;
+use blitz_dom::nsname;
 use blitz_traits::node_id::NodeId;
 use serde_json::json;
 
@@ -171,24 +171,23 @@ pub(crate) fn outer_html(doc: &BaseDocument, node_id: NodeId) -> Option<String> 
 /// Whether an element is an HTML void element, which must be serialized
 /// without a closing tag
 fn is_void_element(el: &ElementData) -> bool {
-    el.name.ns == ns!(html)
-        && matches!(
-            &*el.name.local,
-            "area"
-                | "base"
-                | "br"
-                | "col"
-                | "embed"
-                | "hr"
-                | "img"
-                | "input"
-                | "link"
-                | "meta"
-                | "param"
-                | "source"
-                | "track"
-                | "wbr"
-        )
+    matches!(
+        el.name.expanded(),
+        nsname!(html: "area")
+            | nsname!(html: "base")
+            | nsname!(html: "br")
+            | nsname!(html: "col")
+            | nsname!(html: "embed")
+            | nsname!(html: "hr")
+            | nsname!(html: "img")
+            | nsname!(html: "input")
+            | nsname!(html: "link")
+            | nsname!(html: "meta")
+            | nsname!(html: "param")
+            | nsname!(html: "source")
+            | nsname!(html: "track")
+            | nsname!(html: "wbr")
+    )
 }
 
 fn serialize_node(doc: &BaseDocument, node: &Node, out: &mut String) {

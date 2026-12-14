@@ -19,7 +19,7 @@ use crate::url::DocumentUrl;
 use crate::util::ImageType;
 use crate::{
     DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData, EventDriver,
-    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData,
+    HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading, TextNodeData, nsname,
 };
 use bitflags::bitflags;
 use blitz_traits::devtools::DevtoolSettings;
@@ -1590,9 +1590,10 @@ impl BaseDocument {
 
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
         if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
-            element.attrs.iter().find(|attr| {
-                attr.name.ns == markup5ever::ns!() && attr.name.local == local_name!("media")
-            })
+            element
+                .attrs
+                .iter()
+                .find(|attr| attr.name.expanded() == nsname!("media"))
         }) {
             self.set_stylesheet_media(&stylesheet, &media.value);
         }

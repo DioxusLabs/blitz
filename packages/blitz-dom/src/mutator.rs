@@ -15,7 +15,8 @@ use crate::node::{CanvasData, NodeFlags, SpecialElementData};
 use crate::stylo::DeviceChanges;
 use crate::util::ImageType;
 use crate::{
-    Attribute, BaseDocument, Document, ElementData, Node, NodeData, QualName, local_name, qual_name,
+    Attribute, BaseDocument, Document, ElementData, Node, NodeData, QualName, local_name, nsname,
+    qual_name,
 };
 use blitz_traits::shell::Viewport;
 use selectors::matching::ElementSelectorFlags;
@@ -322,7 +323,7 @@ impl DocumentMutator<'_> {
             self.restyle_for_attribute_change(node_id, &name.local);
         }
 
-        if name.ns == ns!() && name.local == local_name!("id") && node_is_in_document {
+        if name.expanded() == nsname!("id") && node_is_in_document {
             if let Some(old_id) = self.doc.nodes[node_id]
                 .element_data()
                 .map(|element| element.id.clone())
@@ -351,7 +352,7 @@ impl DocumentMutator<'_> {
         }
 
         element.attrs.set(name.clone(), value);
-        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+        if matches!(name.expanded(), nsname!("required") | nsname!("type")) {
             element.flush_required_state();
         }
         element.presentational_hints.take();
@@ -387,19 +388,16 @@ impl DocumentMutator<'_> {
         let tag = &element.name.local;
         let attr = &name.local;
 
-        if name.ns == ns!()
-            && *attr == local_name!("media")
-            && matches!(tag.as_ref(), "style" | "link")
-        {
+        if name.expanded() == nsname!("media") && matches!(tag.as_ref(), "style" | "link") {
             self.doc.update_stylesheet_media(node_id, value);
             return;
         }
 
-        if name.ns == ns!() && *attr == local_name!("id") {
+        if name.expanded() == nsname!("id") {
             element.id = Some(Atom::from(value))
         }
 
-        if name.ns == ns!() && *attr == local_name!("class") {
+        if name.expanded() == nsname!("class") {
             element.classes = crate::node::parse_classes(value);
         }
 
@@ -421,7 +419,7 @@ impl DocumentMutator<'_> {
             return;
         }
 
-        if name.ns == ns!() && *attr == local_name!("style") {
+        if name.expanded() == nsname!("style") {
             element.flush_style_attribute(&self.doc.guard, &self.doc.url.url_extra_data());
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
             return;
@@ -454,8 +452,10 @@ impl DocumentMutator<'_> {
             set_input_checked_state(element, value.to_string());
         } else if (tag, attr) == tag_and_attr!("img", "src")
             || (cfg!(feature = "svg")
-                && element.name.ns == ns!(svg)
-                && matches!(&**tag, "image" | "feImage")
+                && matches!(
+                    element.name.expanded(),
+                    nsname!(svg: "image") | nsname!(svg: "feImage")
+                )
                 && *attr == local_name!("href"))
         {
             self.load_image(node_id);
@@ -480,7 +480,7 @@ impl DocumentMutator<'_> {
             self.restyle_for_attribute_change(node_id, &name.local);
         }
 
-        if name.ns == ns!() && name.local == local_name!("id") && node_is_in_document {
+        if name.expanded() == nsname!("id") && node_is_in_document {
             if let Some(old_id) = self.doc.nodes[node_id]
                 .element_data()
                 .and_then(|element| element.id.clone())
@@ -500,7 +500,7 @@ impl DocumentMutator<'_> {
         if !had_attr {
             return;
         }
-        if name.ns == ns!() && matches!(name.local, local_name!("required") | local_name!("type")) {
+        if matches!(name.expanded(), nsname!("required") | nsname!("type")) {
             element.flush_required_state();
         }
         element.presentational_hints.take();
@@ -524,11 +524,11 @@ impl DocumentMutator<'_> {
                 .attribute_changed(&name.local, old_value, None);
         }
 
-        if name.ns == ns!() && name.local == local_name!("id") {
+        if name.expanded() == nsname!("id") {
             element.id = None;
         }
 
-        if name.ns == ns!() && name.local == local_name!("class") {
+        if name.expanded() == nsname!("class") {
             element.classes.clear();
         }
 
@@ -569,10 +569,7 @@ impl DocumentMutator<'_> {
         let tag = &element.name.local;
         let attr = &name.local;
 
-        if name.ns == ns!()
-            && *attr == local_name!("media")
-            && matches!(tag.as_ref(), "style" | "link")
-        {
+        if name.expanded() == nsname!("media") && matches!(tag.as_ref(), "style" | "link") {
             self.doc.update_stylesheet_media(node_id, "");
             return;
         }
@@ -582,7 +579,7 @@ impl DocumentMutator<'_> {
             return;
         }
 
-        if name.ns == ns!() && *attr == local_name!("style") {
+        if name.expanded() == nsname!("style") {
             element.flush_style_attribute(&self.doc.guard, &self.doc.url.url_extra_data());
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         } else if (tag, attr) == tag_and_attr!("input", "checked") {
@@ -1261,7 +1258,12 @@ impl<'doc> DocumentMutator<'doc> {
                 _ if has_custom_widget => {}
                 "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
                 "img" => self.eager_op_queue.push(SpecialOp::LoadImage(node_id)),
-                "image" | "feImage" if cfg!(feature = "svg") && element.name.ns == ns!(svg) => {
+                _ if cfg!(feature = "svg")
+                    && matches!(
+                        element.name.expanded(),
+                        nsname!(svg: "image") | nsname!(svg: "feImage")
+                    ) =>
+                {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
                 }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),

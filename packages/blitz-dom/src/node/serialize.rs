@@ -1,5 +1,6 @@
 //! Serialization of nodes to HTML, and of inline `<svg>` subtrees to SVG source for usvg.
 
+use crate::{ExpandedName, nsname};
 use html_escape::{encode_quoted_attribute_to_string, encode_text_to_string};
 use markup5ever::{Namespace, QualName, local_name, ns};
 use style_traits::values::ToCss;
@@ -43,12 +44,19 @@ const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
 /// Writes an attribute's serialized name, per the HTML fragment serialization algorithm
 fn write_attr_name(name: &QualName, writer: &mut String) {
-    match name.ns {
-        ns!() | ns!(html) => {}
-        ns!(xml) => writer.push_str("xml:"),
-        ns!(xmlns) if name.local.as_str() == "xmlns" => {}
-        ns!(xmlns) => writer.push_str("xmlns:"),
-        ns!(xlink) => writer.push_str("xlink:"),
+    match name.expanded() {
+        nsname!(xmlns: "xmlns")
+        | ExpandedName {
+            ns: &ns!() | &ns!(html),
+            ..
+        } => {}
+        ExpandedName { ns: &ns!(xml), .. } => writer.push_str("xml:"),
+        ExpandedName {
+            ns: &ns!(xmlns), ..
+        } => writer.push_str("xmlns:"),
+        ExpandedName {
+            ns: &ns!(xlink), ..
+        } => writer.push_str("xlink:"),
         _ => {
             if let Some(prefix) = &name.prefix {
                 writer.push_str(prefix);
@@ -69,9 +77,12 @@ fn write_xml_attr_name(
     declared: &mut Vec<(String, Namespace)>,
     writer: &mut String,
 ) -> bool {
+    if name.expanded() == nsname!("xmlns") {
+        return false;
+    }
     match name.ns {
         ns!(xmlns) => return false,
-        ns!() if name.local.contains(':') || name.local.as_str() == "xmlns" => return false,
+        ns!() if name.local.contains(':') => return false,
         ns!() => {}
         ns!(xml) => writer.push_str("xml:"),
         ns!(xlink) => writer.push_str("xlink:"),
@@ -195,17 +206,16 @@ impl Node {
                     .and_then(|id| self.tree()[id].data.downcast_element())
                     .is_some_and(|el| {
                         // Documents are parsed with scripting disabled, so `<noscript>` is not raw text
-                        el.name.ns == ns!(html)
-                            && matches!(
-                                el.name.local.as_ref(),
-                                "style"
-                                    | "script"
-                                    | "xmp"
-                                    | "iframe"
-                                    | "noembed"
-                                    | "noframes"
-                                    | "plaintext"
-                            )
+                        matches!(
+                            el.name.expanded(),
+                            nsname!(html: "style")
+                                | nsname!(html: "script")
+                                | nsname!(html: "xmp")
+                                | nsname!(html: "iframe")
+                                | nsname!(html: "noembed")
+                                | nsname!(html: "noframes")
+                                | nsname!(html: "plaintext")
+                        )
                     });
                 if in_raw_text_element {
                     writer.push_str(data.content.as_str());
@@ -246,8 +256,7 @@ impl Node {
                 for attr in data.attrs() {
                     if opts.skip_root_transform
                         && nesting == 0
-                        && attr.name.ns == ns!()
-                        && attr.name.local == local_name!("transform")
+                        && attr.name.expanded() == nsname!("transform")
                     {
                         continue;
                     }
@@ -272,8 +281,7 @@ impl Node {
                     }
                     if opts.skip_root_background
                         && nesting == 0
-                        && attr.name.ns == ns!()
-                        && attr.name.local == local_name!("style")
+                        && attr.name.expanded() == nsname!("style")
                     {
                         if !attr.value.trim().is_empty() {
                             writer.push(';');

@@ -20,6 +20,7 @@ use style::values::specified::{
 };
 
 use crate::node::{ElementData, Node};
+use crate::nsname;
 
 /// Whether the local name `$tag` is one of the listed names.
 macro_rules! matches_tag {
@@ -127,6 +128,7 @@ fn table_of_cell(cell: &Node) -> Option<&Node> {
 
 fn compute_presentational_hints(node: &Node, elem: &ElementData) -> PresentationalHints {
     let tag = &elem.name.local;
+    let expanded_name = elem.name.expanded();
 
     let mut hints = Hints(PropertyDeclarationBlock::new());
 
@@ -302,8 +304,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
     // the box like the CSS `transform` property it maps to.
     // https://svgwg.org/svg2-draft/coords.html#TransformProperty
     #[cfg(feature = "svg")]
-    let is_outermost_svg = *tag == local_name!("svg")
-        && elem.name.ns == ns!(svg)
+    let is_outermost_svg = expanded_name == nsname!(svg: "svg")
         && node
             .parent_node()
             .and_then(|parent| parent.data.downcast_element())
@@ -339,12 +340,10 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         let name = &attr.name.local;
         let value = attr.value.as_str();
 
-        if *name == local_name!("lang") {
-            if attr.name.ns == ns!(xml) {
-                lang = Some(value);
-            } else if attr.name.ns == ns!() && accepts_lang {
-                lang = lang.or(Some(value));
-            }
+        match attr.name.expanded() {
+            nsname!(xml: "lang") => lang = Some(value),
+            nsname!("lang") if accepts_lang => lang = lang.or(Some(value)),
+            _ => {}
         }
 
         // Presentation attributes are unqualified. xml:lang is handled above.
@@ -355,7 +354,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // A `font` element's `color`, `face` and `size` map to `color`,
         // `font-family` and `font-size`.
         // https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3
-        if *tag == local_name!("font") && elem.name.ns == ns!(html) {
+        if expanded_name == nsname!(html: "font") {
             if *name == local_name!("color")
                 && let Some(color) = parse_color_attr(value)
             {
@@ -393,8 +392,15 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // expands to (as `shorthands::vertical_align::parse_value` does).
         // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
         if *name == local_name!("valign")
-            && elem.name.ns == ns!(html)
-            && matches_tag!(tag, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th")
+            && matches!(
+                expanded_name,
+                nsname!(html: "thead")
+                    | nsname!(html: "tbody")
+                    | nsname!(html: "tfoot")
+                    | nsname!(html: "tr")
+                    | nsname!(html: "td")
+                    | nsname!(html: "th")
+            )
         {
             use style::values::generics::box_::BaselineShiftKeyword;
             use style::values::specified::{AlignmentBaseline, BaselineShift, BaselineSource};
@@ -585,7 +591,7 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // the spec does not define them and browsers ignore them in both
         // standards and quirks mode -- body-margin-3a/3b assert exactly
         // that.
-        if *tag == local_name!("body") && elem.name.ns == ns!(html) {
+        if expanded_name == nsname!(html: "body") {
             // Matched as strings: these are not in the static atom set,
             // so `local_name!` will not compile for them.
             let margin =
@@ -638,10 +644,17 @@ fn compute_presentational_hints(node: &Node, elem: &ElementData) -> Presentation
         // https://html.spec.whatwg.org/multipage/rendering.html#the-page
         // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
         if *name == local_name!("bgcolor")
-            && elem.name.ns == ns!(html)
-            && matches_tag!(
-                tag,
-                "body" | "marquee" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+            && matches!(
+                expanded_name,
+                nsname!(html: "body")
+                    | nsname!(html: "marquee")
+                    | nsname!(html: "table")
+                    | nsname!(html: "thead")
+                    | nsname!(html: "tbody")
+                    | nsname!(html: "tfoot")
+                    | nsname!(html: "tr")
+                    | nsname!(html: "td")
+                    | nsname!(html: "th")
             )
             && let Some(color) = parse_color_attr(value)
         {
