@@ -42,7 +42,7 @@ jobs:
       # css/css-text/i18n/css3-text-line-break-opclns-201.html) depend on Thai glyphs
       # rendering at a realistic width rather than as a narrow .notdef box.
       - name: Install Fontconfig and fonts
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-tlwg-loma-otf
+        run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev fonts-tlwg-loma-otf
       - name: Clone WPT tests
         run: git clone --depth 1 --revision "$(cat ./wpt/WPT_COMMIT)" https://github.com/web-platform-tests/wpt ./wpt/tests
       - name: Build WPT runner

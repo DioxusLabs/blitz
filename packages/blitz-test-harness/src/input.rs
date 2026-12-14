@@ -3,12 +3,17 @@
 //! Free functions construct raw Blitz input events; methods on [`Harness`] synthesize
 //! complete interactions (click, tap, drag, typing) and dispatch them through the
 //! document's real event pipeline.
+//!
+//! The [`Harness`] methods stamp the [`UiEvent`]s they synthesize with the harness's
+//! current [`time`](Harness::time), so input time and frame time share one
+//! deterministic clock; pass a timestamp to [`UiEvent::new`] (or use
+//! [`UiEvent::untimed`]) when constructing events by hand.
 
 use blitz_dom::Document;
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta,
     BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, KeyState, MouseEventButton,
-    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
+    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
 };
 use keyboard_types::{Code, Key, Location, Modifiers};
 use smol_str::SmolStr;
@@ -93,6 +98,11 @@ pub fn key_event(key: Key, state: KeyState, modifiers: Modifiers) -> BlitzKeyEve
 }
 
 impl<D: Document> Harness<D> {
+    fn dispatch_data(&mut self, data: UiEventData) {
+        let timestamp = self.timestamp();
+        self.dispatch(UiEvent::new(data, timestamp));
+    }
+
     /// Click (pointer down + up) the center of the first element matching `selector`
     pub fn click(&mut self, selector: &str) {
         let (x, y) = self.center_of(selector);
@@ -102,20 +112,20 @@ impl<D: Document> Harness<D> {
     /// Click (pointer down + up) at page coordinates `(x, y)`
     pub fn click_at(&mut self, x: f32, y: f32) {
         let event = mouse_pointer_event(x, y);
-        self.dispatch(UiEvent::PointerDown(event.clone()));
-        self.dispatch(UiEvent::PointerUp(event));
+        self.dispatch_data(UiEventData::PointerDown(event.clone()));
+        self.dispatch_data(UiEventData::PointerUp(event));
         self.pump();
     }
 
     /// Press the main mouse button at page coordinates `(x, y)`
     pub fn mouse_down_at(&mut self, x: f32, y: f32) {
-        self.dispatch(UiEvent::PointerDown(mouse_pointer_event(x, y)));
+        self.dispatch_data(UiEventData::PointerDown(mouse_pointer_event(x, y)));
         self.pump();
     }
 
     /// Release the main mouse button at page coordinates `(x, y)`
     pub fn mouse_up_at(&mut self, x: f32, y: f32) {
-        self.dispatch(UiEvent::PointerUp(mouse_pointer_event(x, y)));
+        self.dispatch_data(UiEventData::PointerUp(mouse_pointer_event(x, y)));
         self.pump();
     }
 
@@ -129,7 +139,7 @@ impl<D: Document> Harness<D> {
             MouseEventButtons::empty(),
             Modifiers::default(),
         );
-        self.dispatch(UiEvent::PointerMove(event));
+        self.dispatch_data(UiEventData::PointerMove(event));
         self.pump();
     }
 
@@ -137,14 +147,16 @@ impl<D: Document> Harness<D> {
     /// pressed, moving in `steps` increments
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32), steps: u32) {
         let steps = steps.max(1);
-        self.dispatch(UiEvent::PointerDown(mouse_pointer_event(from.0, from.1)));
+        self.dispatch_data(UiEventData::PointerDown(mouse_pointer_event(
+            from.0, from.1,
+        )));
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
             let x = from.0 + (to.0 - from.0) * t;
             let y = from.1 + (to.1 - from.1) * t;
-            self.dispatch(UiEvent::PointerMove(mouse_pointer_event(x, y)));
+            self.dispatch_data(UiEventData::PointerMove(mouse_pointer_event(x, y)));
         }
-        self.dispatch(UiEvent::PointerUp(mouse_pointer_event(to.0, to.1)));
+        self.dispatch_data(UiEventData::PointerUp(mouse_pointer_event(to.0, to.1)));
         self.pump();
     }
 
@@ -157,26 +169,26 @@ impl<D: Document> Harness<D> {
     /// Tap (touch down + up) at page coordinates `(x, y)`
     pub fn tap_at(&mut self, x: f32, y: f32) {
         let event = touch_pointer_event(0, x, y);
-        self.dispatch(UiEvent::PointerDown(event.clone()));
-        self.dispatch(UiEvent::PointerUp(event));
+        self.dispatch_data(UiEventData::PointerDown(event.clone()));
+        self.dispatch_data(UiEventData::PointerUp(event));
         self.pump();
     }
 
     /// Press `finger` down at page coordinates `(x, y)`
     pub fn touch_down(&mut self, finger: u64, x: f32, y: f32) {
-        self.dispatch(UiEvent::PointerDown(touch_pointer_event(finger, x, y)));
+        self.dispatch_data(UiEventData::PointerDown(touch_pointer_event(finger, x, y)));
         self.pump();
     }
 
     /// Move `finger` to page coordinates `(x, y)`
     pub fn touch_move(&mut self, finger: u64, x: f32, y: f32) {
-        self.dispatch(UiEvent::PointerMove(touch_pointer_event(finger, x, y)));
+        self.dispatch_data(UiEventData::PointerMove(touch_pointer_event(finger, x, y)));
         self.pump();
     }
 
     /// Lift `finger` at page coordinates `(x, y)`
     pub fn touch_up(&mut self, finger: u64, x: f32, y: f32) {
-        self.dispatch(UiEvent::PointerUp(touch_pointer_event(finger, x, y)));
+        self.dispatch_data(UiEventData::PointerUp(touch_pointer_event(finger, x, y)));
         self.pump();
     }
 
@@ -216,7 +228,7 @@ impl<D: Document> Harness<D> {
             mods: Modifiers::default(),
             element: Point::default(),
         };
-        self.dispatch(UiEvent::Wheel(event));
+        self.dispatch_data(UiEventData::Wheel(event));
         self.pump();
     }
 
@@ -227,12 +239,12 @@ impl<D: Document> Harness<D> {
 
     /// Press and release `key` with `modifiers` held
     pub fn press_with(&mut self, key: Key, modifiers: Modifiers) {
-        self.dispatch(UiEvent::KeyDown(key_event(
+        self.dispatch_data(UiEventData::KeyDown(key_event(
             key.clone(),
             KeyState::Pressed,
             modifiers,
         )));
-        self.dispatch(UiEvent::KeyUp(key_event(
+        self.dispatch_data(UiEventData::KeyUp(key_event(
             key,
             KeyState::Released,
             modifiers,
@@ -249,7 +261,7 @@ impl<D: Document> Harness<D> {
 
     /// Dispatch an IME event
     pub fn ime(&mut self, event: BlitzImeEvent) {
-        self.dispatch(UiEvent::Ime(event));
+        self.dispatch_data(UiEventData::Ime(event));
         self.pump();
     }
 }

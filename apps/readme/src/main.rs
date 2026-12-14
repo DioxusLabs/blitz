@@ -161,7 +161,7 @@ fn main() {
     }
 
     // Run event loop
-    event_loop.run_app(application).unwrap()
+    event_loop.run_app(Box::new(application)).unwrap()
 }
 
 async fn fetch(

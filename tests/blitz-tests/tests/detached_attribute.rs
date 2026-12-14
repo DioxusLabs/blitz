@@ -36,5 +36,5 @@ fn detached_attribute_before_insertion_resolves_with_descendant_selector() {
     mutator.append_children(body_id, &[header]);
     drop(mutator);
 
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 }

@@ -3,10 +3,11 @@
 use blitz_dom::{DocumentConfig, EventDriver, NodeId, NoopEventHandler, ScrollBehavior};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
-    PointerDetails, UiEvent,
+    BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, MouseEventButton,
+    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 
 use std::sync::Arc;
 
@@ -33,21 +34,21 @@ fn pointer_event(x: f32, y: f32, buttons: MouseEventButtons) -> BlitzPointerEven
 
 fn drag(doc: &mut HtmlDocument, from: (f32, f32), to: (f32, f32)) {
     let mut driver = EventDriver::new(doc, NoopEventHandler);
-    driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
         from.0,
         from.1,
         MouseEventButtons::Primary,
-    )));
-    driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
         to.0,
         to.1,
         MouseEventButtons::Primary,
-    )));
-    driver.handle_ui_event(UiEvent::PointerUp(pointer_event(
+    ))));
+    driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer_event(
         to.0,
         to.1,
         MouseEventButtons::None,
-    )));
+    ))));
 }
 
 fn scroller_doc() -> HtmlDocument {
@@ -63,7 +64,7 @@ fn scroller_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -154,11 +155,11 @@ fn pointer_hover_does_not_summon_hidden_scrollbars() {
     // would be must not fade them in.
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = render(&mut doc);
 
@@ -196,11 +197,11 @@ fn thumb_brightens_on_hover_and_drag() {
     // Hover the thumb
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = thumb_pixel(&mut doc);
     assert_ne!(base, hovered, "thumb must change appearance on hover");
@@ -208,11 +209,11 @@ fn thumb_brightens_on_hover_and_drag() {
     // Start dragging the thumb
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::Primary,
-        )));
+        ))));
     }
     let active = thumb_pixel(&mut doc);
     assert_ne!(
@@ -256,7 +257,7 @@ fn white_author_thumb_still_signals_hover_and_drag() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     let scroller = doc.query_selector("#scroller").unwrap().unwrap();
     scroll_down(&mut doc, scroller, 50.0);
 
@@ -264,11 +265,11 @@ fn white_author_thumb_still_signals_hover_and_drag() {
 
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerMove(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::None,
-        )));
+        ))));
     }
     let hovered = thumb_pixel(&mut doc);
     assert_ne!(
@@ -278,15 +279,89 @@ fn white_author_thumb_still_signals_hover_and_drag() {
 
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
-        driver.handle_ui_event(UiEvent::PointerDown(pointer_event(
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer_event(
             95.0,
             8.0,
             MouseEventButtons::Primary,
-        )));
+        ))));
     }
     let active = thumb_pixel(&mut doc);
     assert_ne!(
         hovered, active,
         "a white author thumb must still visibly change while dragged"
     );
+}
+
+#[test]
+fn thumb_fades_out_on_frame_time() {
+    use std::time::Duration;
+
+    let mut doc = scroller_doc();
+    let scroller = doc.query_selector("#scroller").unwrap().unwrap();
+
+    // A programmatic scroll has no event time: the fade is timed from the next frame.
+    scroll_down(&mut doc, scroller, 50.0);
+    let t0 = Timestamp::ZERO + Duration::from_secs(10);
+    doc.resolve_frame(t0);
+    assert_eq!(doc.scrollbar_opacity(scroller), 1.0);
+    assert!(doc.is_animating(), "a pending fade keeps frames coming");
+
+    // Still fully shown during the delay, whatever the wall clock says.
+    doc.resolve_frame(t0 + Duration::from_millis(450));
+    assert_eq!(doc.scrollbar_opacity(scroller), 1.0);
+
+    // Half way through the 200ms fade after the 500ms delay.
+    doc.resolve_frame(t0 + Duration::from_millis(600));
+    let opacity = doc.scrollbar_opacity(scroller);
+    assert!(
+        (opacity - 0.5).abs() < 0.01,
+        "expected opacity ~0.5 mid-fade, got {opacity}"
+    );
+
+    doc.resolve_frame(t0 + Duration::from_millis(800));
+    assert_eq!(doc.scrollbar_opacity(scroller), 0.0);
+    assert!(
+        !doc.is_animating(),
+        "a finished fade stops requesting frames"
+    );
+}
+
+#[test]
+fn wheel_input_restarts_the_fade_on_frame_time() {
+    use std::time::Duration;
+
+    let mut doc = scroller_doc();
+    let scroller = doc.query_selector("#scroller").unwrap().unwrap();
+    let t0 = Timestamp::ZERO + Duration::from_secs(10);
+
+    // A wheel event at t0 + 300ms while hovering the scroller.
+    {
+        let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
+        let hover = pointer_event(50.0, 50.0, MouseEventButtons::None);
+        let coords = hover.coords;
+        driver.handle_ui_event(UiEvent::new(UiEventData::PointerMove(hover), t0));
+        driver.handle_ui_event(UiEvent::new(
+            UiEventData::Wheel(BlitzWheelEvent {
+                delta: BlitzWheelDelta::Pixels(0.0, -50.0),
+                phase: Default::default(),
+                source: Default::default(),
+                coords,
+                buttons: MouseEventButtons::None,
+                mods: Default::default(),
+                element: Point::default(),
+            }),
+            t0 + Duration::from_millis(300),
+        ));
+    }
+
+    // The fade anchors on the first resolved frame after the wheel input (t0 + 700ms),
+    // not on the wheel event's timestamp: 450ms after that frame it is still fully shown,
+    // and 700ms after that frame it has faded out.
+    let first_frame = t0 + Duration::from_millis(700);
+    doc.resolve_frame(first_frame);
+    assert_eq!(doc.scrollbar_opacity(scroller), 1.0);
+    doc.resolve_frame(first_frame + Duration::from_millis(450));
+    assert_eq!(doc.scrollbar_opacity(scroller), 1.0);
+    doc.resolve_frame(first_frame + Duration::from_millis(700));
+    assert_eq!(doc.scrollbar_opacity(scroller), 0.0);
 }

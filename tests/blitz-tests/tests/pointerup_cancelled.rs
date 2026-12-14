@@ -6,7 +6,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::pointer_event;
 use blitz_traits::events::{
     BlitzPointerId, DomEvent, DomEventData, EventState, MouseEventButton, MouseEventButtons,
-    UiEvent,
+    UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use keyboard_types::Modifiers;
@@ -52,9 +52,9 @@ fn mouse(doc: &mut HtmlDocument, handler: &mut CancelPointerUp, steps: &[(f32, b
             Modifiers::default(),
         );
         driver.handle_ui_event(match kind {
-            0 => UiEvent::PointerDown(event),
-            1 => UiEvent::PointerMove(event),
-            _ => UiEvent::PointerUp(event),
+            0 => UiEvent::untimed(UiEventData::PointerDown(event)),
+            1 => UiEvent::untimed(UiEventData::PointerMove(event)),
+            _ => UiEvent::untimed(UiEventData::PointerUp(event)),
         });
     }
 }
@@ -76,7 +76,7 @@ fn scroller_doc() -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 

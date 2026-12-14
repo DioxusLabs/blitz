@@ -24,7 +24,7 @@ fn make_doc(html: &str, incremental: bool) -> HtmlDocument {
         },
     );
     doc.set_incremental_layout(incremental);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -68,7 +68,7 @@ fn hover(doc: &mut HtmlDocument, x: f32, y: f32, expected: &str, incremental: bo
         Some(id(doc, expected)),
         "hover target (incremental={incremental})"
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 }
 
 /// Hovering `#ib` changes only its height: a RELAYOUT-only style change on

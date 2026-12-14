@@ -5,7 +5,7 @@ use blitz_dom::{Document, EventDriver, EventHandler, NodeId};
 use blitz_test_harness::{Harness, HarnessOptions, pointer_event};
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData, EventState, MouseEventButton,
-    MouseEventButtons, UiEvent,
+    MouseEventButtons, UiEvent, UiEventData,
 };
 use keyboard_types::Modifiers;
 
@@ -88,11 +88,11 @@ fn captured_pointer_targets_and_hovers_the_capture_target() {
         &mut harness,
         handle,
         [
-            UiEvent::PointerDown(mouse_event(50.0, 50.0)),
-            UiEvent::PointerMove(mouse_event(150.0, 50.0)),
+            UiEvent::untimed(UiEventData::PointerDown(mouse_event(50.0, 50.0))),
+            UiEvent::untimed(UiEventData::PointerMove(mouse_event(150.0, 50.0))),
             // The pointer keeps its capture when it is dragged out of the window
-            UiEvent::PointerLeave(mouse_event(250.0, 50.0)),
-            UiEvent::PointerMove(mouse_event(250.0, 50.0)),
+            UiEvent::untimed(UiEventData::PointerLeave(mouse_event(250.0, 50.0))),
+            UiEvent::untimed(UiEventData::PointerMove(mouse_event(250.0, 50.0))),
         ],
     );
 
@@ -113,7 +113,9 @@ fn captured_pointer_targets_and_hovers_the_capture_target() {
     let events = dispatch(
         &mut harness,
         handle,
-        [UiEvent::PointerUp(mouse_event(150.0, 50.0))],
+        [UiEvent::untimed(UiEventData::PointerUp(mouse_event(
+            150.0, 50.0,
+        )))],
     );
 
     assert_eq!(events[0], ("pointerup", handle));
@@ -132,8 +134,8 @@ fn cancelling_the_pointer_releases_its_capture() {
         &mut harness,
         handle,
         [
-            UiEvent::PointerDown(mouse_event(50.0, 50.0)),
-            UiEvent::PointerCancel(mouse_event(150.0, 50.0)),
+            UiEvent::untimed(UiEventData::PointerDown(mouse_event(50.0, 50.0))),
+            UiEvent::untimed(UiEventData::PointerCancel(mouse_event(150.0, 50.0))),
         ],
     );
 
@@ -160,7 +162,9 @@ fn capturing_replaces_another_nodes_capture() {
     let events = dispatch(
         &mut harness,
         handle,
-        [UiEvent::PointerMove(mouse_event(50.0, 150.0))],
+        [UiEvent::untimed(UiEventData::PointerMove(mouse_event(
+            50.0, 150.0,
+        )))],
     );
     assert_eq!(
         events[..3],

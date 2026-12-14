@@ -195,7 +195,7 @@ async fn build_page_document(
     _net_provider: &Arc<StdNetProvider>,
     _signal: &AbortSignal,
 ) -> (SubDocumentAttr, String, Option<String>) {
-    let document = HtmlDocument::from_html(html, config).into_inner();
+    let document = HtmlDocument::from_markup(html, config).into_inner();
     let title = document
         .find_title_node()
         .map(|n| n.text_content())
@@ -219,7 +219,7 @@ async fn build_page_document(
     use blitz_vibey_script::ScriptDocument;
     use std::collections::HashMap;
 
-    let document = ScriptDocument::from_html(html, config);
+    let document = ScriptDocument::from_markup(html, config);
 
     // The `ScriptFetcher` API is synchronous, so prefetch external script
     // sources asynchronously and serve them from memory.
