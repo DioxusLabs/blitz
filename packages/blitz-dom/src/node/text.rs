@@ -8,43 +8,9 @@ use blitz_traits::{
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext, PlainEditor, PlainEditorDriver};
 
+use super::password::PasswordMask;
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
-
-/// Mask character displayed in `<input type="password">` controls (U+2022 BULLET).
-pub(crate) const PASSWORD_MASK_CHAR: char = '\u{2022}';
-const PASSWORD_MASK_CHAR_LEN: usize = PASSWORD_MASK_CHAR.len_utf8();
-
-fn mask_text(text: &str) -> String {
-    let count = text.chars().count();
-    let mut out = String::with_capacity(count * PASSWORD_MASK_CHAR_LEN);
-    for _ in 0..count {
-        out.push(PASSWORD_MASK_CHAR);
-    }
-    out
-}
-
-fn masked_byte_to_real_byte(real: &str, masked_byte: usize) -> usize {
-    let char_idx = masked_byte / PASSWORD_MASK_CHAR_LEN;
-    real.char_indices()
-        .nth(char_idx)
-        .map_or(real.len(), |(byte_idx, _)| byte_idx)
-}
-
-fn real_byte_to_masked_byte(real: &str, real_byte: usize) -> usize {
-    real.char_indices()
-        .take_while(|&(i, _)| i < real_byte)
-        .count()
-        * PASSWORD_MASK_CHAR_LEN
-}
-
-fn byte_without_compose(byte: usize, compose: Option<&Range<usize>>) -> usize {
-    match compose {
-        Some(range) if byte >= range.end => byte - range.len(),
-        Some(range) if byte > range.start => range.start,
-        _ => byte,
-    }
-}
 
 pub enum GeneratedTextInputEvent {
     Input,
@@ -55,10 +21,9 @@ pub enum GeneratedTextInputEvent {
 
 pub struct TextInputData {
     /// A parley TextEditor instance. For masked (password) inputs, this holds one
-    /// `•` (U+2022) bullet per Unicode scalar value of `password_value`.
+    /// `•` (U+2022) bullet per Unicode scalar value of the real password.
     pub editor: Box<PlainEditor<TextBrush>>,
-    /// Real (unmasked) text for password inputs; `None` for normal text inputs.
-    password_value: Option<String>,
+    password_mask: PasswordMask,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -78,9 +43,7 @@ pub struct TextInputData {
 impl Clone for TextInputData {
     fn clone(&self) -> Self {
         let mut cloned = TextInputData::new(self.is_multiline);
-        if self.is_masked() {
-            cloned.password_value = Some(String::new());
-        }
+        cloned.password_mask = self.password_mask.clone_empty();
         cloned
     }
 }
@@ -90,7 +53,7 @@ impl TextInputData {
         let editor = Box::new(PlainEditor::new(16.0));
         Self {
             editor,
-            password_value: None,
+            password_mask: PasswordMask::default(),
             wrap_width: None,
             is_multiline,
             scroll_offset: 0.0,
@@ -100,20 +63,14 @@ impl TextInputData {
 
     /// Returns `true` if this input masks its display text (e.g. `<input type="password">`).
     pub fn is_masked(&self) -> bool {
-        self.password_value.is_some()
+        self.password_mask.is_masked()
     }
 
     /// The text content of the input, excluding any in-progress IME preedit text.
     ///
     /// For masked (password) inputs this returns the real unmasked value.
     pub fn text(&self) -> Cow<'_, str> {
-        if let Some(real) = &self.password_value {
-            Cow::Borrowed(real.as_str())
-        } else if self.editor.raw_compose().is_none() {
-            Cow::Borrowed(self.editor.raw_text())
-        } else {
-            Cow::Owned(self.editor.text().to_string())
-        }
+        self.password_mask.text(&self.editor)
     }
 
     /// The raw text content of the input.
@@ -121,24 +78,12 @@ impl TextInputData {
     /// For masked (password) inputs this returns the real unmasked value (excluding
     /// uncommitted IME preedit text); for unmasked inputs this returns [`PlainEditor::raw_text`].
     pub fn raw_text(&self) -> &str {
-        if let Some(real) = &self.password_value {
-            real.as_str()
-        } else {
-            self.editor.raw_text()
-        }
+        self.password_mask.raw_text(&self.editor)
     }
 
     /// The current selection as a byte range into [`Self::raw_text`].
     pub fn selection_byte_range(&self) -> Range<usize> {
-        let range = self.editor.raw_selection().text_range();
-        if let Some(real) = &self.password_value {
-            let compose = self.editor.raw_compose().as_ref();
-            let start = byte_without_compose(range.start, compose);
-            let end = byte_without_compose(range.end, compose);
-            masked_byte_to_real_byte(real, start)..masked_byte_to_real_byte(real, end)
-        } else {
-            range
-        }
+        self.password_mask.selection_byte_range(&self.editor)
     }
 
     /// Set the selection from byte offsets into [`Self::raw_text`].
@@ -149,28 +94,13 @@ impl TextInputData {
         start: usize,
         end: usize,
     ) {
-        let (start, end) = if let Some(real) = &self.password_value {
-            (
-                real_byte_to_masked_byte(real, start),
-                real_byte_to_masked_byte(real, end),
-            )
-        } else {
-            (start, end)
-        };
-        self.editor
-            .driver(font_ctx, layout_ctx)
-            .select_byte_range(start, end);
+        self.password_mask
+            .select_byte_range(&mut self.editor, font_ctx, layout_ctx, start, end);
     }
 
     /// Initialize text and masking state before the editor's first layout.
     pub(crate) fn init_text(&mut self, text: &str, masked: bool) {
-        if masked {
-            self.password_value = Some(text.to_string());
-            self.editor.set_text(&mask_text(text));
-        } else {
-            self.password_value = None;
-            self.editor.set_text(text);
-        }
+        self.password_mask.init_text(&mut self.editor, text, masked);
     }
 
     /// Switch between masked (password) and unmasked display, preserving the real text
@@ -181,31 +111,8 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         masked: bool,
     ) {
-        if self.is_masked() == masked {
-            return;
-        }
-        let compose = self.editor.raw_compose().as_ref();
-        let anchor = byte_without_compose(self.editor.raw_selection().anchor().index(), compose);
-        let focus = byte_without_compose(self.editor.raw_selection().focus().index(), compose);
-
-        if masked {
-            let real = self.editor.text().to_string();
-            let new_anchor = real_byte_to_masked_byte(&real, anchor);
-            let new_focus = real_byte_to_masked_byte(&real, focus);
-            self.editor.set_text(&mask_text(&real));
-            self.password_value = Some(real);
-            self.editor
-                .driver(font_ctx, layout_ctx)
-                .select_byte_range(new_anchor, new_focus);
-        } else {
-            let real = self.password_value.take().unwrap();
-            let new_anchor = masked_byte_to_real_byte(&real, anchor);
-            let new_focus = masked_byte_to_real_byte(&real, focus);
-            self.editor.set_text(&real);
-            self.editor
-                .driver(font_ctx, layout_ctx)
-                .select_byte_range(new_anchor, new_focus);
-        }
+        self.password_mask
+            .set_masked(&mut self.editor, font_ctx, layout_ctx, masked);
     }
 
     pub(crate) fn set_scale(&mut self, scale: f32) {
@@ -271,17 +178,8 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
-        if let Some(real) = &mut self.password_value {
-            if real != text {
-                real.clear();
-                real.push_str(text);
-                self.editor.set_text(&mask_text(text));
-                self.editor.driver(font_ctx, layout_ctx).refresh_layout();
-            }
-        } else if self.editor.text() != text {
-            self.editor.set_text(text);
-            self.editor.driver(font_ctx, layout_ctx).refresh_layout();
-        }
+        self.password_mask
+            .set_text(&mut self.editor, font_ctx, layout_ctx, text);
     }
 
     fn insert_or_replace_selection(
@@ -290,21 +188,12 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         text: &str,
     ) {
-        let mut driver = self.editor.driver(font_ctx, layout_ctx);
-        if let Some(real) = &mut self.password_value {
-            driver.clear_compose();
-            let range = driver.editor.raw_selection().text_range();
-            let real_start = masked_byte_to_real_byte(real, range.start);
-            let real_end = masked_byte_to_real_byte(real, range.end);
-            real.replace_range(real_start..real_end, text);
-            driver.insert_or_replace_selection(&mask_text(text));
-            debug_assert_eq!(
-                driver.editor.raw_text().len(),
-                real.chars().count() * PASSWORD_MASK_CHAR_LEN
-            );
-        } else {
-            driver.insert_or_replace_selection(text);
-        }
+        self.password_mask.insert_or_replace_selection(
+            &mut self.editor,
+            font_ctx,
+            layout_ctx,
+            text,
+        );
     }
 
     fn apply_delete(
@@ -313,26 +202,8 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         delete_op: impl FnOnce(&mut PlainEditorDriver<'_, TextBrush>),
     ) {
-        let mut driver = self.editor.driver(font_ctx, layout_ctx);
-        if let Some(real) = &mut self.password_value {
-            driver.clear_compose();
-            let old_len = driver.editor.raw_text().len();
-            delete_op(&mut driver);
-            let new_len = driver.editor.raw_text().len();
-            let deleted_bytes = old_len.saturating_sub(new_len);
-            if deleted_bytes > 0 {
-                let deleted_start = driver.editor.raw_selection().text_range().start;
-                let real_start = masked_byte_to_real_byte(real, deleted_start);
-                let real_end = masked_byte_to_real_byte(real, deleted_start + deleted_bytes);
-                real.replace_range(real_start..real_end, "");
-            }
-            debug_assert_eq!(
-                driver.editor.raw_text().len(),
-                real.chars().count() * PASSWORD_MASK_CHAR_LEN
-            );
-        } else {
-            delete_op(&mut driver);
-        }
+        self.password_mask
+            .apply_delete(&mut self.editor, font_ctx, layout_ctx, delete_op);
     }
 
     /// The laid-out text size in CSS pixels, if the editor's layout is up to date.
@@ -1063,29 +934,14 @@ impl TextInputData {
             BlitzImeEvent::Preedit(text, cursor) => {
                 if text.is_empty() {
                     self.editor.driver(font_ctx, layout_ctx).clear_compose();
-                } else if let Some(real) = &mut self.password_value {
-                    if self.editor.raw_compose().is_none()
-                        && !self.editor.raw_selection().is_collapsed()
-                    {
-                        let range = self.editor.raw_selection().text_range();
-                        let real_start = masked_byte_to_real_byte(real, range.start);
-                        let real_end = masked_byte_to_real_byte(real, range.end);
-                        real.replace_range(real_start..real_end, "");
-                    }
-                    let masked = mask_text(&text);
-                    let masked_cursor = cursor.map(|(start, end)| {
-                        (
-                            real_byte_to_masked_byte(&text, start),
-                            real_byte_to_masked_byte(&text, end),
-                        )
-                    });
-                    self.editor
-                        .driver(font_ctx, layout_ctx)
-                        .set_compose(&masked, masked_cursor);
                 } else {
-                    self.editor
-                        .driver(font_ctx, layout_ctx)
-                        .set_compose(&text, cursor);
+                    self.password_mask.set_compose(
+                        &mut self.editor,
+                        font_ctx,
+                        layout_ctx,
+                        &text,
+                        cursor,
+                    );
                 }
                 Some(GeneratedTextInputEvent::PreEditChange)
             }
