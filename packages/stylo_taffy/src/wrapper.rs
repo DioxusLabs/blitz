@@ -211,9 +211,18 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
     #[inline]
     fn overflow(&self) -> taffy::Point<taffy::Overflow> {
         let box_styles = self.style.get_box();
+        // A replaced element is never a scroll container: `hidden`, `scroll` and `auto` clip it as
+        // `clip` does, so it keeps its automatic minimum size as a flex or grid item. Browsers
+        // treat it so, and the UA stylesheet's `overflow: hidden` on inner `<svg>` relies on it.
+        // https://drafts.csswg.org/css-overflow-3/#overflow-control
+        let replaced = self.flags.contains(StyleFlags::IS_REPLACED);
+        let used = |value| match convert::overflow(value) {
+            taffy::Overflow::Hidden | taffy::Overflow::Scroll if replaced => taffy::Overflow::Clip,
+            overflow => overflow,
+        };
         let overflow = taffy::Point {
-            x: convert::overflow(box_styles.overflow_x),
-            y: convert::overflow(box_styles.overflow_y),
+            x: used(box_styles.overflow_x),
+            y: used(box_styles.overflow_y),
         };
         self.layout_wm().logical_point(overflow)
     }
