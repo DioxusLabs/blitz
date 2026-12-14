@@ -11,6 +11,7 @@ CSS text processing for [Parley](https://github.com/linebender/parley): `text-tr
 - **`InlineBuilder`** drives Parley's `StyleRunBuilder` from a tree of styled spans (`push_span`, `push_modified_span`, `pop_span`), pushing text nodes, generated text, line breaks, inline boxes, and floats. It applies CSS `text-transform`, collapses white space according to each span's `TextStyle`, and records a `TextOffsetMap` in a single pass.
 - **`InlineBuilderScratch`** holds reusable buffers (the span stack and transformer scratch space) to avoid reallocating between inline formatting contexts.
 - **`TextOffsetMap<Id>`** maps UTF-8 byte offsets between source text nodes (identified by a generic `Id`) and the collapsed, transformed layout text.
+- **`TextEditor`** wraps Parley's `PlainEditor` for form controls. The text and selection it reports are those of the field's value, and nothing else can reach the `PlainEditor` inside it.
 - **`TextTransformer`** can also be used standalone to apply `CaseTransform` (`uppercase`, `lowercase`, `capitalize`, `math-auto`, `full-width`, `full-size-kana`) while reporting length-changing `TextChange`s.
 
 ## Example

@@ -36,8 +36,8 @@ use blitz_traits::time::Timestamp;
 use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, local_name};
-use parley::{FontContext, PlainEditorDriver};
-use parley_web::InlineBuilderScratch;
+use parley::FontContext;
+use parley_web::{InlineBuilderScratch, TextEditorDriver};
 use selectors::matching::QuirksMode;
 use smallvec::SmallVec;
 use std::any::Any;
@@ -3154,7 +3154,7 @@ impl BaseDocument {
     pub fn with_text_input(
         &mut self,
         node_id: NodeId,
-        cb: impl FnOnce(PlainEditorDriver<TextBrush>),
+        cb: impl FnOnce(TextEditorDriver<TextBrush>),
     ) {
         let Some(node) = self.nodes.get_mut(node_id) else {
             return;

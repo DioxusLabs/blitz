@@ -4,6 +4,7 @@ use blitz_traits::{
 };
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{FontContext, LayoutContext};
+use parley_web::TextEditor;
 
 use crate::text::parley::TextBrush;
 use crate::util::ACTION_MOD;
@@ -16,8 +17,8 @@ pub enum GeneratedTextInputEvent {
 }
 
 pub struct TextInputData {
-    /// A parley TextEditor instance
-    pub editor: Box<parley::PlainEditor<TextBrush>>,
+    /// The editor holding the input's value, selection and text layout
+    pub editor: Box<TextEditor<TextBrush>>,
     wrap_width: Option<f32>,
     /// Whether the input is a singleline or multiline input
     pub is_multiline: bool,
@@ -42,7 +43,7 @@ impl Clone for TextInputData {
 
 impl TextInputData {
     pub fn new(is_multiline: bool) -> Self {
-        let editor = Box::new(parley::PlainEditor::new(16.0));
+        let editor = Box::new(TextEditor::new(16.0));
         Self {
             editor,
             wrap_width: None,
@@ -63,7 +64,7 @@ impl TextInputData {
     pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
         self.wrap_width = width;
         self.editor
-            .set_width(width.map(|width| width * self.editor.get_scale()));
+            .set_width(width.map(|width| width * self.editor.scale()));
     }
 
     /// Returns the CSS-pixel offset that centers a single line in the content box.
@@ -85,7 +86,7 @@ impl TextInputData {
         click_count: u16,
         shift: bool,
     ) {
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
         let (x, y) = (point.x * scale, point.y * scale);
         let mut driver = self.editor.driver(font_ctx, layout_ctx);
         match click_count {
@@ -103,7 +104,7 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         point: taffy::Point<f32>,
     ) {
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
         self.editor
             .driver(font_ctx, layout_ctx)
             .extend_selection_to_point(point.x * scale, point.y * scale);
@@ -151,7 +152,7 @@ impl TextInputData {
             return;
         };
         // Convert the caret from device pixels to CSS pixels to match the text size.
-        let scale = self.editor.get_scale();
+        let scale = self.editor.scale();
 
         // The caret geometry relative to the start of the text content.
         let Some(caret) = self.editor.cursor_geometry(1.5) else {
@@ -283,14 +284,14 @@ impl TextInputData {
                 match c.to_lowercase().as_str() {
                     // Copying leaves the value as it was: no `input` event.
                     "c" => {
-                        if let Some(text) = driver.editor.selected_text() {
+                        if let Some(text) = driver.editor().selected_text() {
                             let _ = shell_provider.set_clipboard_text(text.to_owned());
                         }
                         return None;
                     }
                     // A cut is an edit only when it removed something.
                     "x" => {
-                        let text = driver.editor.selected_text()?;
+                        let text = driver.editor().selected_text()?;
                         let _ = shell_provider.set_clipboard_text(text.to_owned());
                         driver.delete_selection()
                     }
@@ -481,7 +482,7 @@ impl TextInputData {
             }
             // Deletes content from the insertion point to the beginning of the current line.
             "deleteToBeginningOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
+                if driver.editor().selection_is_collapsed() {
                     driver.select_to_line_start();
                 }
                 driver.delete_selection();
@@ -489,14 +490,14 @@ impl TextInputData {
             }
             // Deletes content from the insertion point to the beginning of the current paragraph.
             "deleteToEndOfLine:" => {
-                if driver.editor.raw_selection().is_collapsed() {
+                if driver.editor().selection_is_collapsed() {
                     driver.select_to_line_end();
                 }
                 driver.delete_selection();
                 return Some(GeneratedTextInputEvent::Input);
             }
             "deleteToBeginningOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
+                if driver.editor().selection_is_collapsed() {
                     driver.select_to_hard_line_start();
                 }
                 driver.delete_selection();
@@ -505,7 +506,7 @@ impl TextInputData {
 
             // Deletes content from the insertion point to the end of the current line.
             "deleteToEndOfParagraph:" => {
-                if driver.editor.raw_selection().is_collapsed() {
+                if driver.editor().selection_is_collapsed() {
                     driver.select_to_hard_line_end();
                 }
                 driver.delete_selection();
@@ -523,7 +524,7 @@ impl TextInputData {
             }
             // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
             "yank:" => {
-                if let Some(text) = driver.editor.selected_text() {
+                if let Some(text) = driver.editor().selected_text() {
                     let _ = shell_provider.set_clipboard_text(text.to_owned());
                     driver.delete_selection();
                     return Some(GeneratedTextInputEvent::Input);
@@ -860,16 +861,15 @@ mod tests {
             .driver(&mut font_ctx, &mut layout_ctx)
             .select_byte_range(6, 6);
         input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
-        let selection = input.editor.raw_selection();
-        assert!(selection.is_collapsed());
-        assert_eq!(selection.focus().index(), "Hello @world ".len());
+        assert!(input.editor.selection_is_collapsed());
+        assert_eq!(input.editor.selection_focus(), "Hello @world ".len());
         // The same value leaves the caret where it is.
         input
             .editor
             .driver(&mut font_ctx, &mut layout_ctx)
             .select_byte_range(6, 6);
         input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
-        assert_eq!(input.editor.raw_selection().focus().index(), 6);
+        assert_eq!(input.editor.selection_focus(), 6);
     }
 
     #[test]
