@@ -396,10 +396,14 @@ impl EventHandler for DioxusEventHandler<'_> {
 
             DomEventData::Select(data) => Some(wrap_event_data(NativeSelectionData(data.clone()))),
 
-            DomEventData::Submit(data) => {
+            DomEventData::Submit(_) | DomEventData::Reset(_) => {
+                let submitter = match &event.data {
+                    DomEventData::Submit(data) => data.submitter,
+                    _ => None,
+                };
                 let entries = doc
                     .inner()
-                    .construct_form_entry_list(event.target, data.submitter);
+                    .construct_form_entry_list(event.target, submitter);
                 let values = entries
                     .iter()
                     .map(|Entry { name, value }| {

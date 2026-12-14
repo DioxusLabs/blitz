@@ -652,6 +652,13 @@ pub(crate) fn handle_click(
                 break 'matched;
             }
 
+            if el.is_reset_button() {
+                if let Some(form_owner) = doc.controls_to_form.get(&node_id).copied() {
+                    doc.queue_reset_form(form_owner, timestamp);
+                }
+                break 'matched;
+            }
+
             if let SpecialElementData::TextInput(_) = el.special_data {
                 break 'matched;
             }
@@ -800,7 +807,7 @@ pub(crate) fn handle_click(
                             .set(qual_name!("value", html), &file.to_string_lossy());
                     }
                     let text_content = match files.len() {
-                        0 => "No Files Selected".to_string(),
+                        0 => crate::form::EMPTY_FILE_INPUT_LABEL.to_string(),
                         1 => files
                             .first()
                             .unwrap()

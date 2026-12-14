@@ -121,7 +121,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
         DomEventData::FocusOut(_) => None,
-        DomEventData::Submit(_) => None,
+        DomEventData::Submit(_) | DomEventData::Reset(_) => None,
 
         // `dragenter` will be recreated by the sub-document's event driver from
         // `DragOver` events
@@ -412,6 +412,9 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::Submit(data) => {
             doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
+        }
+        DomEventData::Reset(_) => {
+            doc.reset_form(target_node_id);
         }
         DomEventData::DragEnter(_) => {
             // Do nothing (no default action)
