@@ -85,3 +85,29 @@ fn hover_and_active_propagate_to_inline_ancestors_of_inline_box() {
         assert!(!is_hovered(&doc, id));
     }
 }
+
+#[test]
+fn reinserted_subtree_does_not_keep_hover_or_active() {
+    let mut doc = make_doc(
+        r#"<body style="margin:0">
+        <div id="parent"><div id="child" style="height:40px"></div></div>
+        <div id="away" style="position:absolute;top:100px;width:100px"></div>"#,
+    );
+    let parent = node_id(&doc, "#parent");
+    let child = node_id(&doc, "#child");
+    let away = node_id(&doc, "#away");
+    doc.set_hover_to(10.0, 10.0);
+    doc.active_node();
+    assert!(is_hovered(&doc, child));
+    assert!(is_active(&doc, child));
+
+    doc.mutate().remove_node(parent);
+    doc.unactive_node();
+    doc.mutate().append_children(away, &[parent]);
+    doc.resolve_at_time_origin();
+
+    for id in [parent, child] {
+        assert!(!is_hovered(&doc, id));
+        assert!(!is_active(&doc, id));
+    }
+}
