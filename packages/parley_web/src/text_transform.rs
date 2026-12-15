@@ -462,8 +462,8 @@ impl<'a> OutputSink<'a> {
     ///
     /// The whole of `text` is case mapped at once, so that mappings that depend on context
     /// (a final sigma, Dutch `IJ`) apply. Each character is then given its share of the output
-    /// by case mapping it with any combining marks after it. Greek uppercase can add or drop
-    /// a mark depending on the neighboring letters, so use the marks from the full mapping there.
+    /// by case mapping it with any combining marks after it. Use the run of marks after the
+    /// first output character from the full mapping, since context can change its length.
     fn push_cased(&mut self, text: &str, lang: &LanguageIdentifier, case: TextCase) {
         let map: CaseMapping = match case {
             TextCase::Uppercase => uppercase,
@@ -471,9 +471,6 @@ impl<'a> OutputSink<'a> {
             TextCase::Capitalize => titlecase_segment,
             _ => unreachable!(),
         };
-        let greek_uppercase = cfg!(feature = "text-transform-icu")
-            && case == TextCase::Uppercase
-            && lang.language.as_str() == "el";
         let source_start = self.source_len;
         let mut cased = std::mem::take(&mut *self.cased);
         cased.clear();
@@ -484,7 +481,6 @@ impl<'a> OutputSink<'a> {
             let mut out = cased.as_str();
             let mut start = 0;
             let mut deleted_marks = Vec::new();
-            let mut isolated = String::new();
             'chunks: while start < text.len() {
                 let end = start + chunk_len(&text[start..]);
                 let chunk = &text[start..end];
@@ -493,14 +489,10 @@ impl<'a> OutputSink<'a> {
                     len
                 } else if chunk.len() == 1 {
                     1
-                } else if greek_uppercase && !chunk.as_bytes()[0].is_ascii() {
-                    isolated.clear();
-                    map(chunk, lang, &mut isolated);
-                    isolated.chars().count() - marks_after_first(&isolated) + marks_after_first(out)
                 } else {
-                    let mut count = CharCount(0);
+                    let mut count = CharCount::default();
                     map(chunk, lang, &mut count);
-                    count.0
+                    count.total - count.marks_after_first + marks_after_first(out)
                 };
                 // The character gets what its marks don't.
                 let mut marks = mapped.saturating_sub(1).min(len - 1);
@@ -603,14 +595,37 @@ impl<'a> OutputSink<'a> {
     }
 }
 
-/// Counts the characters written to it.
-struct CharCount(usize);
+/// Counts characters and the run of combining marks immediately after the first one.
+#[derive(Default)]
+struct CharCount {
+    total: usize,
+    marks_after_first: usize,
+}
 
 impl fmt::Write for CharCount {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.0 += s.chars().count();
+        let mut chars = s.chars();
+        while self.total <= 1 + self.marks_after_first {
+            let Some(c) = chars.next() else {
+                return Ok(());
+            };
+            self.write_char(c)?;
+        }
+        self.total += chars.count();
         Ok(())
     }
+
+    fn write_char(&mut self, c: char) -> fmt::Result {
+        if self.total == 1 + self.marks_after_first && is_combining_mark(c) {
+            self.marks_after_first += 1;
+        }
+        self.total += 1;
+        Ok(())
+    }
+}
+
+fn is_combining_mark(c: char) -> bool {
+    !c.is_ascii() && GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c))
 }
 
 /// The length of the first character of `text` and the combining marks after it.
@@ -618,16 +633,14 @@ fn chunk_len(text: &str) -> usize {
     let mut chars = text.char_indices();
     chars.next();
     chars
-        .find(|&(_, c)| {
-            c.is_ascii() || !GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c))
-        })
+        .find(|&(_, c)| !is_combining_mark(c))
         .map_or(text.len(), |(index, _)| index)
 }
 
 fn marks_after_first(text: &str) -> usize {
     text.chars()
         .skip(1)
-        .take_while(|&c| GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c)))
+        .take_while(|&c| is_combining_mark(c))
         .count()
 }
 
