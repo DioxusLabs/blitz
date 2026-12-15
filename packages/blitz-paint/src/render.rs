@@ -1516,6 +1516,7 @@ impl ElementCx<'_, '_> {
                     Color::new([1.0, 0.0, 0.0, 1.0])
                 }
                 DisplayInside::Grid
+                | DisplayInside::GridLanes
                 | DisplayInside::Table
                 | DisplayInside::None
                 | DisplayInside::Contents => Color::new([0.0, 0.0, 1.0, 1.0]),
