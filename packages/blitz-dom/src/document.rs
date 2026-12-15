@@ -1810,7 +1810,10 @@ impl BaseDocument {
                         };
                         images.get_mut(idx)
                     });
-                    if let Some(Some(layer_image)) = layer_image {
+                    // A restyle can reuse this layer index for a different URL mid-fetch.
+                    if let Some(Some(layer_image)) = layer_image
+                        && layer_image.url.as_str() == request_url
+                    {
                         layer_image.status = Status::Ok;
                         layer_image.image = image.clone();
                     }
