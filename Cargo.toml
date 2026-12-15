@@ -7,6 +7,7 @@ members = [
     "packages/blitz-html",
     "packages/blitz-net",
     "packages/blitz-paint",
+    "packages/blitz-render",
     "packages/blitz-vibey-script",
     "packages/blitz-shell",
     "packages/blitz-vibey-cdp-server",

@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-render"
-version = "0.1.0"
+version = "0.3.0-beta.7"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -194,10 +194,18 @@ dependencies = [
  "blitz-traits",
  "color",
  "data-url",
- "fontique",
  "image",
+ "parley",
  "peniko",
  "png",
+]
+
+[[package]]
+name = "blitz-render-python"
+version = "0.1.0"
+dependencies = [
+ "blitz-render",
+ "fontique",
  "pyo3",
 ]
 

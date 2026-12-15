@@ -1,5 +1,27 @@
-//! HTML to RGBA rendering. Nothing in here touches the Python interpreter.
+//! Render HTML to an image: parsing with `blitz-html`, rasterizing on the CPU with
+//! `vello_cpu`.
+//!
+//! This is the language-independent core of Blitz's bindings for other languages (see the
+//! `bindings` directory), and can be used from Rust directly:
+//!
+//! ```
+//! use blitz_render::{RenderOptions, render};
+//!
+//! let options = RenderOptions {
+//!     width: 200,
+//!     height: Some(100),
+//!     system_fonts: false,
+//!     ..Default::default()
+//! };
+//! let image = render("<h1 style='background: red'>Hello</h1>", &options, None).unwrap();
+//! assert_eq!((image.width, image.height), (200, 100));
+//! let png = image.to_png().unwrap();
+//! # assert!(png.starts_with(b"\x89PNG"));
+//! ```
 
+mod net;
+
+use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use anyrender::{AntiAliasing, PaintScene as _, render_to_buffer};
@@ -7,16 +29,19 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
-use blitz_traits::shell::{ColorScheme, Viewport};
-use color::{AlphaColor, Srgb};
-use fontique::{Blob, Collection, CollectionOptions, SourceCache};
+use blitz_traits::net::Url;
+use blitz_traits::shell::Viewport;
+use parley::fontique::{Blob, Collection, CollectionOptions, SourceCache};
 use peniko::Fill;
 use peniko::kurbo::Rect;
 
-use crate::net::PyNetProvider;
+pub use blitz_traits::shell::ColorScheme;
+pub use color::{AlphaColor, Srgb};
+
+use crate::net::FetcherNetProvider;
 
 /// The largest width or height (in physical pixels) that the renderer supports.
-pub(crate) const MAX_DIMENSION: u32 = u16::MAX as u32;
+pub const MAX_DIMENSION: u32 = u16::MAX as u32;
 
 /// The viewport height (in CSS pixels) that a document is laid out against when the
 /// output height is taken from the document.
@@ -27,25 +52,90 @@ const AUTO_VIEWPORT_HEIGHT: u32 = 600;
 /// (e.g. a font used by a stylesheet), so real documents need only a handful.
 const MAX_RESOLVE_PASSES: usize = 32;
 
-pub(crate) struct RenderOptions {
+/// Provides the resources (stylesheets, images, fonts) that a document refers to.
+///
+/// `data:` URLs are decoded by the renderer and never reach the fetcher.
+pub trait ResourceFetcher: Send + Sync {
+    /// Returns the content of the resource at `url` (which is absolute), or a description
+    /// of why it can't be loaded. A failed load doesn't fail the render.
+    ///
+    /// This is called on the thread that is rendering and may block.
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, String>;
+}
+
+impl<F: Fn(&str) -> Result<Vec<u8>, String> + Send + Sync> ResourceFetcher for F {
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, String> {
+        self(url)
+    }
+}
+
+/// An invalid option, or a document that can't be rendered with the given options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Debug, Clone)]
+pub struct RenderOptions {
     /// Viewport width in CSS pixels
     pub width: u32,
     /// Viewport height in CSS pixels. `None` sizes the output to the document's height.
     pub height: Option<u32>,
+    /// The number of physical pixels per CSS pixel
     pub scale: f32,
+    /// The URL that relative URLs in the document are resolved against
     pub base_url: Option<String>,
     /// Fill painted below the document. `None` leaves the image transparent.
     pub background: Option<AlphaColor<Srgb>>,
+    /// The value of the `prefers-color-scheme` media feature
     pub color_scheme: ColorScheme,
     /// Whether the fonts installed on the system are available to the document
     pub system_fonts: bool,
 }
 
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            width: 800,
+            height: None,
+            scale: 1.0,
+            base_url: None,
+            background: Some(AlphaColor::WHITE),
+            color_scheme: ColorScheme::Light,
+            system_fonts: true,
+        }
+    }
+}
+
+/// Parses a CSS color for use as [`RenderOptions::background`].
+pub fn parse_color(css: &str) -> Result<AlphaColor<Srgb>, Error> {
+    color::parse_color(css)
+        .map(|color| color.to_alpha_color())
+        .map_err(|err| Error(format!("invalid color: {err}")))
+}
+
 /// Non-premultiplied RGBA8 pixels in row-major order
-pub(crate) struct Rgba {
+#[derive(Debug, Clone)]
+pub struct Image {
     pub data: Vec<u8>,
+    /// Width in physical pixels
     pub width: u32,
+    /// Height in physical pixels
     pub height: u32,
+    /// The number of physical pixels per CSS pixel that the image was rendered at
+    pub scale: f32,
+}
+
+impl Image {
+    pub fn to_png(&self) -> Result<Vec<u8>, Error> {
+        encode_png(&self.data, self.width, self.height, self.scale)
+    }
 }
 
 /// The system's fonts are enumerated once per process: clones of this context share them
@@ -81,22 +171,35 @@ fn physical(css_px: f64, scale: f32) -> u32 {
     (css_px * scale as f64).round().max(1.0) as u32
 }
 
-pub(crate) fn render(
+/// Renders an HTML document. Resources other than `data:` URLs are loaded with `fetcher`,
+/// and fail to load without one.
+pub fn render(
     html: &str,
     options: &RenderOptions,
-    net: Arc<PyNetProvider>,
-) -> Result<Rgba, String> {
+    fetcher: Option<Arc<dyn ResourceFetcher>>,
+) -> Result<Image, Error> {
+    if options.width == 0 || options.height == Some(0) {
+        return Err(Error("width and height must be at least 1".into()));
+    }
     let scale = options.scale;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(Error("scale must be a positive number".into()));
+    }
+    if let Some(base_url) = &options.base_url {
+        Url::parse(base_url).map_err(|err| Error(format!("invalid base_url: {err}")))?;
+    }
+
     let width = physical(options.width as f64, scale);
     let viewport_height = physical(options.height.unwrap_or(AUTO_VIEWPORT_HEIGHT) as f64, scale);
     for (name, size) in [("width", width), ("height", viewport_height)] {
         if size > MAX_DIMENSION {
-            return Err(format!(
+            return Err(Error(format!(
                 "{name} * scale is {size}px, which exceeds the maximum of {MAX_DIMENSION}px"
-            ));
+            )));
         }
     }
 
+    let net = Arc::new(FetcherNetProvider::new(fetcher));
     let mut document = HtmlDocument::from_html(
         html,
         DocumentConfig {
@@ -116,9 +219,9 @@ pub(crate) fn render(
     // Requests complete synchronously, but their results are only applied by the next
     // resolve, which may in turn request more.
     for _ in 0..MAX_RESOLVE_PASSES {
-        net.take_completed();
+        net.take_started();
         document.resolve_at_time_origin();
-        if net.take_completed() == 0 {
+        if net.take_started() == 0 {
             break;
         }
     }
@@ -131,10 +234,10 @@ pub(crate) fn render(
             });
             let height = physical(document_height as f64, scale);
             if height > MAX_DIMENSION {
-                return Err(format!(
+                return Err(Error(format!(
                     "the document is {height}px tall at this scale, which exceeds the maximum \
                      of {MAX_DIMENSION}px. Pass an explicit height or a smaller scale"
-                ));
+                )));
             }
             height
         }
@@ -159,10 +262,11 @@ pub(crate) fn render(
     );
     unpremultiply(&mut data);
 
-    Ok(Rgba {
+    Ok(Image {
         data,
         width,
         height,
+        scale,
     })
 }
 
@@ -179,12 +283,8 @@ fn unpremultiply(data: &mut [u8]) {
     }
 }
 
-pub(crate) fn encode_png(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    scale: f32,
-) -> Result<Vec<u8>, String> {
+/// Encodes non-premultiplied RGBA8 pixels as a PNG. `scale` sets the PNG's pixel density.
+pub fn encode_png(data: &[u8], width: u32, height: u32, scale: f32) -> Result<Vec<u8>, Error> {
     // CSS defines 96px to the inch
     let pixels_per_meter = (96.0 * scale as f64 / 0.0254).round() as u32;
 
@@ -197,10 +297,12 @@ pub(crate) fn encode_png(
         yppu: pixels_per_meter,
         unit: png::Unit::Meter,
     }));
-    let mut writer = encoder.write_header().map_err(|err| err.to_string())?;
+    let mut writer = encoder
+        .write_header()
+        .map_err(|err| Error(err.to_string()))?;
     writer
         .write_image_data(data)
-        .map_err(|err| err.to_string())?;
-    writer.finish().map_err(|err| err.to_string())?;
+        .map_err(|err| Error(err.to_string()))?;
+    writer.finish().map_err(|err| Error(err.to_string()))?;
     Ok(out)
 }

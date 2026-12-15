@@ -1,19 +1,16 @@
 //! Python bindings for [Blitz](https://github.com/DioxusLabs/blitz): HTML in, image out.
 
 mod net;
-mod renderer;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use blitz_traits::net::Url;
-use blitz_traits::shell::ColorScheme;
+use blitz_render::{ColorScheme, RenderOptions, ResourceFetcher};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::net::PyNetProvider;
-use crate::renderer::{RenderOptions, Rgba};
+use crate::net::PyFetcher;
 
 /// A rendered image: non-premultiplied 8-bit RGBA pixels.
 #[pyclass(frozen, module = "blitz_render")]
@@ -55,8 +52,8 @@ impl Image {
     fn to_png<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let data = self.data.as_bytes(py);
         let png = py
-            .detach(|| renderer::encode_png(data, self.width, self.height, self.scale))
-            .map_err(PyRuntimeError::new_err)?;
+            .detach(|| blitz_render::encode_png(data, self.width, self.height, self.scale))
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
         Ok(PyBytes::new(py, &png))
     }
 
@@ -64,8 +61,8 @@ impl Image {
     fn save(&self, py: Python<'_>, path: PathBuf) -> PyResult<()> {
         let data = self.data.as_bytes(py);
         py.detach(|| {
-            let png = renderer::encode_png(data, self.width, self.height, self.scale)
-                .map_err(PyRuntimeError::new_err)?;
+            let png = blitz_render::encode_png(data, self.width, self.height, self.scale)
+                .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
             std::fs::write(path, png)?;
             Ok(())
         })
@@ -91,17 +88,7 @@ fn render_rgba(
     background: Option<&str>,
     color_scheme: &str,
     system_fonts: bool,
-) -> PyResult<Rgba> {
-    if width == 0 || height == Some(0) {
-        return Err(PyValueError::new_err("width and height must be at least 1"));
-    }
-    if !scale.is_finite() || scale <= 0.0 {
-        return Err(PyValueError::new_err("scale must be a positive number"));
-    }
-    if let Some(base_url) = &base_url {
-        Url::parse(base_url)
-            .map_err(|err| PyValueError::new_err(format!("invalid base_url: {err}")))?;
-    }
+) -> PyResult<blitz_render::Image> {
     if let Some(fetch) = &fetch
         && !fetch.bind(py).is_callable()
     {
@@ -109,9 +96,8 @@ fn render_rgba(
     }
     let background = background
         .map(|css| {
-            color::parse_color(css)
-                .map(|color| color.to_alpha_color())
-                .map_err(|err| PyValueError::new_err(format!("invalid background color: {err}")))
+            blitz_render::parse_color(css)
+                .map_err(|err| PyValueError::new_err(format!("invalid background {err}")))
         })
         .transpose()?;
     let color_scheme = match color_scheme {
@@ -133,16 +119,19 @@ fn render_rgba(
         color_scheme,
         system_fonts,
     };
-    let net = Arc::new(PyNetProvider::new(fetch));
+    let fetcher = fetch.map(|fetch| Arc::new(PyFetcher::new(fetch)));
+    let dyn_fetcher = fetcher
+        .clone()
+        .map(|fetcher| fetcher as Arc<dyn ResourceFetcher>);
 
     // Layout and painting don't need the interpreter, so other Python threads may run.
     // The fetch callback re-attaches to it for the duration of each call.
-    let result = py.detach(|| renderer::render(html, &options, net.clone()));
+    let result = py.detach(|| blitz_render::render(html, &options, dyn_fetcher));
 
-    if let Some(err) = net.take_error() {
+    if let Some(err) = fetcher.and_then(|fetcher| fetcher.take_error()) {
         return Err(err);
     }
-    result.map_err(PyValueError::new_err)
+    result.map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
 /// Render an HTML document to an RGBA image.
@@ -210,13 +199,13 @@ fn render_png<'py>(
         system_fonts,
     )?;
     let png = py
-        .detach(|| renderer::encode_png(&rgba.data, rgba.width, rgba.height, scale))
-        .map_err(PyRuntimeError::new_err)?;
+        .detach(|| blitz_render::encode_png(&rgba.data, rgba.width, rgba.height, scale))
+        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
     Ok(PyBytes::new(py, &png))
 }
 
 #[pymodule(name = "_native")]
-fn blitz_render(module: &Bound<'_, PyModule>) -> PyResult<()> {
+fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Image>()?;
     module.add_function(wrap_pyfunction!(render, module)?)?;
     module.add_function(wrap_pyfunction!(render_png, module)?)?;
