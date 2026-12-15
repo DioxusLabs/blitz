@@ -70,8 +70,8 @@ fn border_0_5px_at_scale_2_keeps_all_edges() {
 #[test]
 fn border_1px_at_fractional_scales_keeps_all_edges() {
     for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
-        let expected_dev_px = (1.0 * scale).floor().max(1.0);
-        let expected_css_px = expected_dev_px / scale;
+        let expected_device_px = (1.0 * scale).floor().max(1.0);
+        let expected_css_px = expected_device_px / scale;
         for offset in [0.0f32, 0.2, 0.4, 0.6, 0.8] {
             let left = 168.0 + offset;
             let top = 24.0 + offset;

@@ -11,7 +11,7 @@ use crate::node::Node;
 pub(crate) struct RoundedNodeLayout {
     pub layout: Layout,
     pub pos: Point<f32>,
-    pub rounded_dev_pos: Point<f32>,
+    pub rounded_device_pos: Point<f32>,
     pub content_box_subpixel_offset: Point<f32>,
 }
 
@@ -24,7 +24,7 @@ pub(crate) struct RoundedNodeLayout {
 pub(crate) fn round_node_layout(
     unrounded: Layout,
     parent_pos: Point<f32>,
-    rounded_parent_dev_pos: Point<f32>,
+    rounded_parent_device_pos: Point<f32>,
     scale: f32,
 ) -> RoundedNodeLayout {
     let pos = Point {
@@ -33,21 +33,21 @@ pub(crate) fn round_node_layout(
     };
     let size = unrounded.size;
 
-    let rounded_dev_pos = Point {
+    let rounded_device_pos = Point {
         x: (pos.x * scale).round(),
         y: (pos.y * scale).round(),
     };
-    let rounded_dev_end = Point {
+    let rounded_device_end = Point {
         x: ((pos.x + size.width) * scale).round(),
         y: ((pos.y + size.height) * scale).round(),
     };
 
-    let from_left = |v: f32| (((pos.x + v) * scale).round() - rounded_dev_pos.x) / scale;
-    let from_top = |v: f32| (((pos.y + v) * scale).round() - rounded_dev_pos.y) / scale;
+    let from_left = |v: f32| (((pos.x + v) * scale).round() - rounded_device_pos.x) / scale;
+    let from_top = |v: f32| (((pos.y + v) * scale).round() - rounded_device_pos.y) / scale;
     let from_right =
-        |v: f32| (rounded_dev_end.x - ((pos.x + size.width - v) * scale).round()) / scale;
+        |v: f32| (rounded_device_end.x - ((pos.x + size.width - v) * scale).round()) / scale;
     let from_bottom =
-        |v: f32| (rounded_dev_end.y - ((pos.y + size.height - v) * scale).round()) / scale;
+        |v: f32| (rounded_device_end.y - ((pos.y + size.height - v) * scale).round()) / scale;
     let round_border = |v: f32| {
         if v <= 0.0 {
             0.0
@@ -55,8 +55,8 @@ pub(crate) fn round_node_layout(
             (v * scale).round().max(1.0) / scale
         }
     };
-    let round_overflow_edge = |offset: f32, dev_offset: f32, edge: f32| {
-        let rounded = (((offset + edge) * scale).round() - dev_offset) / scale;
+    let round_overflow_edge = |offset: f32, device_offset: f32, edge: f32| {
+        let rounded = (((offset + edge) * scale).round() - device_offset) / scale;
         if rounded == 0.0 {
             // Keep left/top -0.0; ScrollableOverflow::new only re-packs right/bottom signs from reversed.
             rounded.copysign(edge)
@@ -67,12 +67,12 @@ pub(crate) fn round_node_layout(
 
     let mut layout = unrounded;
     layout.location = Point {
-        x: (rounded_dev_pos.x - rounded_parent_dev_pos.x) / scale,
-        y: (rounded_dev_pos.y - rounded_parent_dev_pos.y) / scale,
+        x: (rounded_device_pos.x - rounded_parent_device_pos.x) / scale,
+        y: (rounded_device_pos.y - rounded_parent_device_pos.y) / scale,
     };
     layout.size = Size {
-        width: (rounded_dev_end.x - rounded_dev_pos.x) / scale,
-        height: (rounded_dev_end.y - rounded_dev_pos.y) / scale,
+        width: (rounded_device_end.x - rounded_device_pos.x) / scale,
+        height: (rounded_device_end.y - rounded_device_pos.y) / scale,
     };
     layout.scrollbar_size = unrounded
         .scrollbar_size
@@ -92,25 +92,25 @@ pub(crate) fn round_node_layout(
     let overflow = unrounded.scrollable_overflow_rect.rect();
     layout.scrollable_overflow_rect = taffy::ScrollableOverflow::new(
         taffy::Rect {
-            left: round_overflow_edge(pos.x, rounded_dev_pos.x, overflow.left),
-            right: round_overflow_edge(pos.x, rounded_dev_pos.x, overflow.right),
-            top: round_overflow_edge(pos.y, rounded_dev_pos.y, overflow.top),
-            bottom: round_overflow_edge(pos.y, rounded_dev_pos.y, overflow.bottom),
+            left: round_overflow_edge(pos.x, rounded_device_pos.x, overflow.left),
+            right: round_overflow_edge(pos.x, rounded_device_pos.x, overflow.right),
+            top: round_overflow_edge(pos.y, rounded_device_pos.y, overflow.top),
+            bottom: round_overflow_edge(pos.y, rounded_device_pos.y, overflow.bottom),
         },
         unrounded.scrollable_overflow_rect.is_reversed(),
     );
 
     let content_box_subpixel_offset = Point {
         x: (pos.x + unrounded.border.left + unrounded.padding.left)
-            - (rounded_dev_pos.x / scale + layout.border.left + layout.padding.left),
+            - (rounded_device_pos.x / scale + layout.border.left + layout.padding.left),
         y: (pos.y + unrounded.border.top + unrounded.padding.top)
-            - (rounded_dev_pos.y / scale + layout.border.top + layout.padding.top),
+            - (rounded_device_pos.y / scale + layout.border.top + layout.padding.top),
     };
 
     RoundedNodeLayout {
         layout,
         pos,
-        rounded_dev_pos,
+        rounded_device_pos,
         content_box_subpixel_offset,
     }
 }
@@ -141,11 +141,11 @@ impl LayoutPassState<'_> {
         &mut self,
         node_id: NodeId,
         parent_pos: Point<f32>,
-        rounded_parent_dev_pos: Point<f32>,
+        rounded_parent_device_pos: Point<f32>,
         scale: f32,
     ) {
         let unrounded = self.get_unrounded_layout(node_id);
-        let rounded = round_node_layout(unrounded, parent_pos, rounded_parent_dev_pos, scale);
+        let rounded = round_node_layout(unrounded, parent_pos, rounded_parent_device_pos, scale);
         self.set_final_layout(node_id, &rounded.layout);
         set_content_box_subpixel_offset(
             self.node_from_id_mut(node_id),
@@ -155,12 +155,12 @@ impl LayoutPassState<'_> {
         for index in 0..self.child_count(node_id) {
             let child = self.get_child_id(node_id, index);
             if !self.is_out_of_flow(child) {
-                self.round_layout_inner(child, rounded.pos, rounded.rounded_dev_pos, scale);
+                self.round_layout_inner(child, rounded.pos, rounded.rounded_device_pos, scale);
             }
         }
         for index in 0..self.hoisted_child_count(node_id) {
             let child = self.get_hoisted_child_id(node_id, index);
-            self.round_layout_inner(child, rounded.pos, rounded.rounded_dev_pos, scale);
+            self.round_layout_inner(child, rounded.pos, rounded.rounded_device_pos, scale);
         }
     }
 }

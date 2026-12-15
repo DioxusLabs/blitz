@@ -239,7 +239,7 @@ impl LayoutPassState<'_> {
         placer_wm: WritingMode,
         placer_size: Size<f32>,
         parent_pos: Point<f32>,
-        rounded_parent_dev_pos: Point<f32>,
+        rounded_parent_device_pos: Point<f32>,
         scale: f32,
     ) {
         let node = &self.doc.nodes[dom_node_id(node_id)];
@@ -253,8 +253,12 @@ impl LayoutPassState<'_> {
             is_scroll_container,
         );
         let size = unrounded.size;
-        let rounded =
-            super::round::round_node_layout(unrounded, parent_pos, rounded_parent_dev_pos, scale);
+        let rounded = super::round::round_node_layout(
+            unrounded,
+            parent_pos,
+            rounded_parent_device_pos,
+            scale,
+        );
 
         // `unrounded_layout` is left in the placer's writing mode: Taffy's cache may skip re-placing
         // this node on a later layout, and only `final_layout` is read downstream.
@@ -272,7 +276,7 @@ impl LayoutPassState<'_> {
                     wm,
                     size,
                     rounded.pos,
-                    rounded.rounded_dev_pos,
+                    rounded.rounded_device_pos,
                     scale,
                 );
             }
@@ -284,7 +288,7 @@ impl LayoutPassState<'_> {
                 wm,
                 size,
                 rounded.pos,
-                rounded.rounded_dev_pos,
+                rounded.rounded_device_pos,
                 scale,
             );
         }
