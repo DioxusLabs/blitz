@@ -1532,6 +1532,10 @@ impl Node {
 
         if let Some(t) = self.transform().as_deref() {
             let p = t.inverse() * kurbo::Point::new(x as f64 * scale, y as f64 * scale);
+            // A non-invertible transform hides the entire subtree from hit testing.
+            if !p.is_finite() {
+                return None;
+            }
             x = (p.x / scale) as f32;
             y = (p.y / scale) as f32;
         }
