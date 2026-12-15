@@ -595,7 +595,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         timestamp: Timestamp,
     ) {
         let coords = self.pointer_coords(position);
-        let mods = self.input_state.modifiers;
+        let mods = self.input_state.modifiers();
         if let Some(drag) = &mut self.incoming_drag {
             drag.moved(
                 event_loop,
@@ -668,13 +668,14 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.request_redraw();
             },
             WindowEvent::ModifiersChanged(new_state) => {
-                self.input_state.modifiers = winit_modifiers_to_kbt_modifiers(new_state.state());
+                self.input_state.set_modifiers(winit_modifiers_to_kbt_modifiers(new_state.state()));
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                let modifiers = self.input_state.modifiers();
                 if let PhysicalKey::Code(key_code) = event.physical_key && event.state.is_pressed() {
-                        let ctrl = self.input_state.modifiers.contains(Modifiers::CONTROL);
-                        let meta = self.input_state.modifiers.contains(Modifiers::META);
-                        let alt = self.input_state.modifiers.contains(Modifiers::ALT);
+                        let ctrl = modifiers.contains(Modifiers::CONTROL);
+                        let meta = modifiers.contains(Modifiers::META);
+                        let alt = modifiers.contains(Modifiers::ALT);
 
                         // Ctrl/Super keyboard shortcuts
                         if ctrl | meta {
@@ -715,7 +716,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                 }
 
                 // Unmodified keypresses
-                let key_event_data = winit_key_event_to_blitz(&event, self.input_state.modifiers);
+                let key_event_data = winit_key_event_to_blitz(&event, modifiers);
                 let event = if event.state.is_pressed() {
                     UiEventData::KeyDown(key_event_data)
                 } else {
@@ -728,7 +729,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             WindowEvent::PointerEntered { /*device_id*/.. } => {}
             WindowEvent::PointerLeft { position, primary, kind, .. } => {
                 let id = pointer_kind_to_blitz(&kind, &mut self.pointer_ids);
-                let position = position.unwrap_or_else(|| self.input_state.pointer_pos.into());
+                let position = position.unwrap_or_else(|| self.input_state.pointer_pos().into());
                 let mut coords = self.pointer_coords(position);
                 if let Some(event) = self.input_state.cancel_pointer_on_leave(id, primary, position.into(), coords) {
                     self.doc.handle_ui_event(UiEvent::new(event, now));
@@ -796,9 +797,9 @@ impl<Rend: WindowRenderer> View<Rend> {
                         winit_core::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
                         _ => BlitzWheelSource::Unknown,
                     },
-                    coords: self.pointer_coords(self.input_state.pointer_pos.into()),
-                    buttons: self.input_state.buttons,
-                    mods: self.input_state.modifiers,
+                    coords: self.pointer_coords(self.input_state.pointer_pos().into()),
+                    buttons: self.input_state.buttons(),
+                    mods: self.input_state.modifiers(),
                     element: Default::default(),
                 };
 
@@ -815,9 +816,9 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.incoming_drag = Some(IncomingDrag::new(
                     event_loop,
                     id,
-                    self.pointer_coords(position.unwrap_or_else(|| self.input_state.pointer_pos.into())),
-                    self.input_state.modifiers,
-                    self.input_state.buttons,
+                    self.pointer_coords(position.unwrap_or_else(|| self.input_state.pointer_pos().into())),
+                    self.input_state.modifiers(),
+                    self.input_state.buttons(),
                 ));
                 if let Some(position) = position {
                     self.handle_drag_position(event_loop, position, None, now);

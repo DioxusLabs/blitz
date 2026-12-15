@@ -9,16 +9,33 @@ use std::sync::Arc;
 /// Input state for a view, independent of the window system.
 #[derive(Default)]
 pub struct ViewInputState {
-    pub modifiers: Modifiers,
-    pub buttons: MouseEventButtons,
+    modifiers: Modifiers,
+    buttons: MouseEventButtons,
     /// Last pointer position in physical pixels.
-    pub pointer_pos: (f64, f64),
+    pointer_pos: (f64, f64),
     /// Pressed non-mouse pointers, in press order. Dispatched events share this
     /// list, but entries in it have empty lists themselves to avoid cycles.
-    pub active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
+    active_events: Arc<AtomicRefCell<Vec<BlitzPointerEvent>>>,
 }
 
 impl ViewInputState {
+    pub fn modifiers(&self) -> Modifiers {
+        self.modifiers
+    }
+
+    pub fn set_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+    }
+
+    pub fn buttons(&self) -> MouseEventButtons {
+        self.buttons
+    }
+
+    /// Last pointer position in physical pixels.
+    pub fn pointer_pos(&self) -> (f64, f64) {
+        self.pointer_pos
+    }
+
     pub fn pointer_move(
         &mut self,
         id: BlitzPointerId,
@@ -180,11 +197,11 @@ mod tests {
 
     #[test]
     fn tracks_mouse_buttons_and_modifiers() {
-        let mut input = ViewInputState {
-            modifiers: Modifiers::CONTROL,
-            ..Default::default()
-        };
-        assert!(input.buttons.is_empty());
+        let mut input = ViewInputState::default();
+        assert!(input.modifiers().is_empty());
+        input.set_modifiers(Modifiers::CONTROL);
+        assert_eq!(input.modifiers(), Modifiers::CONTROL);
+        assert!(input.buttons().is_empty());
         for (button, state, expected) in [
             (
                 MouseEventButton::Main,
@@ -228,9 +245,9 @@ mod tests {
                 },
             );
             assert_eq!(dispatched, 1);
-            assert_eq!(input.buttons, expected);
+            assert_eq!(input.buttons(), expected);
         }
-        assert_eq!(input.pointer_pos, (2.0, 0.0));
+        assert_eq!(input.pointer_pos(), (2.0, 0.0));
     }
 
     #[test]
@@ -268,7 +285,7 @@ mod tests {
         let event =
             input.pointer_move(id, true, (8.0, 0.0), coords(4.0), PointerDetails::default());
         assert!(matches!(event, UiEventData::PointerMove(_)));
-        assert_eq!(input.pointer_pos, (8.0, 0.0));
+        assert_eq!(input.pointer_pos(), (8.0, 0.0));
         input.pointer_button(
             id,
             true,
@@ -299,7 +316,7 @@ mod tests {
                 .cancel_pointer_on_leave(id, true, (2.0, 0.0), coords(1.0))
                 .is_none()
         );
-        assert_eq!(input.pointer_pos, (0.0, 0.0));
+        assert_eq!(input.pointer_pos(), (0.0, 0.0));
 
         input.pointer_button(
             id,
@@ -314,7 +331,7 @@ mod tests {
                 .cancel_pointer_on_leave(BlitzPointerId::MOUSE, true, (4.0, 0.0), coords(2.0))
                 .is_none()
         );
-        assert_eq!(input.buttons, MouseEventButtons::Primary);
+        assert_eq!(input.buttons(), MouseEventButtons::Primary);
 
         let Some(UiEventData::PointerCancel(event)) =
             input.cancel_pointer_on_leave(id, true, (6.0, 0.0), coords(3.0))
@@ -324,7 +341,7 @@ mod tests {
         assert_eq!(event.id, id);
         assert!(event.active_pointers.borrow().is_empty());
         assert!(event.buttons.is_empty());
-        assert_eq!(input.pointer_pos, (6.0, 0.0));
+        assert_eq!(input.pointer_pos(), (6.0, 0.0));
         assert!(
             matches!(input.pointer_leave(id, true, coords(3.0)), UiEventData::PointerLeave(event) if event.id == id && event.buttons.is_empty())
         );
