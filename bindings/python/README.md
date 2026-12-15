@@ -76,12 +76,15 @@ png = blitz_render.render_png(page.read_text(), base_url=page.as_uri(), fetch=fe
 | --- | --- | --- |
 | `background` | `"white"` | CSS color painted below the document. `None` gives a transparent image. |
 | `color_scheme` | `"light"` | Value of the `prefers-color-scheme` media feature: `"light"` or `"dark"`. |
+| `system_fonts` | `True` | Whether the fonts installed on the system are available. |
 
 Rendering releases the GIL, so documents can be rendered in parallel from multiple threads.
 
 ### Fonts
 
 Text uses the fonts installed on the system. On a machine without any (a minimal container, for example), provide fonts with `@font-face` rules, served through `fetch` or embedded as `data:` URLs.
+
+Pass `system_fonts=False` to skip loading the system's fonts. That makes rendering faster and independent of the machine it runs on, but text is then only drawn in fonts loaded with `@font-face`.
 
 ## Development
 

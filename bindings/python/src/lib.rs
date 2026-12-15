@@ -90,6 +90,7 @@ fn render_rgba(
     fetch: Option<Py<PyAny>>,
     background: Option<&str>,
     color_scheme: &str,
+    system_fonts: bool,
 ) -> PyResult<Rgba> {
     if width == 0 || height == Some(0) {
         return Err(PyValueError::new_err("width and height must be at least 1"));
@@ -130,6 +131,7 @@ fn render_rgba(
         base_url,
         background,
         color_scheme,
+        system_fonts,
     };
     let net = Arc::new(PyNetProvider::new(fetch));
 
@@ -145,7 +147,7 @@ fn render_rgba(
 
 /// Render an HTML document to an RGBA image.
 #[pyfunction]
-#[pyo3(signature = (html, *, width=800, height=None, scale=1.0, base_url=None, fetch=None, background=Some("white"), color_scheme="light"))]
+#[pyo3(signature = (html, *, width=800, height=None, scale=1.0, base_url=None, fetch=None, background=Some("white"), color_scheme="light", system_fonts=true))]
 #[allow(clippy::too_many_arguments)]
 fn render(
     py: Python<'_>,
@@ -157,6 +159,7 @@ fn render(
     fetch: Option<Py<PyAny>>,
     background: Option<&str>,
     color_scheme: &str,
+    system_fonts: bool,
 ) -> PyResult<Image> {
     let rgba = render_rgba(
         py,
@@ -168,6 +171,7 @@ fn render(
         fetch,
         background,
         color_scheme,
+        system_fonts,
     )?;
     Ok(Image {
         width: rgba.width,
@@ -179,7 +183,7 @@ fn render(
 
 /// Render an HTML document to a PNG.
 #[pyfunction]
-#[pyo3(signature = (html, *, width=800, height=None, scale=1.0, base_url=None, fetch=None, background=Some("white"), color_scheme="light"))]
+#[pyo3(signature = (html, *, width=800, height=None, scale=1.0, base_url=None, fetch=None, background=Some("white"), color_scheme="light", system_fonts=true))]
 #[allow(clippy::too_many_arguments)]
 fn render_png<'py>(
     py: Python<'py>,
@@ -191,6 +195,7 @@ fn render_png<'py>(
     fetch: Option<Py<PyAny>>,
     background: Option<&str>,
     color_scheme: &str,
+    system_fonts: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let rgba = render_rgba(
         py,
@@ -202,6 +207,7 @@ fn render_png<'py>(
         fetch,
         background,
         color_scheme,
+        system_fonts,
     )?;
     let png = py
         .detach(|| renderer::encode_png(&rgba.data, rgba.width, rgba.height, scale))

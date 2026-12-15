@@ -74,6 +74,12 @@ def test_background():
     assert pixel(image, 35, 35) == (0, 255, 0, 255)
 
 
+def test_without_system_fonts():
+    html = '<body style="margin:0;font:40px sans-serif">Hello'
+    image = blitz_render.render(html, width=200, height=60, system_fonts=False)
+    assert image.data == b"\xff" * len(image.data)
+
+
 def test_color_scheme():
     html = """
         <style>

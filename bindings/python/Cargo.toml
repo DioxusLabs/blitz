@@ -33,7 +33,7 @@ anyrender = "0.16.0"
 anyrender_vello_cpu = "0.20.0"
 peniko = "0.6.0"
 color = "0.3"
-# Not used directly: loads fontconfig at runtime (Linux) so that wheels don't link against it
+# The feature loads fontconfig at runtime (Linux) so that wheels don't link against it
 fontique = { version = "0.14.0", features = ["fontconfig-dlopen"] }
 
 # Decoding / encoding

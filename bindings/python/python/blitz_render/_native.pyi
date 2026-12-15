@@ -41,6 +41,7 @@ def render(
     fetch: FetchCallback | None = None,
     background: str | None = "white",
     color_scheme: Literal["light", "dark"] = "light",
+    system_fonts: bool = True,
 ) -> Image:
     """Render an HTML document to an RGBA image.
 
@@ -52,12 +53,14 @@ def render(
         ``height * scale`` pixels.
     :param base_url: The URL that relative URLs in the document are resolved against.
         Without it, resources referenced by a relative URL are not loaded.
-    :param fetch: Provides the document's resources (stylesheets, images, fonts, iframes).
+    :param fetch: Provides the document's resources (stylesheets, images, fonts).
         ``data:`` URLs are decoded without calling it. An exception raised by the callback
         aborts the render and is re-raised.
     :param background: A CSS color painted below the document, or ``None`` for a
         transparent image.
     :param color_scheme: The value of the ``prefers-color-scheme`` media feature.
+    :param system_fonts: Whether the fonts installed on the system are available. If
+        ``False``, text is only drawn in fonts that the document loads with ``@font-face``.
     :raises ValueError: If an argument is invalid or the image would exceed 65535 pixels
         in either dimension.
     """
@@ -72,6 +75,7 @@ def render_png(
     fetch: FetchCallback | None = None,
     background: str | None = "white",
     color_scheme: Literal["light", "dark"] = "light",
+    system_fonts: bool = True,
 ) -> bytes:
     """Render an HTML document to a PNG.
 

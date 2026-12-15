@@ -1,14 +1,15 @@
 //! HTML to RGBA rendering. Nothing in here touches the Python interpreter.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyrender::{AntiAliasing, PaintScene as _, render_to_buffer};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::DocumentConfig;
+use blitz_dom::{DocumentConfig, FontContext};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use color::{AlphaColor, Srgb};
+use fontique::{Blob, Collection, CollectionOptions, SourceCache};
 use peniko::Fill;
 use peniko::kurbo::Rect;
 
@@ -36,6 +37,8 @@ pub(crate) struct RenderOptions {
     /// Fill painted below the document. `None` leaves the image transparent.
     pub background: Option<AlphaColor<Srgb>>,
     pub color_scheme: ColorScheme,
+    /// Whether the fonts installed on the system are available to the document
+    pub system_fonts: bool,
 }
 
 /// Non-premultiplied RGBA8 pixels in row-major order
@@ -43,6 +46,35 @@ pub(crate) struct Rgba {
     pub data: Vec<u8>,
     pub width: u32,
     pub height: u32,
+}
+
+/// The system's fonts are enumerated once per process: clones of this context share them
+/// (and the font files that have been read), while fonts that a document registers with
+/// `@font-face` stay private to its clone.
+static SYSTEM_FONT_CONTEXT: LazyLock<Mutex<FontContext>> =
+    LazyLock::new(|| Mutex::new(new_font_context(true)));
+
+/// The same font context that Blitz creates by default, with or without system fonts.
+fn new_font_context(system_fonts: bool) -> FontContext {
+    let mut font_ctx = FontContext {
+        source_cache: SourceCache::new_shared(),
+        collection: Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts,
+        }),
+    };
+    font_ctx
+        .collection
+        .register_fonts(Blob::new(Arc::new(blitz_dom::BULLET_FONT) as _), None);
+    font_ctx
+}
+
+fn font_context(system_fonts: bool) -> FontContext {
+    if system_fonts {
+        SYSTEM_FONT_CONTEXT.lock().unwrap().clone()
+    } else {
+        new_font_context(false)
+    }
 }
 
 fn physical(css_px: f64, scale: f32) -> u32 {
@@ -70,6 +102,7 @@ pub(crate) fn render(
         DocumentConfig {
             base_url: options.base_url.clone(),
             net_provider: Some(net.clone()),
+            font_ctx: Some(font_context(options.system_fonts)),
             viewport: Some(Viewport::new(
                 width,
                 viewport_height,
