@@ -27,10 +27,7 @@ pub(crate) fn round_node_layout(
     rounded_parent_device_pos: Point<f32>,
     scale: f32,
 ) -> RoundedNodeLayout {
-    let pos = Point {
-        x: parent_pos.x + unrounded.location.x,
-        y: parent_pos.y + unrounded.location.y,
-    };
+    let pos = parent_pos + unrounded.location;
     let size = unrounded.size;
 
     let rounded_device_pos = Point {
