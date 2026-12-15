@@ -238,8 +238,9 @@ impl TextTransformer {
         output.white_space_collapse = transform.white_space_collapse;
         match case {
             TextCase::None => output.push_source(text),
-            TextCase::Uppercase => output.push_cased(text, &transform.lang, uppercase, false),
-            TextCase::Lowercase => output.push_cased(text, &transform.lang, lowercase, false),
+            TextCase::Uppercase | TextCase::Lowercase => {
+                output.push_cased(text, &transform.lang, case);
+            }
             TextCase::MathAuto => math_auto(text, &mut output),
             TextCase::Capitalize => {
                 // Pending (collapsed) whitespace always ends the preceding word, so no
@@ -461,37 +462,44 @@ impl<'a> OutputSink<'a> {
     ///
     /// The whole of `text` is case mapped at once, so that mappings that depend on context
     /// (a final sigma, Dutch `IJ`) apply. Each character is then given its share of the output
-    /// by case mapping it alone, with any combining marks after it, as only those affect it. If
-    /// context changed how many characters that makes, the rest of `text` maps as a whole.
-    /// If `first_only`, `case` maps only the first character and leaves the rest unchanged.
-    fn push_cased(
-        &mut self,
-        text: &str,
-        lang: &LanguageIdentifier,
-        case: CaseMapping,
-        first_only: bool,
-    ) {
+    /// by case mapping it with any combining marks after it. Greek uppercase can add or drop
+    /// a mark depending on the neighboring letters, so use the marks from the full mapping there.
+    fn push_cased(&mut self, text: &str, lang: &LanguageIdentifier, case: TextCase) {
+        let map: CaseMapping = match case {
+            TextCase::Uppercase => uppercase,
+            TextCase::Lowercase => lowercase,
+            TextCase::Capitalize => titlecase_segment,
+            _ => unreachable!(),
+        };
+        let greek_uppercase = cfg!(feature = "text-transform-icu")
+            && case == TextCase::Uppercase
+            && lang.language.as_str() == "el";
         let source_start = self.source_len;
         let mut cased = std::mem::take(&mut *self.cased);
         cased.clear();
-        case(text, lang, &mut cased);
+        map(text, lang, &mut cased);
         if cased == text {
             self.push_source(text);
         } else {
             let mut out = cased.as_str();
             let mut start = 0;
             let mut deleted_marks = Vec::new();
+            let mut isolated = String::new();
             'chunks: while start < text.len() {
                 let end = start + chunk_len(&text[start..]);
                 let chunk = &text[start..end];
                 let len = chunk.chars().count();
-                let mapped = if first_only && start > 0 {
+                let mapped = if case == TextCase::Capitalize && start > 0 {
                     len
                 } else if chunk.len() == 1 {
                     1
+                } else if greek_uppercase && !chunk.as_bytes()[0].is_ascii() {
+                    isolated.clear();
+                    map(chunk, lang, &mut isolated);
+                    isolated.chars().count() - marks_after_first(&isolated) + marks_after_first(out)
                 } else {
                     let mut count = CharCount(0);
-                    case(chunk, lang, &mut count);
+                    map(chunk, lang, &mut count);
                     count.0
                 };
                 // The character gets what its marks don't.
@@ -616,6 +624,13 @@ fn chunk_len(text: &str) -> usize {
         .map_or(text.len(), |(index, _)| index)
 }
 
+fn marks_after_first(text: &str) -> usize {
+    text.chars()
+        .skip(1)
+        .take_while(|&c| GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c)))
+        .count()
+}
+
 /// Finds deleted marks if the retained marks form an unchanged subsequence. Match from the
 /// end since a dot-above deletion in Lithuanian or Turkic can only remove the first dot.
 fn match_retained_marks(chunk: &str, mapped_marks: &str, deleted_marks: &mut Vec<usize>) -> bool {
@@ -673,7 +688,7 @@ fn capitalize(
             match part.find(is_typographic_letter_unit) {
                 Some(letter_start) if !first_letter_already_seen => {
                     output.push_source(&part[..letter_start]);
-                    output.push_cased(&part[letter_start..], lang, titlecase_segment, true);
+                    output.push_cased(&part[letter_start..], lang, TextCase::Capitalize);
                 }
                 _ => output.push_source(part),
             }
