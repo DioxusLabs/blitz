@@ -32,7 +32,7 @@ pub struct TextLayout {
     pub span_cb_flags: stylo_taffy::StyleFlags,
     /// Offset (in physical CSS px) of the unrounded content box origin from the rounded one in
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
-    /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
+    /// position while box edges stay snapped. Set by the layout rounding pass.
     pub content_box_subpixel_offset: taffy::Point<f32>,
     /// Maps DOM offsets in the formatting context to byte offsets in `text`.
     pub offset_map: TextOffsetMap,

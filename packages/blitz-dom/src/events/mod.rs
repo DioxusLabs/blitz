@@ -10,7 +10,7 @@ use blitz_traits::events::{
     BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent, UiEventData,
 };
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
-pub(crate) use ime::handle_ime_event;
+pub(crate) use ime::ImeComposition;
 use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{
@@ -105,6 +105,9 @@ fn map_dom_event_to_ui_event(
         DomEventData::BeforeInput(_) => None,
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
         DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
+        DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -321,7 +324,7 @@ pub(crate) fn handle_dom_event(
             );
         }
         DomEventData::Ime(event) => {
-            handle_ime_event(doc, event.clone(), timestamp);
+            doc.handle_ime_event(event.clone(), timestamp);
         }
         DomEventData::BeforeInput(before_input) => {
             if event.is_trusted() {
@@ -331,7 +334,12 @@ pub(crate) fn handle_dom_event(
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => {
             doc.handle_clipboard_event(event, false);
         }
-        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => {
+        DomEventData::Input(_)
+        | DomEventData::Change(_)
+        | DomEventData::Select(_)
+        | DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {

@@ -254,6 +254,9 @@ pub enum DomEventKind {
     Cut,
     Paste,
     Reset,
+    CompositionStart,
+    CompositionUpdate,
+    CompositionEnd,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -310,6 +313,9 @@ impl FromStr for DomEventKind {
             "change" => Ok(Self::Change),
             "select" => Ok(Self::Select),
             "composition" => Ok(Self::Ime),
+            "compositionstart" => Ok(Self::CompositionStart),
+            "compositionupdate" => Ok(Self::CompositionUpdate),
+            "compositionend" => Ok(Self::CompositionEnd),
 
             "focus" => Ok(Self::Focus),
             "blur" => Ok(Self::Blur),
@@ -414,6 +420,9 @@ pub enum DomEventData {
     Cut(BlitzClipboardEvent),
     Paste(BlitzClipboardEvent),
     Reset(BlitzResetEvent),
+    CompositionStart(BlitzCompositionEvent),
+    CompositionUpdate(BlitzCompositionEvent),
+    CompositionEnd(BlitzCompositionEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -474,6 +483,9 @@ impl DomEventData {
             Self::Change { .. } => "change",
             Self::Select { .. } => "select",
             Self::Ime { .. } => "composition",
+            Self::CompositionStart { .. } => "compositionstart",
+            Self::CompositionUpdate { .. } => "compositionupdate",
+            Self::CompositionEnd { .. } => "compositionend",
 
             Self::Focus { .. } => "focus",
             Self::Blur { .. } => "blur",
@@ -550,6 +562,9 @@ impl DomEventData {
             Self::Change { .. } => DomEventKind::Change,
             Self::Select { .. } => DomEventKind::Select,
             Self::Ime { .. } => DomEventKind::Ime,
+            Self::CompositionStart { .. } => DomEventKind::CompositionStart,
+            Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
+            Self::CompositionEnd { .. } => DomEventKind::CompositionEnd,
 
             Self::Focus { .. } => DomEventKind::Focus,
             Self::Blur { .. } => DomEventKind::Blur,
@@ -620,6 +635,8 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::BeforeInput(event) => !event.is_composing,
+            Self::CompositionStart { .. } => true,
+            Self::CompositionUpdate { .. } | Self::CompositionEnd { .. } => false,
             Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
@@ -694,6 +711,9 @@ impl DomEventData {
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
             Self::BeforeInput { .. } => true,
+            Self::CompositionStart { .. }
+            | Self::CompositionUpdate { .. }
+            | Self::CompositionEnd { .. } => true,
             Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
@@ -1403,6 +1423,11 @@ pub struct BlitzBeforeInputEvent {
 #[derive(Clone, Debug)]
 pub struct BlitzInputEvent {
     pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BlitzCompositionEvent {
+    pub data: SmolStr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

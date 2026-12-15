@@ -1,7 +1,7 @@
 use blitz_traits::{
     SmolStr,
     events::{
-        BlitzBeforeInputEvent, BlitzImeEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
+        BlitzBeforeInputEvent, BlitzInputType, BlitzKeyEvent, BlitzSelectEvent,
         BlitzSelectionDirection,
     },
 };
@@ -18,6 +18,9 @@ pub enum GeneratedTextInputEvent {
     Input,
     Select,
     PreEditChange,
+    CompositionStart,
+    CompositionUpdate(SmolStr),
+    CompositionEnd(SmolStr),
     Submit,
 }
 
@@ -41,7 +44,7 @@ pub struct TextInputData {
     pub scroll_offset: f32,
     /// Offset (in physical CSS px) of the unrounded content box origin from the rounded one in
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
-    /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
+    /// position while box edges stay snapped. Set by the layout rounding pass.
     pub content_box_subpixel_offset: taffy::Point<f32>,
 }
 
@@ -385,8 +388,7 @@ impl TextInputData {
         layout_ctx: &mut LayoutContext<TextBrush>,
         event: BlitzKeyEvent,
     ) -> Option<GeneratedTextInputEvent> {
-        // Do nothing if it is a keyup event
-        if !event.state.is_pressed() {
+        if !event.state.is_pressed() || event.is_composing {
             return None;
         }
 
@@ -911,71 +913,11 @@ impl TextInputData {
 
         None
     }
-
-    pub(crate) fn apply_ime_event(
-        &mut self,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        event: BlitzImeEvent,
-    ) -> Option<GeneratedTextInputEvent> {
-        match event {
-            BlitzImeEvent::Enabled => {
-                // Do nothing
-                None
-            }
-            BlitzImeEvent::Disabled => {
-                self.editor.driver(font_ctx, layout_ctx).clear_compose();
-                Some(GeneratedTextInputEvent::PreEditChange)
-            }
-            BlitzImeEvent::Commit(text) => {
-                let is_composing = self.editor.is_composing();
-                let input_type = if is_composing {
-                    BlitzInputType::InsertCompositionText
-                } else {
-                    BlitzInputType::InsertText
-                };
-                Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, Some(SmolStr::from(text)), is_composing),
-                ))
-            }
-            BlitzImeEvent::Preedit(text, cursor) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if text.is_empty() {
-                    driver.clear_compose();
-                } else {
-                    driver.set_compose(&text, cursor);
-                }
-                Some(GeneratedTextInputEvent::PreEditChange)
-            }
-            BlitzImeEvent::DeleteSurrounding {
-                before_bytes,
-                after_bytes,
-            } => {
-                let _ = before_bytes;
-                let _ = after_bytes;
-                // TODO
-                None
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn apply_ime_and_before_input(
-        input: &mut TextInputData,
-        font_ctx: &mut FontContext,
-        layout_ctx: &mut LayoutContext<TextBrush>,
-        event: BlitzImeEvent,
-    ) {
-        if let Some(GeneratedTextInputEvent::BeforeInput(before_input)) =
-            input.apply_ime_event(font_ctx, layout_ctx, event)
-        {
-            input.apply_before_input_event(font_ctx, layout_ctx, &before_input);
-        }
-    }
 
     #[test]
     fn a_new_value_puts_the_caret_at_its_end() {
@@ -998,48 +940,5 @@ mod tests {
             .select_byte_range(6, 6);
         input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
         assert_eq!(input.editor.selection_focus(), 6);
-    }
-
-    #[test]
-    fn ime_commit_replaces_preedit() {
-        for committed in ["完成", ""] {
-            for cursor in [Some((3, 3)), None] {
-                let mut input = TextInputData::new(false);
-                let mut font_ctx = FontContext::new();
-                let mut layout_ctx = LayoutContext::new();
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Preedit("仮".into(), cursor),
-                );
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Commit(committed.into()),
-                );
-                assert_eq!(input.editor.text(), committed);
-                apply_ime_and_before_input(
-                    &mut input,
-                    &mut font_ctx,
-                    &mut layout_ctx,
-                    BlitzImeEvent::Disabled,
-                );
-                assert_eq!(input.editor.text(), committed);
-            }
-        }
-    }
-
-    #[test]
-    fn ime_commit_without_preedit() {
-        let mut input = TextInputData::new(false);
-        apply_ime_and_before_input(
-            &mut input,
-            &mut FontContext::new(),
-            &mut LayoutContext::new(),
-            BlitzImeEvent::Commit("text".into()),
-        );
-        assert_eq!(input.editor.text(), "text");
     }
 }

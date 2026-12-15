@@ -248,6 +248,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                if let Some(target) = hover_node_id
+                    && doc.focus_node_id == Some(target)
+                {
+                    doc.finish_pending_composition(target, timestamp);
+                }
             }
             UiEventData::PointerUp(event) => {
                 hover_node_id = self.handle_pointer_move(event, timestamp);
@@ -365,10 +370,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
-            UiEventData::KeyUp(data) => {
+            UiEventData::KeyUp(mut data) => {
+                data.is_composing |= self.doc.inner().is_composing_node(target);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
-            UiEventData::KeyDown(data) => {
+            UiEventData::KeyDown(mut data) => {
+                let mut doc = self.doc.inner_mut();
+                doc.finish_pending_composition(target, timestamp);
+                data.is_composing |= doc.is_composing_node(target);
+                drop(doc);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {

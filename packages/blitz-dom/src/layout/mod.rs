@@ -35,6 +35,7 @@ pub(crate) mod list;
 pub(crate) mod multicol;
 pub(crate) mod paint_tree;
 pub(crate) mod replaced;
+pub(crate) mod round;
 pub(crate) mod table;
 #[cfg(feature = "writing-mode")]
 pub(crate) mod writing_mode;

@@ -1304,6 +1304,55 @@ fn beforeinput_event_is_exposed_as_input_event_and_cancelable() {
 }
 
 #[test]
+fn ime_commit_dispatches_composition_events_and_non_cancelable_beforeinput() {
+    use blitz_traits::events::BlitzImeEvent;
+
+    let mut doc = doc_from_html(
+        r#"
+        <html><body>
+            <input id="inp">
+            <div id="log"></div>
+            <script>
+                const inp = document.getElementById("inp");
+                const log = document.getElementById("log");
+                const entries = [];
+                for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {
+                    document.body.addEventListener(type, (e) => {
+                        entries.push([e.type, e instanceof CompositionEvent, e.data, e.cancelable].join(":"));
+                        log.textContent = entries.join("|");
+                    });
+                }
+                inp.addEventListener("beforeinput", (e) => {
+                    e.preventDefault();
+                    entries.push([e.type, e.inputType, e.data, e.isComposing, e.defaultPrevented].join(":"));
+                });
+                inp.addEventListener("input", () => entries.push("input:" + inp.value));
+            </script>
+        </body></html>
+        "#,
+    );
+    doc.inner_mut().resolve_frame(Default::default());
+    let inp_id = doc.inner().query_selector("#inp").unwrap().unwrap();
+    doc.inner_mut().set_focus_to(inp_id);
+    for event in [
+        BlitzImeEvent::Preedit("ㅎ".into(), Some((3, 3))),
+        BlitzImeEvent::Preedit(String::new(), None),
+        BlitzImeEvent::Commit("한".into()),
+    ] {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::Ime(event)));
+    }
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        text_of_selector(&doc, "#log"),
+        concat!(
+            "compositionstart:true::true|compositionupdate:true:ㅎ:false|",
+            "compositionupdate:true:한:false|beforeinput:insertCompositionText:한:true:false|",
+            "input:한|compositionend:true:한:false",
+        )
+    );
+}
+
+#[test]
 fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
     use blitz_traits::events::{BlitzKeyEvent, KeyState};
     use keyboard_types::{Code, Key, Location};

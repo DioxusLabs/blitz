@@ -22,7 +22,7 @@ use blitz_traits::shell::Viewport;
 use selectors::matching::ElementSelectorFlags;
 use style::Atom;
 use style::invalidation::element::restyle_hints::RestyleHint;
-use style::stylesheets::OriginSet;
+use style::stylesheets::Origin;
 use style_dom::ElementState;
 use thin_vec::ThinVec;
 
@@ -1464,7 +1464,7 @@ impl<'doc> DocumentMutator<'doc> {
         self.doc.stylist.remove_stylesheet(stylesheet, &guard);
         self.doc
             .stylist
-            .force_stylesheet_origins_dirty(OriginSet::all());
+            .force_stylesheet_origins_dirty(Origin::Author.into());
 
         self.doc.nodes_to_stylesheet.remove(&node_id);
         self.doc.stylesheet_generation += 1;
