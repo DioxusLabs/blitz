@@ -31,7 +31,7 @@ fn overflowing_label_does_not_intercept_clicks_on_submit() {
             body { margin: 0 }
             #tile {
                 position: relative; overflow: hidden; box-sizing: border-box;
-                width: 100px; height: 60px; border: 5px solid; border-radius: 20px;
+                width: 100px; height: 60px; border: 5px solid;
             }
             label::before {
                 content: ""; position: absolute; display: block;
@@ -51,7 +51,6 @@ fn overflowing_label_does_not_intercept_clicks_on_submit() {
 
     assert_eq!(h.base().element_from_point(50.0, 80.0), Some(submit));
     assert_eq!(h.base().element_from_point(50.0, 58.0), Some(tile));
-    assert_eq!(h.base().element_from_point(6.0, 6.0), Some(tile));
     assert_eq!(h.base().element_from_point(50.0, 30.0), Some(label));
     h.click_at(50.0, 80.0);
     assert!(h.query("#a:checked").is_none());

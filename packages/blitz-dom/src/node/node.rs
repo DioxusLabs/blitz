@@ -30,7 +30,7 @@ use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::values::computed::Display as StyloDisplay;
-use style::values::computed::{BorderCornerRadius, CSSPixelLength, Contain, Rotate};
+use style::values::computed::{Contain, Rotate};
 use style::values::generics::transform::{Scale, Translate};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_dom::ElementState;
@@ -1500,11 +1500,18 @@ impl Node {
 
     /// The axes in which this node clips its painted contents.
     pub fn overflow_clip_axes(&self, styles: &ComputedValues) -> BlitzPoint<bool> {
+        let box_style = styles.get_box();
+        let axes = BlitzPoint {
+            x: box_style.overflow_x != Overflow::Visible,
+            y: box_style.overflow_y != Overflow::Visible,
+        };
         if self.is_root_element() {
             return BlitzPoint { x: false, y: false };
         }
-        let box_style = styles.get_box();
-        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
+        if axes.x && axes.y {
+            return axes;
+        }
+        let contain_paint = box_style.contain.contains(Contain::PAINT) && {
             let display = styles.clone_display();
             let is_internal_table_box_other_than_cell = display.outside()
                 == DisplayOutside::InternalTable
@@ -1517,9 +1524,10 @@ impl Node {
                     || el.sub_doc_data().is_some()
                     || el.text_input_data().is_some()
             });
-        BlitzPoint {
-            x: clips_both_axes || box_style.overflow_x != Overflow::Visible,
-            y: clips_both_axes || box_style.overflow_y != Overflow::Visible,
+        if clips_both_axes {
+            BlitzPoint { x: true, y: true }
+        } else {
+            axes
         }
     }
 
@@ -1530,75 +1538,23 @@ impl Node {
         }
 
         let layout = self.final_layout();
-        let (x, y) = (f64::from(x), f64::from(y));
-        let (width, height) = (f64::from(layout.size.width), f64::from(layout.size.height));
-        let mut left = f64::from(layout.border.left);
-        let mut right = width - f64::from(layout.border.right);
-        let top = f64::from(layout.border.top);
-        let bottom = height - f64::from(layout.border.bottom);
-        let is_text_input = self
-            .element_data()
-            .and_then(|el| el.text_input_data())
-            .is_some();
-        if is_text_input {
-            left += f64::from(layout.padding.left);
-            right -= f64::from(layout.padding.right);
-        }
-        if (axes.x && (x < left || x > right)) || (axes.y && (y < top || y > bottom)) {
+        if axes.y && (y < layout.border.top || y > layout.size.height - layout.border.bottom) {
             return true;
         }
-        if !(axes.x && axes.y) || is_text_input {
+        if !axes.x {
             return false;
         }
-
-        // Like the paint clip, inset the normalized border-box radii to the padding box.
-        let border = styles.get_border();
-        let resolve = |radius: &BorderCornerRadius| {
-            kurbo::Vec2::new(
-                f64::from(
-                    radius
-                        .0
-                        .width
-                        .0
-                        .resolve(CSSPixelLength::new(layout.size.width))
-                        .px(),
-                ),
-                f64::from(
-                    radius
-                        .0
-                        .height
-                        .0
-                        .resolve(CSSPixelLength::new(layout.size.height))
-                        .px(),
-                ),
-            )
-        };
-        let tl = resolve(&border.border_top_left_radius);
-        let tr = resolve(&border.border_top_right_radius);
-        let br = resolve(&border.border_bottom_right_radius);
-        let bl = resolve(&border.border_bottom_left_radius);
-        let factor = (width / (tl.x + tr.x))
-            .min(width / (bl.x + br.x))
-            .min(height / (tl.y + bl.y))
-            .min(height / (tr.y + br.y))
-            .min(1.0);
-        [
-            (tl, x, y, left, top),
-            (tr, width - x, y, width - right, top),
-            (br, width - x, height - y, width - right, height - bottom),
-            (bl, x, height - y, left, height - bottom),
-        ]
-        .into_iter()
-        .any(|(radius, x, y, inset_x, inset_y)| {
-            let radius = radius * factor;
-            radius.x > inset_x
-                && radius.y > inset_y
-                && x < radius.x
-                && y < radius.y
-                && ((radius.x - x) / (radius.x - inset_x)).powi(2)
-                    + ((radius.y - y) / (radius.y - inset_y)).powi(2)
-                    > 1.0
-        })
+        let mut left = layout.border.left;
+        let mut right = layout.size.width - layout.border.right;
+        if self
+            .element_data()
+            .and_then(|el| el.text_input_data())
+            .is_some()
+        {
+            left += layout.padding.left;
+            right -= layout.padding.right;
+        }
+        x < left || x > right
     }
 
     /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
