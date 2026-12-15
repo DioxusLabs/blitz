@@ -499,7 +499,7 @@ impl BaseDocument {
         #[cfg(feature = "writing-mode")]
         state.physicalise_and_round_layout(root_element_id);
         #[cfg(not(feature = "writing-mode"))]
-        taffy::round_layout(&mut state, root_element_id);
+        state.round_layout(root_element_id);
 
         // println!("\n\n");
         // taffy::print_tree(self, root_node_id)

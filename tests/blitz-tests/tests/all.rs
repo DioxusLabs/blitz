@@ -15,6 +15,7 @@ mod autofocus_attribute;
 mod auxclick;
 mod background_size;
 mod beforeinput;
+mod border_rounding;
 mod br_trailing_line;
 mod button_alignment;
 mod button_cursor;
