@@ -37,10 +37,6 @@ pub(crate) fn round_node_layout(
     let rounded_device_pos = pos.map(|v| (v * scale).round());
     let rounded_device_end = end.map(|v| (v * scale).round());
 
-    let from_left = |v: f32| (((pos.x + v) * scale).round() - rounded_device_pos.x) / scale;
-    let from_top = |v: f32| (((pos.y + v) * scale).round() - rounded_device_pos.y) / scale;
-    let from_right = |v: f32| (rounded_device_end.x - ((end.x - v) * scale).round()) / scale;
-    let from_bottom = |v: f32| (rounded_device_end.y - ((end.y - v) * scale).round()) / scale;
     let round_border = |v: f32| {
         if v <= 0.0 {
             0.0
@@ -74,11 +70,12 @@ pub(crate) fn round_node_layout(
         .map(|v| (v * scale).round() / scale);
     layout.border = unrounded.border.map(round_border);
     layout.padding = taffy::Rect {
-        left: from_left(unrounded.padding.left),
-        right: from_right(unrounded.padding.right),
-        top: from_top(unrounded.padding.top),
-        bottom: from_bottom(unrounded.padding.bottom),
-    };
+        left: ((pos.x + unrounded.padding.left) * scale).round() - rounded_device_pos.x,
+        right: rounded_device_end.x - ((end.x - unrounded.padding.right) * scale).round(),
+        top: ((pos.y + unrounded.padding.top) * scale).round() - rounded_device_pos.y,
+        bottom: rounded_device_end.y - ((end.y - unrounded.padding.bottom) * scale).round(),
+    }
+    .map(|v| v / scale);
     let overflow = unrounded.scrollable_overflow_rect.rect();
     layout.scrollable_overflow_rect = taffy::ScrollableOverflow::new(
         taffy::Rect {
