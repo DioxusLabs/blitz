@@ -170,6 +170,30 @@ fn password_ime_preedit_is_masked_and_kept_out_of_the_value() {
 }
 
 #[test]
+fn password_ime_deletes_value_bytes_around_masked_preedit() {
+    let mut harness = password_input("aé🔑b");
+    let target = harness.focused().unwrap();
+    harness.base_mut().with_text_input(target, |mut driver| {
+        driver.select_byte_range(3, 3);
+    });
+    harness.ime(BlitzImeEvent::Preedit("仮".into(), Some((3, 3))));
+    harness.ime(BlitzImeEvent::DeleteSurrounding {
+        before_bytes: 2,
+        after_bytes: 4,
+    });
+    assert_eq!(
+        state(&harness),
+        ("ab".into(), "•••".into(), Range::from(1..1))
+    );
+
+    harness.ime(BlitzImeEvent::Commit("漢".into()));
+    assert_eq!(
+        state(&harness),
+        ("a漢b".into(), "•••".into(), Range::from(4..4))
+    );
+}
+
+#[test]
 fn password_has_one_bullet_per_grapheme_cluster() {
     // A family emoji is five characters, and a letter with a combining accent is two.
     let mut harness = password_input("👨‍👩‍👧xe\u{301}");

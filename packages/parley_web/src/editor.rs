@@ -494,6 +494,81 @@ where
         clear_compose();
     }
 
+    /// Delete bytes before and after the selection without deleting the selection or preedit.
+    /// Each side is clamped to the value and skipped if it would split a UTF-8 character.
+    /// Returns whether any bytes were deleted.
+    pub fn delete_surrounding(&mut self, before_bytes: usize, after_bytes: usize) -> bool {
+        if before_bytes == 0 && after_bytes == 0 {
+            return false;
+        }
+
+        let plain = &self.editor.editor;
+        let compose = plain.raw_compose();
+        let (anchor, focus) = if let Some(range) = compose {
+            let caret = self.editor.value_offset(range.start);
+            (caret, caret)
+        } else {
+            (
+                self.editor.selection_anchor(),
+                self.editor.selection_focus(),
+            )
+        };
+        let start = anchor.min(focus);
+        let end = anchor.max(focus);
+        let value = self.editor.text();
+        let before = start.saturating_sub(before_bytes);
+        let after = end.saturating_add(after_bytes).min(value.len());
+        let before = if value.is_char_boundary(before) {
+            before
+        } else {
+            start
+        };
+        let after = if value.is_char_boundary(after) {
+            after
+        } else {
+            end
+        };
+        if before == start && after == end {
+            return false;
+        }
+
+        let mut value = value.into_owned();
+        value.replace_range(end..after, "");
+        value.replace_range(before..start, "");
+        let deleted_before = start - before;
+        let (anchor, focus) = (anchor - deleted_before, focus - deleted_before);
+        let (mut displayed, anchor, focus) = if self.editor.is_masked() {
+            let mask = Mask::new(value);
+            let offsets = (mask.displayed_offset(anchor), mask.displayed_offset(focus));
+            let displayed = mask.displayed();
+            self.editor.mask = Some(mask);
+            (displayed, offsets.0, offsets.1)
+        } else {
+            (value, anchor, focus)
+        };
+
+        if let Some(range) = compose {
+            let preedit = &plain.raw_text()[range.clone()];
+            let selection = plain.raw_selection();
+            let cursor_offset = |index: usize| index.clamp(range.start, range.end) - range.start;
+            let cursor_anchor = anchor + cursor_offset(selection.anchor().index());
+            let cursor_focus = anchor + cursor_offset(selection.focus().index());
+            displayed.insert_str(anchor, preedit);
+            let preedit_end = anchor + preedit.len();
+
+            // Restore the exact preedit range even if the edit joined two grapheme clusters.
+            // Setting the text and range this way leaves cursor visibility unchanged.
+            let mut plain = self.plain();
+            plain.editor.set_text(&displayed);
+            plain.set_compose_byte_range(anchor, preedit_end);
+            plain.select_byte_range(cursor_anchor, cursor_focus);
+        } else {
+            self.editor.editor.set_text(&displayed);
+            self.select_displayed(anchor, focus);
+        }
+        true
+    }
+
     // --- Moving the caret ---
     forward! {
         /// Move the caret to a point in layout coordinates.

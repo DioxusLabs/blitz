@@ -275,6 +275,56 @@ fn enabled_and_delete_surrounding_do_not_end_composition() {
 }
 
 #[test]
+fn ime_deletes_on_both_sides_of_the_selection() {
+    for (anchor, focus, expected) in [(3, 3, "abef"), (4, 2, "acdf")] {
+        let mut harness = input_harness();
+        harness.ime(commit("abcdef"));
+        let target = harness.node("#text");
+        harness.base_mut().with_text_input(target, |mut driver| {
+            driver.select_byte_range(anchor, focus);
+        });
+
+        assert_eq!(
+            record(
+                &mut harness,
+                [BlitzImeEvent::DeleteSurrounding {
+                    before_bytes: 1,
+                    after_bytes: 1,
+                }],
+            ),
+            ["input"]
+        );
+        assert_value(&harness, expected);
+        harness.base_mut().with_text_input(target, |driver| {
+            assert_eq!(driver.editor().selection_anchor(), anchor - 1);
+            assert_eq!(driver.editor().selection_focus(), focus - 1);
+        });
+    }
+}
+
+#[test]
+fn ime_clamps_delete_surrounding_and_does_not_split_characters() {
+    let mut harness = input_harness();
+    harness.ime(commit("é한x"));
+    let target = harness.node("#text");
+    harness.base_mut().with_text_input(target, |mut driver| {
+        driver.select_byte_range(2, 2);
+    });
+
+    let delete = |before_bytes, after_bytes| BlitzImeEvent::DeleteSurrounding {
+        before_bytes,
+        after_bytes,
+    };
+    assert!(record(&mut harness, [delete(1, 1)]).is_empty());
+    assert_value(&harness, "é한x");
+    assert_eq!(record(&mut harness, [delete(usize::MAX, 1)]), ["input"]);
+    assert_value(&harness, "한x");
+    assert!(record(&mut harness, [delete(1, 0)]).is_empty());
+    assert_eq!(record(&mut harness, [delete(0, usize::MAX)]), ["input"]);
+    assert_value(&harness, "");
+}
+
+#[test]
 fn blur_clears_preedit_before_change_and_focus_events() {
     for switch_focus in [false, true] {
         for committed in ["", "x"] {
@@ -465,6 +515,45 @@ fn dioxus_cancel_and_restart_have_empty_end_data() {
         "start:|update:a|end:|start:|update:b|end:"
     );
     assert_value(&harness, "");
+}
+
+#[test]
+fn ime_deletes_around_preedit_without_changing_its_cursor_or_ending_composition() {
+    for cursor in [Some((3, 6)), None] {
+        let mut harness = Harness::from_component(composition_app);
+        harness.click("#text");
+        harness.ime(commit("abcd"));
+        let target = harness.node("#text");
+        harness.base_mut().with_text_input(target, |mut driver| {
+            driver.select_byte_range(2, 2);
+        });
+        harness.ime(BlitzImeEvent::Preedit("仮名".into(), cursor));
+
+        harness.ime(BlitzImeEvent::DeleteSurrounding {
+            before_bytes: 1,
+            after_bytes: 1,
+        });
+        assert_value(&harness, "ad");
+        assert_eq!(
+            harness.text_content("#log"),
+            "input:abcd|start:|update:仮名|input:ad"
+        );
+        harness.base_mut().with_text_input(target, |driver| {
+            let editor = driver.editor();
+            let (anchor, focus) = cursor.unwrap_or((0, 0));
+            assert_eq!(editor.raw_text(), "a仮名d");
+            assert_eq!(editor.selection_anchor(), 1 + anchor);
+            assert_eq!(editor.selection_focus(), 1 + focus);
+            assert_eq!(editor.cursor_geometry(1.0).is_some(), cursor.is_some());
+        });
+
+        harness.ime(commit("漢"));
+        assert_value(&harness, "a漢d");
+        assert_eq!(
+            harness.text_content("#log"),
+            "input:abcd|start:|update:仮名|input:ad|update:漢|input:a漢d|end:漢"
+        );
+    }
 }
 
 fn keydown_app() -> Element {
