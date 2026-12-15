@@ -1,0 +1,48 @@
+[package]
+name = "blitz-render"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96.0"
+description = "Python bindings for Blitz: render HTML/CSS to PNG or RGBA images"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/blitz"
+readme = "README.md"
+publish = false
+exclude = ["/dist"]
+
+[lib]
+name = "blitz_render"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+
+blitz-dom = { path = "../../packages/blitz-dom", default-features = false, features = [
+    "svg",
+    "woff",
+    "system-fonts",
+    "floats",
+    "text-transform-icu",
+] }
+blitz-html = { path = "../../packages/blitz-html", default-features = false }
+blitz-paint = { path = "../../packages/blitz-paint", default-features = false, features = ["svg"] }
+blitz-traits = { path = "../../packages/blitz-traits", default-features = false }
+
+# Rendering
+anyrender = "0.16.0"
+anyrender_vello_cpu = "0.20.0"
+peniko = "0.6.0"
+color = "0.3"
+# Not used directly: loads fontconfig at runtime (Linux) so that wheels don't link against it
+fontique = { version = "0.14.0", features = ["fontconfig-dlopen"] }
+
+# Decoding / encoding
+data-url = "0.3.1"
+png = "0.18"
+# Not used directly: selects the image formats that Blitz can decode
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

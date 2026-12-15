@@ -29,7 +29,8 @@ members = [
     "examples/wgpu_texture",
     "examples/wasm_hello",
 ]
-exclude = ["sites"]
+# bindings/python is built with maturin, and links against Python
+exclude = ["sites", "bindings/python"]
 resolver = "2"
 
 [workspace.package]
