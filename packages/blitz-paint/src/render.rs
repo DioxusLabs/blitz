@@ -36,7 +36,7 @@ use style::{
         style_structs::Font,
     },
     values::{
-        computed::{CSSPixelLength, Contain, Overflow},
+        computed::CSSPixelLength,
         specified::box_::{DisplayInside, DisplayOutside},
         specified::image::ImageRendering,
     },
@@ -347,37 +347,6 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         );
     }
 
-    /// The axes in which a node clips its overflow.
-    fn clipped_axes(&self, node: &Node, styles: &ComputedValues) -> BlitzPoint<bool> {
-        if self.root_element_id == Some(node.id) {
-            return BlitzPoint { x: false, y: false };
-        }
-        let box_style = styles.get_box();
-        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
-            let display = styles.clone_display();
-            let is_internal_table_box_other_than_cell = display.outside()
-                == DisplayOutside::InternalTable
-                && display.inside() != DisplayInside::TableCell;
-            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
-        };
-        let element = node.element_data();
-        let clips_both_axes = element.and_then(|e| e.raster_image_data()).is_some()
-            || element.and_then(|e| e.sub_doc_data()).is_some()
-            || element.and_then(|e| e.text_input_data()).is_some()
-            || contain_paint;
-        if clips_both_axes {
-            return BlitzPoint { x: true, y: true };
-        }
-        // Any axis whose overflow is not `visible` clips, which covers scroll containers
-        // (hidden, scroll, auto) as well as `clip`. Scroll containers always clip both axes,
-        // because those values force a `visible` partner axis to compute to `auto`. So only
-        // `overflow: clip` can leave one axis clipped and the other visible.
-        BlitzPoint {
-            x: !matches!(box_style.overflow_x, Overflow::Visible),
-            y: !matches!(box_style.overflow_y, Overflow::Visible),
-        }
-    }
-
     fn draw_text_mask(
         &self,
         scene: &mut impl PaintScene,
@@ -397,7 +366,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             return;
         }
         let cx = self.element_cx(node, *node.final_layout(), transform, None);
-        let clipped_axes = self.clipped_axes(node, &styles);
+        let clipped_axes = node.overflow_clip_axes(&styles);
         let clip = if cx.text_input.is_some() {
             cx.frame.text_input_clip_shape()
         } else {
@@ -501,7 +470,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         }
         let has_opacity = opacity < 1.0;
 
-        let clipped_axes = self.clipped_axes(node, &styles);
+        let clipped_axes = node.overflow_clip_axes(&styles);
         let should_clip = clipped_axes.x || clipped_axes.y;
         let is_text_input = node
             .element_data()

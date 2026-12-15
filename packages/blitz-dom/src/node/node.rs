@@ -2,7 +2,8 @@ use crate::Document;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
+    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult,
+    Point as BlitzPoint, PointerCoords,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
@@ -29,7 +30,7 @@ use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
 use style::values::computed::Display as StyloDisplay;
-use style::values::computed::Rotate;
+use style::values::computed::{BorderCornerRadius, CSSPixelLength, Contain, Rotate};
 use style::values::generics::transform::{Scale, Translate};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_dom::ElementState;
@@ -1497,6 +1498,109 @@ impl Node {
         self.hit_inner(x, y, scale, &mut None)
     }
 
+    /// The axes in which this node clips its painted contents.
+    pub fn overflow_clip_axes(&self, styles: &ComputedValues) -> BlitzPoint<bool> {
+        if self.is_root_element() {
+            return BlitzPoint { x: false, y: false };
+        }
+        let box_style = styles.get_box();
+        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
+            let display = styles.clone_display();
+            let is_internal_table_box_other_than_cell = display.outside()
+                == DisplayOutside::InternalTable
+                && display.inside() != DisplayInside::TableCell;
+            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
+        };
+        let clips_both_axes = contain_paint
+            || self.element_data().is_some_and(|el| {
+                el.raster_image_data().is_some()
+                    || el.sub_doc_data().is_some()
+                    || el.text_input_data().is_some()
+            });
+        BlitzPoint {
+            x: clips_both_axes || box_style.overflow_x != Overflow::Visible,
+            y: clips_both_axes || box_style.overflow_y != Overflow::Visible,
+        }
+    }
+
+    fn clips_hit_point(&self, styles: &ComputedValues, x: f32, y: f32) -> bool {
+        let axes = self.overflow_clip_axes(styles);
+        if !axes.x && !axes.y {
+            return false;
+        }
+
+        let layout = self.final_layout();
+        let (x, y) = (f64::from(x), f64::from(y));
+        let (width, height) = (f64::from(layout.size.width), f64::from(layout.size.height));
+        let mut left = f64::from(layout.border.left);
+        let mut right = width - f64::from(layout.border.right);
+        let top = f64::from(layout.border.top);
+        let bottom = height - f64::from(layout.border.bottom);
+        let is_text_input = self
+            .element_data()
+            .and_then(|el| el.text_input_data())
+            .is_some();
+        if is_text_input {
+            left += f64::from(layout.padding.left);
+            right -= f64::from(layout.padding.right);
+        }
+        if (axes.x && (x < left || x > right)) || (axes.y && (y < top || y > bottom)) {
+            return true;
+        }
+        if !(axes.x && axes.y) || is_text_input {
+            return false;
+        }
+
+        // Like the paint clip, inset the normalized border-box radii to the padding box.
+        let border = styles.get_border();
+        let resolve = |radius: &BorderCornerRadius| {
+            kurbo::Vec2::new(
+                f64::from(
+                    radius
+                        .0
+                        .width
+                        .0
+                        .resolve(CSSPixelLength::new(layout.size.width))
+                        .px(),
+                ),
+                f64::from(
+                    radius
+                        .0
+                        .height
+                        .0
+                        .resolve(CSSPixelLength::new(layout.size.height))
+                        .px(),
+                ),
+            )
+        };
+        let tl = resolve(&border.border_top_left_radius);
+        let tr = resolve(&border.border_top_right_radius);
+        let br = resolve(&border.border_bottom_right_radius);
+        let bl = resolve(&border.border_bottom_left_radius);
+        let factor = (width / (tl.x + tr.x))
+            .min(width / (bl.x + br.x))
+            .min(height / (tl.y + bl.y))
+            .min(height / (tr.y + br.y))
+            .min(1.0);
+        [
+            (tl, x, y, left, top),
+            (tr, width - x, y, width - right, top),
+            (br, width - x, height - y, width - right, height - bottom),
+            (bl, x, height - y, left, height - bottom),
+        ]
+        .into_iter()
+        .any(|(radius, x, y, inset_x, inset_y)| {
+            let radius = radius * factor;
+            radius.x > inset_x
+                && radius.y > inset_y
+                && x < radius.x
+                && y < radius.y
+                && ((radius.x - x) / (radius.x - inset_x)).powi(2)
+                    + ((radius.y - y) / (radius.y - inset_y)).powi(2)
+                    > 1.0
+        })
+    }
+
     /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
     /// thumb under the point into `scrollbar` during the same descent (so
     /// thumb hit-testing shares the exact coordinate handling — transforms
@@ -1527,20 +1631,20 @@ impl Node {
             .primary_styles()
             .is_some_and(|style| style.clone_pointer_events() == PointerEvents::None);
 
-        let mut x = x - self.final_layout().location.x + self.scroll_offset().x as f32;
-        let mut y = y - self.final_layout().location.y + self.scroll_offset().y as f32;
+        let mut local_x = x - self.final_layout().location.x;
+        let mut local_y = y - self.final_layout().location.y;
 
         if let Some(t) = self.transform().as_deref() {
-            let p = t.inverse() * kurbo::Point::new(x as f64 * scale, y as f64 * scale);
-            x = (p.x / scale) as f32;
-            y = (p.y / scale) as f32;
+            let p = t.inverse() * kurbo::Point::new(local_x as f64 * scale, local_y as f64 * scale);
+            local_x = (p.x / scale) as f32;
+            local_y = (p.y / scale) as f32;
         }
 
         let size = self.final_layout().size;
-        let matches_self = !(x < self.scroll_offset().x as f32
-            || x > size.width + self.scroll_offset().x as f32
-            || y < self.scroll_offset().y as f32
-            || y > size.height + self.scroll_offset().y as f32);
+        let matches_self =
+            !(local_x < 0.0 || local_x > size.width || local_y < 0.0 || local_y > size.height);
+        let x = local_x + self.scroll_offset().x as f32;
+        let y = local_y + self.scroll_offset().y as f32;
 
         let layout = self.final_layout();
         let overflow_rect = layout.scrollable_overflow_rect;
@@ -1601,12 +1705,7 @@ impl Node {
 
         // Descendants overwrite, so the innermost scroll container's thumb
         // wins. Thumb coords are border-box relative (unscrolled).
-        if matches_self
-            && let Some(sb) = self.scrollbar_at_local(
-                (x - self.scroll_offset().x as f32) as f64,
-                (y - self.scroll_offset().y as f32) as f64,
-            )
-        {
+        if matches_self && let Some(sb) = self.scrollbar_at_local(local_x as f64, local_y as f64) {
             *scrollbar = Some(sb);
         }
 
@@ -1624,6 +1723,24 @@ impl Node {
         } else {
             taffy::Point { x: 0.0, y: 0.0 }
         };
+
+        let hit_self = || {
+            (matches_self && !pointer_events_none).then_some(HitResult {
+                node_id: self.id,
+                x: x - content_box_offset.x,
+                y: y - content_box_offset.y,
+                is_text: false,
+            })
+        };
+
+        // All content painted inside this box is subject to its overflow clip, but its
+        // own border box and overlay scrollbars are not.
+        let clips_point = self
+            .primary_styles()
+            .is_some_and(|style| self.clips_hit_point(&style, local_x, local_y));
+        if clips_point {
+            return hit_self();
+        }
 
         // Positive z_index hoisted children
         if matches_hoisted_content {
@@ -1688,16 +1805,6 @@ impl Node {
             }
         }
 
-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
-        let clips_point = self.primary_styles().is_some_and(|style| {
-            let x = x - self.scroll_offset().x as f32;
-            let y = y - self.scroll_offset().y as f32;
-            (style.clone_overflow_x() != Overflow::Visible
-                && (x < layout.border.left || x > size.width - layout.border.right))
-                || (style.clone_overflow_y() != Overflow::Visible
-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
-        });
-
         // Inline children
         if self.flags.is_inline_root() {
             let x = x - content_box_offset.x;
@@ -1708,9 +1815,8 @@ impl Node {
                 let scale = layout.scale();
                 let y = y - ild.block_offset;
 
-                if !clips_point
-                    && let Some((cluster, _side)) =
-                        Cluster::from_point_exact(layout, x * scale, y * scale)
+                if let Some((cluster, _side)) =
+                    Cluster::from_point_exact(layout, x * scale, y * scale)
                 {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
@@ -1729,17 +1835,7 @@ impl Node {
             }
         }
 
-        // Self (this node)
-        if matches_self && !pointer_events_none {
-            return Some(HitResult {
-                node_id: self.id,
-                x: x - content_box_offset.x,
-                y: y - content_box_offset.y,
-                is_text: false,
-            });
-        }
-
-        None
+        hit_self()
     }
 
     /// Find the inline root ancestor of this node (or self if this is an inline root).
