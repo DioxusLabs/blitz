@@ -227,6 +227,49 @@ fn language_sensitive_text_transforms() {
     assert_eq!(laid.layout_offsets(1, 7), [0, 1, 2, 2, 2, 4, 4, 5]);
 }
 
+#[cfg(feature = "text-transform-icu")]
+#[test]
+fn maps_the_deleted_combining_mark() {
+    for (lang, casing, source, text, offsets) in [
+        (
+            "lt",
+            TextCase::Uppercase,
+            "i\u{307}\u{301}b",
+            "I\u{301}B",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+        (
+            "tr",
+            TextCase::Lowercase,
+            "I\u{307}\u{323}B",
+            "i\u{323}b",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+        (
+            "tr",
+            TextCase::Lowercase,
+            "I\u{323}\u{307}B",
+            "i\u{323}b",
+            [0, 1, 2, 3, 3, 3, 4],
+        ),
+        (
+            "lt",
+            TextCase::Uppercase,
+            "i\u{307}\u{307}b",
+            "I\u{307}B",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+    ] {
+        let style = Style {
+            lang,
+            ..transformed(case(casing))
+        };
+        let laid = lay_out(&[Text(1, source, style)], None);
+        assert_eq!(laid.text, text, "{source:?}");
+        assert_eq!(laid.layout_offsets(1, source.len()), offsets, "{source:?}");
+    }
+}
+
 #[test]
 fn full_width_collapses_to_ideographic_space() {
     let laid = lay_out(&[Text(1, "a  b", transformed(FULL_WIDTH))], None);
