@@ -15,7 +15,7 @@ use crate::node::ElementData;
 use crate::svg_path_to_bezpath;
 
 /// Tolerance for flattening curves into Bézier paths, in user units.
-const TOLERANCE: f64 = 0.1;
+pub(super) const TOLERANCE: f64 = 0.1;
 /// Accuracy of `pathLength` arc-length measurement, in user units.
 const ARCLEN_ACCURACY: f64 = 1e-3;
 
