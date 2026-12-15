@@ -28,23 +28,19 @@ pub(crate) fn round_node_layout(
     scale: f32,
 ) -> RoundedNodeLayout {
     let pos = parent_pos + unrounded.location;
-    let size = unrounded.size;
+    let end = pos
+        + Point {
+            x: unrounded.size.width,
+            y: unrounded.size.height,
+        };
 
-    let rounded_device_pos = Point {
-        x: (pos.x * scale).round(),
-        y: (pos.y * scale).round(),
-    };
-    let rounded_device_end = Point {
-        x: ((pos.x + size.width) * scale).round(),
-        y: ((pos.y + size.height) * scale).round(),
-    };
+    let rounded_device_pos = pos.map(|v| (v * scale).round());
+    let rounded_device_end = end.map(|v| (v * scale).round());
 
     let from_left = |v: f32| (((pos.x + v) * scale).round() - rounded_device_pos.x) / scale;
     let from_top = |v: f32| (((pos.y + v) * scale).round() - rounded_device_pos.y) / scale;
-    let from_right =
-        |v: f32| (rounded_device_end.x - ((pos.x + size.width - v) * scale).round()) / scale;
-    let from_bottom =
-        |v: f32| (rounded_device_end.y - ((pos.y + size.height - v) * scale).round()) / scale;
+    let from_right = |v: f32| (rounded_device_end.x - ((end.x - v) * scale).round()) / scale;
+    let from_bottom = |v: f32| (rounded_device_end.y - ((end.y - v) * scale).round()) / scale;
     let round_border = |v: f32| {
         if v <= 0.0 {
             0.0
@@ -64,22 +60,19 @@ pub(crate) fn round_node_layout(
 
     let mut layout = unrounded;
     layout.location = Point {
-        x: (rounded_device_pos.x - rounded_parent_device_pos.x) / scale,
-        y: (rounded_device_pos.y - rounded_parent_device_pos.y) / scale,
-    };
+        x: rounded_device_pos.x - rounded_parent_device_pos.x,
+        y: rounded_device_pos.y - rounded_parent_device_pos.y,
+    }
+    .map(|v| v / scale);
     layout.size = Size {
-        width: (rounded_device_end.x - rounded_device_pos.x) / scale,
-        height: (rounded_device_end.y - rounded_device_pos.y) / scale,
-    };
+        width: rounded_device_end.x - rounded_device_pos.x,
+        height: rounded_device_end.y - rounded_device_pos.y,
+    }
+    .map(|v| v / scale);
     layout.scrollbar_size = unrounded
         .scrollbar_size
         .map(|v| (v * scale).round() / scale);
-    layout.border = taffy::Rect {
-        left: round_border(unrounded.border.left),
-        right: round_border(unrounded.border.right),
-        top: round_border(unrounded.border.top),
-        bottom: round_border(unrounded.border.bottom),
-    };
+    layout.border = unrounded.border.map(round_border);
     layout.padding = taffy::Rect {
         left: from_left(unrounded.padding.left),
         right: from_right(unrounded.padding.right),
@@ -97,11 +90,12 @@ pub(crate) fn round_node_layout(
         unrounded.scrollable_overflow_rect.is_reversed(),
     );
 
+    let rounded_pos = rounded_device_pos.map(|v| v / scale);
     let content_box_subpixel_offset = Point {
         x: (pos.x + unrounded.border.left + unrounded.padding.left)
-            - (rounded_device_pos.x / scale + layout.border.left + layout.padding.left),
+            - (rounded_pos.x + layout.border.left + layout.padding.left),
         y: (pos.y + unrounded.border.top + unrounded.padding.top)
-            - (rounded_device_pos.y / scale + layout.border.top + layout.padding.top),
+            - (rounded_pos.y + layout.border.top + layout.padding.top),
     };
 
     RoundedNodeLayout {
