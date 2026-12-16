@@ -50,7 +50,7 @@ impl NavigationProvider for IframeNavigationProvider {
                 options.target = NavigationTarget::Self_;
                 self.parent_navigation_provider.navigate_to(options);
             }
-            NavigationTarget::Blank | NavigationTarget::Top | NavigationTarget::Named(_) => {
+            NavigationTarget::Blank | NavigationTarget::Top => {
                 self.parent_navigation_provider.navigate_to(options);
             }
         }

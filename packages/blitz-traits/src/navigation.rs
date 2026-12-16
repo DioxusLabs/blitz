@@ -20,28 +20,25 @@ impl NavigationProvider for DummyNavigationProvider {
 }
 
 /// The browsing context requested by a navigation.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationTarget {
     #[default]
     Self_,
     Blank,
     Parent,
     Top,
-    Named(String),
 }
 
 impl NavigationTarget {
     pub fn from_attr(target: &str) -> Self {
         if target.is_empty() || target.eq_ignore_ascii_case("_self") {
             Self::Self_
-        } else if target.eq_ignore_ascii_case("_blank") {
-            Self::Blank
         } else if target.eq_ignore_ascii_case("_parent") {
             Self::Parent
         } else if target.eq_ignore_ascii_case("_top") {
             Self::Top
         } else {
-            Self::Named(target.to_string())
+            Self::Blank
         }
     }
 }

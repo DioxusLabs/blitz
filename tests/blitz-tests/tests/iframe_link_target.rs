@@ -118,8 +118,8 @@ fn out_of_frame_targets_reach_the_top_level_provider() {
         ("_top", NavigationTarget::Top),
         ("_parent", NavigationTarget::Self_),
         ("_BLANK", NavigationTarget::Blank),
-        ("_new", NavigationTarget::Named("_new".into())),
-        ("article", NavigationTarget::Named("article".into())),
+        ("_new", NavigationTarget::Blank),
+        ("article", NavigationTarget::Blank),
     ] {
         let result = click_framed_link("chapter.html", Some(target), false);
         assert_top_level_navigation(result, CHAPTER_URL, forwarded);
