@@ -18,6 +18,7 @@ use taffy::AbsoluteAxis;
 
 use crate::{
     BaseDocument,
+    iframe::is_self_target,
     node::{ScrollbarRef, SpecialElementData},
     scrolling::{FlingState, ScrollAnimationState},
 };
@@ -766,19 +767,21 @@ pub(crate) fn handle_click(
                 }
                 local_name!("a") => {
                     if let Some(href) = el.attr(local_name!("href")).map(str::to_string) {
+                        let target = el.attr(local_name!("target")).map(str::to_string);
                         if let Some(url) = doc.url.resolve_relative(&href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
                             // perform in-page fragment navigation (scrolling) instead of a
                             // full navigation.
-                            if url.fragment().is_some() && doc.url.is_same_document(&url) {
+                            if target.as_deref().is_none_or(is_self_target)
+                                && url.fragment().is_some()
+                                && doc.url.is_same_document(&url)
+                            {
                                 doc.scroll_to_fragment(url.fragment().unwrap_or_default());
                             } else {
-                                doc.navigation_provider.navigate_to(NavigationOptions::new(
-                                    url,
-                                    None,
-                                    doc.id(),
-                                ));
+                                doc.navigation_provider.navigate_to(
+                                    NavigationOptions::new(url, None, doc.id()).set_target(target),
+                                );
                             }
                         } else {
                             #[cfg(feature = "tracing")]

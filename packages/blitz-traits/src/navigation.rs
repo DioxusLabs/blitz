@@ -30,6 +30,9 @@ pub struct NavigationOptions {
     /// Source document for the navigation
     pub source_document: usize,
 
+    /// Browsing context target for the navigation, if specified
+    pub target: Option<String>,
+
     pub method: Method,
 
     pub document_resource: Body,
@@ -41,6 +44,7 @@ impl NavigationOptions {
             url,
             content_type,
             source_document,
+            target: None,
             method: Method::GET,
             document_resource: Body::Empty,
         }
@@ -52,6 +56,11 @@ impl NavigationOptions {
 
     pub fn set_method(mut self, method: Method) -> Self {
         self.method = method;
+        self
+    }
+
+    pub fn set_target(mut self, target: Option<String>) -> Self {
+        self.target = target;
         self
     }
 

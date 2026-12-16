@@ -27,16 +27,33 @@ pub(crate) struct IframeLoad {
 }
 
 /// A [`NavigationProvider`] given to iframe sub-documents. It routes
-/// navigations (e.g. link clicks within the iframe) back to the parent
-/// document, which reloads the iframe's sub-document with the new URL.
+/// in-frame navigations to the enclosing document to reload the iframe,
+/// and other targets to the enclosing document's navigation provider.
 struct IframeNavigationProvider {
     node_id: NodeId,
     tx: Sender<DocumentEvent>,
     shell_provider: Arc<dyn ShellProvider>,
+    parent_navigation_provider: Arc<dyn NavigationProvider>,
+}
+
+pub(crate) fn is_self_target(target: &str) -> bool {
+    target.is_empty() || target.eq_ignore_ascii_case("_self")
 }
 
 impl NavigationProvider for IframeNavigationProvider {
-    fn navigate_to(&self, options: NavigationOptions) {
+    fn navigate_to(&self, mut options: NavigationOptions) {
+        if let Some(target) = options
+            .target
+            .as_deref()
+            .filter(|target| !is_self_target(target))
+        {
+            if target.eq_ignore_ascii_case("_parent") {
+                options.target = None;
+            }
+            self.parent_navigation_provider.navigate_to(options);
+            return;
+        }
+
         let _ = self.tx.send(DocumentEvent::NavigateIframe {
             node_id: self.node_id,
             url: options.url,
@@ -63,6 +80,7 @@ impl BaseDocument {
                 node_id,
                 tx: self.tx.clone(),
                 shell_provider: self.shell_provider.clone(),
+                parent_navigation_provider: self.navigation_provider.clone(),
             })),
             shell_provider: Some(self.shell_provider.clone()),
             html_parser_provider: Some(self.html_parser_provider.clone()),
