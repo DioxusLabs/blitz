@@ -258,6 +258,29 @@ pub(crate) struct ResizeObserverEntry {
     pub(crate) last_size: Option<BlitzResizeEvent>,
 }
 
+/// A parsed media query list. Evaluation uses the document's current device.
+pub struct ParsedMediaQuery(MediaList);
+
+impl ParsedMediaQuery {
+    /// Serialize the query list as CSS.
+    pub fn css_text(&self) -> String {
+        use style_traits::ToCss;
+        self.0.to_css_string()
+    }
+
+    /// Evaluate against the current device and quirks mode of `doc`.
+    /// Pending viewport changes are applied without waiting for the next layout.
+    pub fn matches(&self, doc: &mut BaseDocument) -> bool {
+        use style::stylesheets::CustomMediaEvaluator;
+        let quirks = doc.stylist.quirks_mode();
+        self.0.evaluate(
+            doc.stylist_device(),
+            quirks,
+            &mut CustomMediaEvaluator::none(),
+        )
+    }
+}
+
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
@@ -1572,15 +1595,13 @@ impl BaseDocument {
 
     /// Whether a `media` attribute value matches the current device
     pub(crate) fn media_matches(&mut self, media: &str) -> bool {
-        use style::stylesheets::CustomMediaEvaluator;
+        self.parse_media_query(media).matches(self)
+    }
 
-        let list = self.parse_media_list(media);
-        let quirks_mode = self.stylist.quirks_mode();
-        list.evaluate(
-            self.stylist_device(),
-            quirks_mode,
-            &mut CustomMediaEvaluator::none(),
-        )
+    /// Parse a media query list using this document's CSS parser context.
+    /// The result can be evaluated again after device changes without reparsing.
+    pub fn parse_media_query(&self, media: &str) -> ParsedMediaQuery {
+        ParsedMediaQuery(self.parse_media_list(media))
     }
 
     pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {

@@ -92,6 +92,20 @@ fn stylist_device_read_flushes_pending_changes() {
 }
 
 #[test]
+fn parsed_media_query_observes_pending_resize() {
+    let mut doc = make_doc(800, 600);
+    doc.resolve_at_time_origin();
+    let query = doc.parse_media_query("(min-width:850px)");
+    assert_eq!(query.css_text(), "(min-width: 850px)");
+    assert!(!query.matches(&mut doc));
+
+    doc.viewport_mut().window_size = (900, 600);
+    assert!(query.matches(&mut doc));
+    doc.resolve_at_time_origin();
+    assert_eq!(used_width(&doc, "#mq"), 30.0);
+}
+
+#[test]
 fn color_scheme_change_recascades_styles() {
     let mut doc = make_doc(800, 600);
     doc.resolve_at_time_origin();
