@@ -1416,8 +1416,9 @@ impl ElementCx<'_, '_> {
     fn draw_image(&self, scene: &mut impl PaintScene) {
         if let Some(image) = self.element.raster_image_data() {
             let content_box = self.frame.content_box();
-            let width = content_box.width() as u32;
-            let height = content_box.height() as u32;
+            if content_box.width() <= 0.0 || content_box.height() <= 0.0 {
+                return;
+            }
             let x = content_box.origin().x;
             let y = content_box.origin().y;
 
@@ -1428,8 +1429,8 @@ impl ElementCx<'_, '_> {
 
             // Apply object-fit algorithm
             let container_size = taffy::Size {
-                width: width as f32,
-                height: height as f32,
+                width: content_box.width() as f32,
+                height: content_box.height() as f32,
             };
             let object_size = taffy::Size {
                 width: image.width as f32,
