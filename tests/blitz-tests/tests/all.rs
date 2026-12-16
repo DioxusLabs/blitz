@@ -130,6 +130,7 @@ mod touch_events;
 mod transform_2d_subset;
 mod transform_viewport_scale;
 mod ua_stylesheet_order;
+mod visibility_observer;
 mod wheel_axis_lock;
 mod whitespace_modes;
 mod window_focus;

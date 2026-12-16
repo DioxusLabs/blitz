@@ -25,9 +25,9 @@ use bitflags::bitflags;
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
-    BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
-    UiEvent,
+    BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzRect,
+    BlitzResizeEvent, BlitzVisibleEvent, BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult,
+    MouseEventButtons, PointerCoords, UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
@@ -64,8 +64,8 @@ use style::properties::style_structs::Font;
 use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
 use style::values::GenericAtomIdent;
-use style::values::computed::UserSelect;
 use style::values::computed::ui::CursorKind;
+use style::values::computed::{Overflow, UserSelect};
 use style::{
     device::Device,
     media_queries::MediaList,
@@ -258,6 +258,11 @@ pub(crate) struct ResizeObserverEntry {
     pub(crate) last_size: Option<BlitzResizeEvent>,
 }
 
+struct VisibilityObserverEntry {
+    count: usize,
+    last_is_intersecting: Option<bool>,
+}
+
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
@@ -378,6 +383,8 @@ pub struct BaseDocument {
     pending_selectionchange: Vec<NodeId>,
     /// Nodes being observed for layout size changes, refcounted per node.
     pub(crate) resize_observers: HashMap<NodeId, ResizeObserverEntry>,
+    visibility_observers: HashMap<NodeId, VisibilityObserverEntry>,
+    visibility_scroll_changed: bool,
     /// The trackpad scroll gesture under way, locked to its main axis
     pub(crate) wheel_gesture: WheelGesture,
 
@@ -637,6 +644,8 @@ impl BaseDocument {
             pending_events: EventQueue::default(),
             pending_selectionchange: Vec::new(),
             resize_observers: HashMap::new(),
+            visibility_observers: HashMap::new(),
+            visibility_scroll_changed: false,
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
             scratch: DocumentScratch::default(),
@@ -972,10 +981,14 @@ impl BaseDocument {
 
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding
     /// events whose target node has been dropped since they were queued.
+    /// Scroll changes since the last observation can also queue intersection events.
     ///
     /// A node that was only detached from the tree still exists and still gets its events,
     /// as an event can be dispatched to a node that is not in the document.
     pub fn pop_pending_event(&mut self) -> Option<DomEvent> {
+        if self.visibility_scroll_changed {
+            self.sample_visibility_observers(false);
+        }
         loop {
             let event = self.pending_events.pop()?;
             // A listener can schedule a new selectionchange as soon as this one is dispatched.
@@ -998,9 +1011,9 @@ impl BaseDocument {
         self.pending_selectionchange.clear();
     }
 
-    /// Whether there are queued events waiting to be dispatched
+    /// Whether events are queued for dispatch or a scroll change needs to be sampled.
     pub fn has_pending_events(&self) -> bool {
-        !self.pending_events.is_empty()
+        !self.pending_events.is_empty() || self.visibility_scroll_changed
     }
 
     /// Observe `node_id` for layout size changes. Observations are reference-counted per node:
@@ -1091,6 +1104,169 @@ impl BaseDocument {
             }
             true
         });
+    }
+
+    /// Observe initial and changed viewport intersections after layout. Each call should
+    /// be paired with a matching [`unobserve_visibility`](Self::unobserve_visibility).
+    pub fn observe_visibility(&mut self, node_id: NodeId) {
+        self.visibility_observers
+            .entry(node_id)
+            .and_modify(|entry| entry.count = entry.count.saturating_add(1))
+            .or_insert(VisibilityObserverEntry {
+                count: 1,
+                last_is_intersecting: None,
+            });
+    }
+
+    /// Stop observing viewport intersections once the observer count reaches zero.
+    pub fn unobserve_visibility(&mut self, node_id: NodeId) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) =
+            self.visibility_observers.entry(node_id)
+        {
+            if entry.get().count <= 1 {
+                entry.remove();
+            } else {
+                entry.get_mut().count -= 1;
+            }
+        }
+    }
+
+    pub(crate) fn mark_visibility_scroll_changed(&mut self) {
+        self.visibility_scroll_changed |= !self.visibility_observers.is_empty();
+    }
+
+    pub(crate) fn check_visibility_observers(&mut self) {
+        self.sample_visibility_observers(true);
+    }
+
+    fn sample_visibility_observers(&mut self, after_layout: bool) {
+        self.visibility_scroll_changed = false;
+        if self.visibility_observers.is_empty() {
+            return;
+        }
+
+        let viewport = self.stylist.device().viewport_size();
+        let root_bounds = BlitzRect {
+            width: viewport.width as f64,
+            height: viewport.height as f64,
+            ..BlitzRect::default()
+        };
+        let time_ms = self.frame_elapsed().as_secs_f64() * 1000.0;
+        let root_id = self.try_root_element().map(|root| root.id);
+        let mut observers = std::mem::take(&mut self.visibility_observers);
+        observers.retain(|&node_id, entry| {
+            let Some(node) = self.get_node(node_id) else {
+                return false;
+            };
+            // An initial notification needs resolved layout, not just a scroll update.
+            if !node.flags.is_in_document()
+                || (!after_layout && entry.last_is_intersecting.is_none())
+            {
+                return true;
+            }
+
+            let current = self.viewport_intersection(node, root_id, root_bounds, time_ms);
+            if entry.last_is_intersecting != Some(current.is_intersecting) {
+                entry.last_is_intersecting = Some(current.is_intersecting);
+                self.queue_ua_event(node_id, DomEventData::Visible(current), self.frame_time);
+            }
+            true
+        });
+        self.visibility_observers = observers;
+    }
+
+    fn viewport_intersection(
+        &self,
+        node: &Node,
+        root_id: Option<NodeId>,
+        root_bounds: BlitzRect,
+        time_ms: f64,
+    ) -> BlitzVisibleEvent {
+        let mut event = BlitzVisibleEvent {
+            bounding_client_rect: BlitzRect::default(),
+            intersection_rect: BlitzRect::default(),
+            root_bounds: BlitzRect::default(),
+            intersection_ratio: 0.0,
+            is_intersecting: false,
+            time_ms,
+        };
+        if !node.has_boxes() || node.primary_styles().is_none() {
+            return event;
+        }
+        let mut parent = node.parent;
+        while let Some(ancestor) = parent.and_then(|id| self.get_node(id)) {
+            if ancestor
+                .display_style()
+                .is_some_and(|display| display.is_none())
+            {
+                return event;
+            }
+            parent = ancestor.parent;
+        }
+        let Some(bounds) = self.get_client_bounding_rect(node.id) else {
+            return event;
+        };
+        let bounds = BlitzRect {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        };
+        event.root_bounds = root_bounds;
+        event.bounding_client_rect = bounds;
+        let Some(mut intersection) = clip_visibility_rect(bounds, root_bounds, true, true) else {
+            return event;
+        };
+
+        let mut parent = node.containing_block();
+        while let Some(ancestor) = parent
+            .filter(|id| Some(*id) != root_id)
+            .and_then(|id| self.get_node(id))
+        {
+            parent = ancestor.containing_block();
+            if ancestor.is_non_atomic_inline() {
+                continue;
+            }
+            let Some(style) = ancestor.primary_styles() else {
+                continue;
+            };
+            let style = style.get_box();
+            let clip_x = style.overflow_x != Overflow::Visible;
+            let clip_y = style.overflow_y != Overflow::Visible;
+            if !clip_x && !clip_y {
+                continue;
+            }
+            let (pos, layout) = self.physical_unrounded_geometry(ancestor.id);
+            let viewport_scroll = self.client_scroll_offset(ancestor);
+            let own_scroll = ancestor.scroll_offset();
+            let clip = BlitzRect {
+                x: snap_to_layout_unit(
+                    (pos.x + layout.border.left) as f64 + own_scroll.x - viewport_scroll.x,
+                ),
+                y: snap_to_layout_unit(
+                    (pos.y + layout.border.top) as f64 + own_scroll.y - viewport_scroll.y,
+                ),
+                width: snap_to_layout_unit(
+                    (layout.size.width - layout.border.left - layout.border.right) as f64,
+                ),
+                height: snap_to_layout_unit(
+                    (layout.size.height - layout.border.top - layout.border.bottom) as f64,
+                ),
+            };
+            let Some(clipped) = clip_visibility_rect(intersection, clip, clip_x, clip_y) else {
+                return event;
+            };
+            intersection = clipped;
+        }
+        event.intersection_rect = intersection;
+        event.is_intersecting = true;
+        let area = bounds.width * bounds.height;
+        event.intersection_ratio = if area > 0.0 {
+            ((intersection.width * intersection.height) / area).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        event
     }
 
     pub fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -1328,6 +1504,7 @@ impl BaseDocument {
     /// it so that stale NodeIds are never dereferenced after the slot is freed.
     pub(crate) fn remove_node_from_tree(&mut self, node_id: NodeId) -> Option<Node> {
         self.clear_interaction_state_for_removed_node(node_id);
+        self.visibility_observers.remove(&node_id);
         self.nodes.remove(node_id)
     }
 
@@ -3138,6 +3315,9 @@ impl BaseDocument {
     }
 
     pub fn set_viewport_scroll(&mut self, scroll: crate::Point<f64>) {
+        if scroll != self.viewport_scroll() {
+            self.mark_visibility_scroll_changed();
+        }
         self.nodes.set_viewport_scroll(scroll);
     }
 
@@ -3198,10 +3378,11 @@ impl BaseDocument {
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
         let scroll = self.client_scroll_offset(node);
+        let own_scroll = node.scroll_offset();
 
         Some(BoundingRect {
-            x: snap_to_layout_unit(pos.x as f64 - scroll.x),
-            y: snap_to_layout_unit(pos.y as f64 - scroll.y),
+            x: snap_to_layout_unit(pos.x as f64 + own_scroll.x - scroll.x),
+            y: snap_to_layout_unit(pos.y as f64 + own_scroll.y - scroll.y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
         })
@@ -3712,6 +3893,30 @@ impl BoundingRect {
 /// otherwise end at `55.0000005` and appear to overflow their 55px container.
 fn snap_to_layout_unit(value: f64) -> f64 {
     (value * 64.0).round() / 64.0
+}
+
+fn clip_visibility_rect(
+    rect: BlitzRect,
+    clip: BlitzRect,
+    clip_x: bool,
+    clip_y: bool,
+) -> Option<BlitzRect> {
+    let (mut x, mut right) = (rect.x, rect.x + rect.width);
+    let (mut y, mut bottom) = (rect.y, rect.y + rect.height);
+    if clip_x {
+        x = x.max(clip.x);
+        right = right.min(clip.x + clip.width);
+    }
+    if clip_y {
+        y = y.max(clip.y);
+        bottom = bottom.min(clip.y + clip.height);
+    }
+    (right >= x && bottom >= y).then_some(BlitzRect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
 }
 
 impl Drop for BaseDocument {
