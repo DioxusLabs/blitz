@@ -11,7 +11,7 @@ use linebender_resource_handle::Blob;
 
 use crate::StdNetProvider;
 use crate::favicon::favicon_candidate;
-use crate::history::{BrowserNavProvider, History, SyncStore};
+use crate::history::{BrowserNavProvider, History, NewTabRequests, SyncStore};
 
 pub enum DocumentLoaderStatus {
     Loading,
@@ -53,7 +53,10 @@ pub fn make_doc_config(
         viewport: None,
         base_url,
         net_provider: Some(net_provider as _),
-        navigation_provider: Some(Arc::new(BrowserNavProvider { history })),
+        navigation_provider: Some(Arc::new(BrowserNavProvider {
+            history,
+            new_tab_requests: consume_context::<NewTabRequests>(),
+        })),
         shell_provider: Some(consume_context::<Arc<dyn ShellProvider>>()),
         html_parser_provider: Some(Arc::new(HtmlProvider)),
         font_ctx: Some(font_ctx),

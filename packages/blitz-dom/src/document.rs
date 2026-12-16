@@ -1557,40 +1557,6 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
-    fn parse_media_list(&self, media: &str) -> MediaList {
-        use cssparser::Parser;
-        use style::stylesheets::CssRuleType;
-
-        let mut context = self.stylo_parser_context(CssRuleType::Media);
-        MediaList::parse(&mut context, &mut Parser::new(media))
-    }
-
-    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
-        let list = self.parse_media_list(media);
-        *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
-    }
-
-    /// Whether a `media` attribute value matches the current device
-    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
-        use style::stylesheets::CustomMediaEvaluator;
-
-        let list = self.parse_media_list(media);
-        let quirks_mode = self.stylist.quirks_mode();
-        list.evaluate(
-            self.stylist_device(),
-            quirks_mode,
-            &mut CustomMediaEvaluator::none(),
-        )
-    }
-
-    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
-        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
-            self.set_stylesheet_media(sheet, media);
-            self.stylist
-                .force_stylesheet_origins_dirty(Origin::Author.into());
-        }
-    }
-
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
         if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
             element
