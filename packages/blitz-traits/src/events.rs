@@ -248,6 +248,7 @@ pub enum DomEventKind {
     Submit,
 
     AppleStandardKeybinding,
+    SelectStart,
     Select,
     ViewportResize,
     Copy,
@@ -311,6 +312,7 @@ impl FromStr for DomEventKind {
             "paste" => Ok(Self::Paste),
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
+            "selectstart" => Ok(Self::SelectStart),
             "select" => Ok(Self::Select),
             "composition" => Ok(Self::Ime),
             "compositionstart" => Ok(Self::CompositionStart),
@@ -414,6 +416,7 @@ pub enum DomEventData {
     Submit(BlitzSubmitEvent),
 
     AppleStandardKeybinding(SmolStr),
+    SelectStart,
     Select(BlitzSelectEvent),
     ViewportResize(BlitzViewportResizeEvent),
     Copy(BlitzClipboardEvent),
@@ -481,6 +484,7 @@ impl DomEventData {
             Self::Paste { .. } => "paste",
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
+            Self::SelectStart => "selectstart",
             Self::Select { .. } => "select",
             Self::Ime { .. } => "composition",
             Self::CompositionStart { .. } => "compositionstart",
@@ -560,6 +564,7 @@ impl DomEventData {
             Self::Paste { .. } => DomEventKind::Paste,
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
+            Self::SelectStart => DomEventKind::SelectStart,
             Self::Select { .. } => DomEventKind::Select,
             Self::Ime { .. } => DomEventKind::Ime,
             Self::CompositionStart { .. } => DomEventKind::CompositionStart,
@@ -640,6 +645,7 @@ impl DomEventData {
             Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
+            Self::SelectStart => true,
             Self::Select { .. } => false,
 
             Self::Focus { .. } => false,
@@ -717,6 +723,7 @@ impl DomEventData {
             Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
+            Self::SelectStart => true,
             Self::Select { .. } => true,
 
             Self::Focus { .. } => false,

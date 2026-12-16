@@ -181,3 +181,54 @@ fn drag_selection_extends_from_anonymous_block_into_sibling_block() {
         "expected the second part to be a prefix of \"Inner\", got {inner_part:?}"
     );
 }
+
+#[test]
+fn selectstart_can_cancel_a_whole_mouse_drag() {
+    use blitz_dom::{EventDriver, EventHandler};
+    use blitz_traits::events::{DomEvent, DomEventData, DomEventKind, EventState};
+
+    struct Listener {
+        cancel: bool,
+        starts: usize,
+    }
+    impl EventHandler for &mut Listener {
+        fn handle_event(
+            &mut self,
+            _: &[NodeId],
+            event: &mut DomEvent,
+            doc: &mut dyn Document,
+            state: &mut EventState,
+        ) {
+            if matches!(event.data, DomEventData::SelectStart) {
+                assert_eq!(event.name(), "selectstart");
+                assert_eq!(event.data.kind(), DomEventKind::SelectStart);
+                assert!(event.bubbles && event.cancelable && event.is_trusted());
+                assert!(!doc.inner().has_text_selection());
+                self.starts += 1;
+                if self.cancel {
+                    state.prevent_default();
+                }
+            }
+        }
+    }
+    assert_eq!("onselectstart".parse(), Ok(DomEventKind::SelectStart));
+    let mut doc = make_doc();
+    if !hit_is_text_in_anonymous_block(&doc) {
+        return;
+    }
+    for cancel in [true, false] {
+        let mut listener = Listener { cancel, starts: 0 };
+        let mut driver = EventDriver::new(&mut doc, &mut listener);
+        let held = MouseEventButtons::from(MouseEventButton::Main);
+        for data in [
+            UiEventData::PointerDown(pointer_event(2.0, 8.0, held)),
+            UiEventData::PointerMove(pointer_event(20.0, 8.0, held)),
+            UiEventData::PointerMove(pointer_event(35.0, 8.0, held)),
+            UiEventData::PointerUp(pointer_event(35.0, 8.0, MouseEventButtons::None)),
+        ] {
+            driver.handle_ui_event(UiEvent::untimed(data));
+        }
+        assert_eq!(listener.starts, 1);
+        assert_eq!(doc.has_text_selection(), !cancel);
+    }
+}

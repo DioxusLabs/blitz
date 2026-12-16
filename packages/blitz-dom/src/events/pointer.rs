@@ -63,6 +63,8 @@ pub(crate) enum DragMode {
     None,
     /// We are currently dragging a selection (probably mouse)
     Selecting,
+    /// Waiting for selectstart. Cancellation leaves this drag blocked until release.
+    PendingSelection { x: f32, y: f32 },
     /// We are currently panning the document with a drag (probably touch)
     Panning(PanState),
     /// We are currently dragging a scrollbar thumb
@@ -210,6 +212,24 @@ fn touch_action_pan_axes(doc: &BaseDocument, node_id: NodeId) -> (bool, bool) {
     (allow_x, allow_y)
 }
 
+fn extend_drag_selection(
+    doc: &mut BaseDocument,
+    event: &BlitzPointerEvent,
+    timestamp: Timestamp,
+) -> bool {
+    let (x, y) = (event.page_x(), event.page_y());
+    if event.is_mouse()
+        && !doc.has_text_selection()
+        && let Some(target) = doc.mousedown_node_id
+        && doc.would_extend_selection(x, y)
+    {
+        doc.drag_mode = DragMode::PendingSelection { x, y };
+        doc.queue_ua_event(target, DomEventData::SelectStart, timestamp);
+        return false;
+    }
+    doc.extend_text_selection_to_point(x, y)
+}
+
 pub(crate) fn handle_pointermove(
     doc: &mut BaseDocument,
     target: NodeId,
@@ -327,7 +347,7 @@ pub(crate) fn handle_pointermove(
         // Handle text selection extension for non-element nodes
         if buttons != MouseEventButtons::None
             && doc.drag_mode == DragMode::Selecting
-            && doc.extend_text_selection_to_point(x, y)
+            && extend_drag_selection(doc, event, timestamp)
         {
             changed = true;
         }
@@ -376,7 +396,7 @@ pub(crate) fn handle_pointermove(
     } else if event.is_mouse()
         && buttons != MouseEventButtons::None
         && doc.drag_mode == DragMode::Selecting
-        && doc.extend_text_selection_to_point(x, y)
+        && extend_drag_selection(doc, event, timestamp)
     {
         changed = true;
     }
