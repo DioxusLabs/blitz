@@ -104,7 +104,10 @@ fn map_dom_event_to_ui_event(
         DomEventData::DoubleClick(_) => None,
         DomEventData::BeforeInput(_) => None,
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
-        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
+        DomEventData::Input(_)
+        | DomEventData::Change(_)
+        | DomEventData::Select(_)
+        | DomEventData::SelectStart => None,
         DomEventData::CompositionStart(_)
         | DomEventData::CompositionUpdate(_)
         | DomEventData::CompositionEnd(_) => None,
@@ -420,6 +423,15 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::Submit(data) => {
             doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
+        }
+        DomEventData::SelectStart => {
+            if event.is_trusted()
+                && let DragMode::PendingSelection { x, y } = doc.drag_mode
+                && doc.mousedown_node_id == Some(target_node_id)
+            {
+                doc.drag_mode = DragMode::Selecting;
+                doc.extend_text_selection_to_point(x, y);
+            }
         }
         DomEventData::Reset(_) => {
             doc.reset_form(target_node_id);

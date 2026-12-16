@@ -1305,7 +1305,7 @@ impl BaseDocument {
         let drag_references_node = match &self.drag_mode {
             DragMode::Panning(state) => state.target == node_id,
             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
-            DragMode::Selecting | DragMode::None => false,
+            DragMode::PendingSelection { .. } | DragMode::Selecting | DragMode::None => false,
         };
         if drag_references_node {
             self.drag_mode = DragMode::None;

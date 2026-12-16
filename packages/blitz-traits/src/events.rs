@@ -257,6 +257,7 @@ pub enum DomEventKind {
     CompositionStart,
     CompositionUpdate,
     CompositionEnd,
+    SelectStart,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -312,6 +313,7 @@ impl FromStr for DomEventKind {
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
             "select" => Ok(Self::Select),
+            "selectstart" => Ok(Self::SelectStart),
             "composition" => Ok(Self::Ime),
             "compositionstart" => Ok(Self::CompositionStart),
             "compositionupdate" => Ok(Self::CompositionUpdate),
@@ -423,6 +425,7 @@ pub enum DomEventData {
     CompositionStart(BlitzCompositionEvent),
     CompositionUpdate(BlitzCompositionEvent),
     CompositionEnd(BlitzCompositionEvent),
+    SelectStart,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -482,6 +485,7 @@ impl DomEventData {
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
             Self::Select { .. } => "select",
+            Self::SelectStart => "selectstart",
             Self::Ime { .. } => "composition",
             Self::CompositionStart { .. } => "compositionstart",
             Self::CompositionUpdate { .. } => "compositionupdate",
@@ -561,6 +565,7 @@ impl DomEventData {
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
             Self::Select { .. } => DomEventKind::Select,
+            Self::SelectStart => DomEventKind::SelectStart,
             Self::Ime { .. } => DomEventKind::Ime,
             Self::CompositionStart { .. } => DomEventKind::CompositionStart,
             Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
@@ -641,6 +646,7 @@ impl DomEventData {
             Self::Input { .. } => false,
             Self::Change { .. } => false,
             Self::Select { .. } => false,
+            Self::SelectStart => true,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -718,6 +724,7 @@ impl DomEventData {
             Self::Input { .. } => true,
             Self::Change { .. } => true,
             Self::Select { .. } => true,
+            Self::SelectStart => true,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
