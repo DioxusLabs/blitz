@@ -8,7 +8,7 @@ use blitz_traits::{
         BlitzInputEvent, BlitzPointerEvent, DomEventData, MouseEventButton, MouseEventButtons,
         PointerKind,
     },
-    navigation::NavigationOptions,
+    navigation::{NavigationOptions, NavigationTarget},
     time::Timestamp,
 };
 use markup5ever::local_name;
@@ -766,19 +766,24 @@ pub(crate) fn handle_click(
                 }
                 local_name!("a") => {
                     if let Some(href) = el.attr(local_name!("href")).map(str::to_string) {
+                        let target = el
+                            .attr(local_name!("target"))
+                            .map(NavigationTarget::from_attr)
+                            .unwrap_or_default();
                         if let Some(url) = doc.url.resolve_relative(&href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
                             // perform in-page fragment navigation (scrolling) instead of a
                             // full navigation.
-                            if url.fragment().is_some() && doc.url.is_same_document(&url) {
+                            if target == NavigationTarget::Self_
+                                && url.fragment().is_some()
+                                && doc.url.is_same_document(&url)
+                            {
                                 doc.scroll_to_fragment(url.fragment().unwrap_or_default());
                             } else {
-                                doc.navigation_provider.navigate_to(NavigationOptions::new(
-                                    url,
-                                    None,
-                                    doc.id(),
-                                ));
+                                doc.navigation_provider.navigate_to(
+                                    NavigationOptions::new(url, None, doc.id()).with_target(target),
+                                );
                             }
                         } else {
                             #[cfg(feature = "tracing")]
