@@ -2,7 +2,7 @@
 //! coalesced: they accumulate on the document and are applied to the stylist
 //! as a single device rebuild at the start of the next resolve.
 
-use blitz_dom::DocumentConfig;
+use blitz_dom::{DocumentConfig, parse_media_query};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::sync::Arc;
@@ -89,6 +89,42 @@ fn stylist_device_read_flushes_pending_changes() {
     let size = doc.stylist_device().au_viewport_size();
     assert_eq!(size.width.to_f32_px(), 700.0);
     assert_eq!(size.height.to_f32_px(), 500.0);
+}
+
+#[test]
+fn parsed_media_query_observes_pending_resize() {
+    let query = parse_media_query("(min-width:850px)");
+    assert_eq!(query.css_text(), "(min-width: 850px)");
+
+    let mut doc = make_doc(800, 600);
+    doc.resolve_at_time_origin();
+    assert!(!query.matches(&mut doc));
+
+    doc.viewport_mut().window_size = (900, 600);
+    assert!(query.matches(&mut doc));
+    doc.resolve_at_time_origin();
+    assert_eq!(used_width(&doc, "#mq"), 30.0);
+}
+
+#[test]
+fn parsed_media_query_empty_input_matches() {
+    let mut doc = make_doc(800, 600);
+    for input in ["", " \t\n", "/* comment */"] {
+        let query = parse_media_query(input);
+        assert_eq!(query.css_text(), "");
+        assert!(query.matches(&mut doc));
+    }
+}
+
+#[test]
+fn parsed_media_query_preserves_valid_siblings() {
+    let mut doc = make_doc(800, 600);
+    let invalid = parse_media_query("bad$");
+    assert!(!invalid.matches(&mut doc));
+
+    let query = parse_media_query("bad$, screen");
+    assert_eq!(query.css_text(), "not all, screen");
+    assert!(query.matches(&mut doc));
 }
 
 #[test]
