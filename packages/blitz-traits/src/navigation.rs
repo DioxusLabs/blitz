@@ -73,17 +73,17 @@ impl NavigationOptions {
             document_resource: Body::Empty,
         }
     }
-    pub fn set_document_resource(mut self, document_resource: Body) -> Self {
+    pub fn with_document_resource(mut self, document_resource: Body) -> Self {
         self.document_resource = document_resource;
         self
     }
 
-    pub fn set_method(mut self, method: Method) -> Self {
+    pub fn with_method(mut self, method: Method) -> Self {
         self.method = method;
         self
     }
 
-    pub fn set_target(mut self, target: NavigationTarget) -> Self {
+    pub fn with_target(mut self, target: NavigationTarget) -> Self {
         self.target = target;
         self
     }

@@ -285,8 +285,8 @@ impl BaseDocument {
 
         let navigation_options =
             NavigationOptions::new(parsed_action, Some(enctype.to_string()), self.id())
-                .set_document_resource(post_resource)
-                .set_method(method);
+                .with_document_resource(post_resource)
+                .with_method(method);
 
         self.navigation_provider.navigate_to(navigation_options)
     }

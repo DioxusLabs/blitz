@@ -323,9 +323,9 @@ mod tests {
             let body = Bytes::from_static(b"hello");
             provider.navigate_to(
                 NavigationOptions::new(url.clone(), Some("text/plain".into()), 0)
-                    .set_method(Method::POST)
-                    .set_document_resource(Body::Bytes(body.clone()))
-                    .set_target(NavigationTarget::Blank),
+                    .with_method(Method::POST)
+                    .with_document_resource(Body::Bytes(body.clone()))
+                    .with_target(NavigationTarget::Blank),
             );
 
             assert_eq!(history.current_url().read().url, initial_url);
@@ -345,7 +345,7 @@ mod tests {
             ] {
                 let url = initial_url.join(path).unwrap();
                 provider
-                    .navigate_to(NavigationOptions::new(url.clone(), None, 0).set_target(target));
+                    .navigate_to(NavigationOptions::new(url.clone(), None, 0).with_target(target));
                 assert_eq!(history.current_url().read().url, url);
                 assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
             }
@@ -353,7 +353,7 @@ mod tests {
             drop(rx);
             provider.navigate_to(
                 NavigationOptions::new(initial_url.clone(), None, 0)
-                    .set_target(NavigationTarget::Blank),
+                    .with_target(NavigationTarget::Blank),
             );
             assert_eq!(
                 history.current_url().read().url,
