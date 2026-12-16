@@ -149,7 +149,9 @@ fn retry_line_slot(
     let line_height = ((line.line_y_end - line.line_y_start) / scale as f64) as f32;
     let advance = (line.metrics.advance - line.metrics.hanging_advance) / scale;
 
-    if wraps && advance > slot.width + FIT_TOLERANCE {
+    // A slot beside a float wider than the container has a negative width, which content
+    // with no advance still fits in
+    if wraps && advance > slot.width.max(0.0) + FIT_TOLERANCE {
         let next_slot =
             block_ctx.find_content_slot(line_y, line_height, Clear::None, Some(segment_id));
         if next_slot.segment_id.is_some() {
@@ -886,7 +888,7 @@ impl LayoutPassState<'_> {
             // The state at the start of the current line, which is reverted to when the line
             // needs to be retried lower down (or narrower) to avoid floats.
             // `None` if the line can't be retried (no floats beside it, or a float was placed
-            // part way through it).
+            // after content on it).
             let mut line_start_state = has_active_floats.then(|| breaker.state().clone());
 
             while let Some(yield_data) = breaker.break_next() {
@@ -1008,8 +1010,11 @@ impl LayoutPassState<'_> {
                             has_active_floats = line_slot.segment_id.is_some();
                             set_line_slot(state, &line_slot, scale, slack);
 
-                            // The float can't be unplaced, so the line can no longer be retried
-                            line_start_state = None;
+                            // The float can't be unplaced, so the line can only still be
+                            // retried if it has no content before the float (the retry then
+                            // starts after the float, which stays where it is)
+                            line_start_state = (has_active_floats && box_break_data.advance <= 0.0)
+                                .then(|| breaker.state().clone());
                         }
                     }
                 }
