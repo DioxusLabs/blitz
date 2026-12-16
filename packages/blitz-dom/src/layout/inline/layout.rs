@@ -149,7 +149,9 @@ fn retry_line_slot(
     let line_height = ((line.line_y_end - line.line_y_start) / scale as f64) as f32;
     let advance = (line.metrics.advance - line.metrics.hanging_advance) / scale;
 
-    if wraps && advance > slot.width + FIT_TOLERANCE {
+    // A slot beside a float wider than the container has a negative width, which content
+    // with no advance still fits in
+    if wraps && advance > slot.width.max(0.0) + FIT_TOLERANCE {
         let next_slot =
             block_ctx.find_content_slot(line_y, line_height, Clear::None, Some(segment_id));
         if next_slot.segment_id.is_some() {
