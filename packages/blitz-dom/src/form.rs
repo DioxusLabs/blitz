@@ -120,11 +120,15 @@ impl BaseDocument {
                         .unwrap()
                         .text_input_data_mut()
                         .unwrap();
+                    let previous = input.selection_endpoints();
                     input.set_text(
                         &mut self.font_ctx.lock().unwrap(),
                         &mut self.layout_ctx,
                         &value,
                     );
+                    if input.selection_endpoints() != previous {
+                        self.queue_selectionchange(id, self.frame_time());
+                    }
                     if self.focus_node_id == Some(id) {
                         self.focused_input_committed_value = Some(value);
                     }

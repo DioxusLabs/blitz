@@ -54,7 +54,7 @@ fn paste_dispatches_on_all_targets_but_only_edits_a_focused_text_input() {
     let events = harness.dispatch_recorded([UiEvent::untimed(UiEventData::Paste(
         "from clipboard".into(),
     ))]);
-    assert_eq!(events, ["paste", "beforeinput", "input"]);
+    assert_eq!(events, ["paste", "beforeinput", "input", "selectionchange"]);
     assert_eq!(
         harness
             .base()

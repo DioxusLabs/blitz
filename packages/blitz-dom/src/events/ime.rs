@@ -82,8 +82,12 @@ impl BaseDocument {
         let Some(target) = self.focus_node_id else {
             return;
         };
-        for event in self.apply_ime_event(target, event) {
+        let (events, selection_changed) = self.apply_ime_event(target, event);
+        for event in events {
             self.apply_generated_text_input_event(target, event, timestamp);
+        }
+        if selection_changed {
+            self.queue_selectionchange(target, timestamp);
         }
     }
 
@@ -91,7 +95,7 @@ impl BaseDocument {
         &mut self,
         target: NodeId,
         event: BlitzImeEvent,
-    ) -> SmallVec<[GeneratedTextInputEvent; 4]> {
+    ) -> (SmallVec<[GeneratedTextInputEvent; 4]>, bool) {
         let mut events = SmallVec::new();
         let Some(input) = self
             .nodes
@@ -99,8 +103,9 @@ impl BaseDocument {
             .and_then(|node| node.element_data_mut())
             .and_then(|element| element.text_input_data_mut())
         else {
-            return events;
+            return (events, false);
         };
+        let previous = input.selection_endpoints();
         let composition = self
             .ime_composition
             .as_mut()
@@ -173,6 +178,6 @@ impl BaseDocument {
         }
         #[cfg(feature = "tracing")]
         tracing::debug!(node_id = ?target, "Sent ime event");
-        events
+        (events, input.selection_endpoints() != previous)
     }
 }

@@ -262,6 +262,7 @@ pub enum DomEventKind {
     SelectStart,
     WindowFocus,
     WindowBlur,
+    SelectionChange,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -320,6 +321,7 @@ impl FromStr for DomEventKind {
             "selectstart" => Ok(Self::SelectStart),
             "windowfocus" => Ok(Self::WindowFocus),
             "windowblur" => Ok(Self::WindowBlur),
+            "selectionchange" => Ok(Self::SelectionChange),
             "composition" => Ok(Self::Ime),
             "compositionstart" => Ok(Self::CompositionStart),
             "compositionupdate" => Ok(Self::CompositionUpdate),
@@ -434,6 +436,7 @@ pub enum DomEventData {
     SelectStart,
     WindowFocus,
     WindowBlur,
+    SelectionChange,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -496,6 +499,7 @@ impl DomEventData {
             Self::SelectStart => "selectstart",
             Self::WindowFocus => "windowfocus",
             Self::WindowBlur => "windowblur",
+            Self::SelectionChange => "selectionchange",
             Self::Ime { .. } => "composition",
             Self::CompositionStart { .. } => "compositionstart",
             Self::CompositionUpdate { .. } => "compositionupdate",
@@ -578,6 +582,7 @@ impl DomEventData {
             Self::SelectStart => DomEventKind::SelectStart,
             Self::WindowFocus => DomEventKind::WindowFocus,
             Self::WindowBlur => DomEventKind::WindowBlur,
+            Self::SelectionChange => DomEventKind::SelectionChange,
             Self::Ime { .. } => DomEventKind::Ime,
             Self::CompositionStart { .. } => DomEventKind::CompositionStart,
             Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
@@ -659,7 +664,7 @@ impl DomEventData {
             Self::Change { .. } => false,
             Self::Select { .. } => false,
             Self::SelectStart => true,
-            Self::WindowFocus | Self::WindowBlur => false,
+            Self::WindowFocus | Self::WindowBlur | Self::SelectionChange => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -738,7 +743,7 @@ impl DomEventData {
             Self::Change { .. } => true,
             Self::Select { .. } => true,
             Self::SelectStart => true,
-            Self::WindowFocus | Self::WindowBlur => false,
+            Self::WindowFocus | Self::WindowBlur | Self::SelectionChange => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,

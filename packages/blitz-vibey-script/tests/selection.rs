@@ -26,6 +26,57 @@ fn selection_identity_and_empty_state() {
 }
 
 #[test]
+fn selectionchange_coalesces_per_target_and_requeues_during_dispatch() {
+    let mut doc = ScriptDocument::from_html(
+        "<p id='para'>abc</p><input id='field' value='abc'><textarea id='area'>abc</textarea>",
+        DocumentConfig::default(),
+    );
+    doc.eval(
+        r#"
+        const s = getSelection(), text = para.firstChild;
+        const describe = (event, target) =>
+            event.constructor === Event && event.target === target &&
+            event.isTrusted && !event.bubbles && !event.cancelable;
+        document.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("document:" + describe(event, document) + ":" + s);
+            if (String(s) === "ab") s.removeAllRanges();
+        });
+        field.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("input:" + describe(event, field) + ":" + field.selectionEnd);
+            if (field.selectionEnd === 2) field.setSelectionRange(3, 3);
+        });
+        area.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("textarea:" + describe(event, area) + ":" + area.selectionEnd);
+        });
+        s.setBaseAndExtent(text, 0, text, 1);
+        field.setSelectionRange(0, 1);
+        area.setSelectionRange(0, 1);
+        s.setBaseAndExtent(text, 0, text, 2);
+        field.type = "checkbox";
+        void field.selectionStart; // Resolve layout and discard the text editor.
+        field.type = "text";
+        field.selectionEnd = 2;
+        area.setSelectionRange(1, 2);
+        setTimeout(() => __blitz_send_message("timer"));
+        "#,
+    );
+    assert!(doc.take_messages().is_empty());
+    doc.poll(None);
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        doc.take_messages(),
+        [
+            "document:true:ab",
+            "input:true:2",
+            "textarea:true:2",
+            "document:true:",
+            "input:true:3",
+            "timer",
+        ]
+    );
+}
+
+#[test]
 fn selects_math_auto_transformed_character() {
     assert_eq!(
         select(

@@ -405,6 +405,7 @@ impl DocumentMutator<'_> {
             if let Some(input_data) = element.text_input_data_mut() {
                 // Update text input value
                 if input_data.editor.raw_text() != value {
+                    let previous = input_data.selection_endpoints();
                     input_data.set_text(
                         &mut self.doc.font_ctx.lock().unwrap(),
                         &mut self.doc.layout_ctx,
@@ -413,6 +414,10 @@ impl DocumentMutator<'_> {
                     if self.doc.focus_node_id == Some(node_id) {
                         self.doc.focused_input_committed_value =
                             Some(input_data.editor.raw_text().to_string());
+                    }
+                    if input_data.selection_endpoints() != previous {
+                        self.doc
+                            .queue_selectionchange(node_id, self.doc.frame_time());
                     }
                 }
             }
@@ -549,10 +554,12 @@ impl DocumentMutator<'_> {
             element.flush_open_state();
         }
 
+        let mut selection_changed = false;
         // Update text input value
         if name.local == local_name!("value") {
             if let Some(input_data) = element.text_input_data_mut() {
                 if input_data.editor.raw_text() != "" {
+                    let previous = input_data.selection_endpoints();
                     input_data.set_text(
                         &mut self.doc.font_ctx.lock().unwrap(),
                         &mut self.doc.layout_ctx,
@@ -562,10 +569,10 @@ impl DocumentMutator<'_> {
                         self.doc.focused_input_committed_value =
                             Some(input_data.editor.raw_text().to_string());
                     }
+                    selection_changed = input_data.selection_endpoints() != previous;
                 }
             }
         }
-
         let tag = &element.name.local;
         let attr = &name.local;
 
@@ -591,6 +598,10 @@ impl DocumentMutator<'_> {
         } else if (tag, attr) == tag_and_attr!("iframe", "srcdoc") && node_is_in_document {
             // Fall back to loading from the `src` attribute (if any)
             self.load_iframe(node_id);
+        }
+        if selection_changed {
+            self.doc
+                .queue_selectionchange(node_id, self.doc.frame_time());
         }
     }
 
@@ -1304,14 +1315,6 @@ impl<'doc> DocumentMutator<'doc> {
             doc.clear_interaction_state_for_removed_node(node_id);
 
             let node = &mut doc.nodes[node_id];
-
-            // Clear the text selection if one of its endpoints references this node.
-            // This prevents stale selection endpoint references.
-            if doc.text_selection.anchor.node_or_parent == Some(node_id)
-                || doc.text_selection.focus.node_or_parent == Some(node_id)
-            {
-                doc.text_selection.clear();
-            }
 
             // Remove any snapshot for this node to prevent stale snapshot references
             // during style invalidation.

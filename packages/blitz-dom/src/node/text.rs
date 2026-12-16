@@ -74,28 +74,42 @@ impl TextInputData {
         }
     }
 
-    pub(crate) fn selection_change(
+    pub(crate) fn selection_change_events(
         &self,
         previous: TextSelectionEndpoints,
-    ) -> Option<BlitzSelectEvent> {
+        fire_select: bool,
+    ) -> (bool, Option<BlitzSelectEvent>) {
         let current = self.selection_endpoints();
-        let TextSelectionEndpoints { anchor, focus } = current;
-        if anchor == focus || current == previous {
-            return None;
+        if current == previous {
+            return (false, None);
         }
-        let (start, end, direction) = if anchor < focus {
-            (anchor, focus, BlitzSelectionDirection::Forward)
-        } else {
-            (focus, anchor, BlitzSelectionDirection::Backward)
+        if !fire_select || current.anchor == current.focus {
+            return (true, None);
+        }
+        (true, Some(self.selection_data_for(current)))
+    }
+
+    /// The current text control selection, including a collapsed caret.
+    pub fn selection_data(&self) -> BlitzSelectEvent {
+        self.selection_data_for(self.selection_endpoints())
+    }
+
+    fn selection_data_for(&self, endpoints: TextSelectionEndpoints) -> BlitzSelectEvent {
+        let TextSelectionEndpoints { anchor, focus } = endpoints;
+        let direction = match anchor.cmp(&focus) {
+            std::cmp::Ordering::Less => BlitzSelectionDirection::Forward,
+            std::cmp::Ordering::Greater => BlitzSelectionDirection::Backward,
+            std::cmp::Ordering::Equal => BlitzSelectionDirection::None,
         };
+        let (start, end) = (anchor.min(focus), anchor.max(focus));
         let text = self.editor.raw_text();
         let start_utf16 = text[..start].encode_utf16().count();
         let end_utf16 = start_utf16 + text[start..end].encode_utf16().count();
-        Some(BlitzSelectEvent {
+        BlitzSelectEvent {
             utf8_range: Range::from(start..end),
             utf16_range: Range::from(start_utf16..end_utf16),
             direction,
-        })
+        }
     }
 
     pub(crate) fn set_scale(&mut self, scale: f32) {

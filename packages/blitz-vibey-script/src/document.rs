@@ -338,6 +338,17 @@ impl ScriptDocument {
         }
     }
 
+    fn flush_pending_dom_events(&mut self) -> bool {
+        if !self.inner.borrow().has_pending_events() {
+            return false;
+        }
+        let handler = ScriptEventHandler {
+            runtime: &mut self.runtime,
+        };
+        EventDriver::new(&mut self.inner, handler).flush_pending_events();
+        true
+    }
+
     /// Dispatch a synthetic DOM event (e.g. a click created with
     /// [`Node::synthetic_click_event`](blitz_dom::Node::synthetic_click_event))
     /// through the document's event driver. The event is exposed to JavaScript
@@ -503,16 +514,10 @@ impl Document for ScriptDocument {
             ran = true;
         }
 
-        ran |= self.runtime.run_due_timers();
-
-        // Dispatch events queued on the document by scripts (e.g. focus events from
-        // `element.focus()`) or by the embedder since it was last driven
-        if self.inner.borrow().has_pending_events() {
-            let handler = ScriptEventHandler {
-                runtime: &mut self.runtime,
-            };
-            EventDriver::new(&mut self.inner, handler).flush_pending_events();
+        ran |= self.flush_pending_dom_events();
+        if self.runtime.run_due_timers() {
             ran = true;
+            ran |= self.flush_pending_dom_events();
         }
 
         self.arm_timer_thread();
