@@ -343,6 +343,7 @@ pub struct BaseDocument {
     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
     /// The node each captured pointer's events are sent to, instead of the node under it
     pub(crate) pointer_captures: SmallVec<[(BlitzPointerId, NodeId); 2]>,
+    pub(crate) window_focused: bool,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
     /// The last committed value of the currently focused text input (if any), used to
@@ -585,6 +586,7 @@ impl BaseDocument {
             hover_hit_node_id: None,
             hover_node_is_text: false,
             last_client_pointer_position: None,
+            window_focused: true,
             focus_node_id: None,
             focused_input_committed_value: None,
             ime_composition: None,
@@ -816,6 +818,32 @@ impl BaseDocument {
 
     pub fn get_node_mut(&mut self, node_id: NodeId) -> Option<&mut Node> {
         self.nodes.get_mut(node_id)
+    }
+
+    /// Returns whether the window containing this document has focus.
+    pub fn has_focus(&self) -> bool {
+        self.window_focused
+    }
+
+    pub(crate) fn set_window_focused(&mut self, focused: bool, timestamp: Timestamp) {
+        if self.window_focused == focused {
+            return;
+        }
+        self.window_focused = focused;
+
+        let data = if focused {
+            DomEventData::WindowFocus
+        } else {
+            self.unactive_node();
+            self.mousedown_node_id = None;
+            self.drag_mode = DragMode::None;
+            if let Some(id) = self.focus_node_id {
+                self.cancel_ime_composition(id, timestamp);
+            }
+            self.shell_provider.request_redraw();
+            DomEventData::WindowBlur
+        };
+        self.queue_ua_event(self.root_node().id, data, timestamp);
     }
 
     pub fn get_focussed_node_id(&self) -> Option<NodeId> {

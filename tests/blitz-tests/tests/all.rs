@@ -130,6 +130,7 @@ mod ua_stylesheet_order;
 mod viewport_resize;
 mod wheel_axis_lock;
 mod whitespace_modes;
+mod window_focus;
 
 #[test]
 fn all_test_files_are_included() {

@@ -813,7 +813,14 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
                 self.update_wakeup_deadline();
             }
-            WindowEvent::Focused(_) => {}
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.input_state.set_modifiers(Modifiers::empty());
+                }
+                self.doc
+                    .handle_ui_event(UiEvent::new(UiEventData::WindowFocus(focused), now));
+                self.update_wakeup_deadline();
+            }
             WindowEvent::TouchpadPressure { .. } => {}
             WindowEvent::PinchGesture { .. } => {},
             WindowEvent::PanGesture { .. } => {},
