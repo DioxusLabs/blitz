@@ -60,7 +60,7 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
-        /// Whether this text control has a selectionchange notification queued.
+        /// Whether this node has a selectionchange notification queued.
         const HAS_PENDING_SELECTIONCHANGE = 0b00010000;
     }
 }

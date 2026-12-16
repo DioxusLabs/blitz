@@ -382,7 +382,6 @@ pub struct BaseDocument {
 
     /// Text selection state (for non-input text)
     pub(crate) text_selection: TextSelection,
-    has_pending_selectionchange: bool,
 
     // TODO: collapse animating state into a bitflags
     /// Whether there are active CSS animations/transitions (so we should re-render every frame)
@@ -633,7 +632,6 @@ impl BaseDocument {
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
-            has_pending_selectionchange: false,
             scratch: DocumentScratch::default(),
         };
 
@@ -879,7 +877,7 @@ impl BaseDocument {
     /// queue is considered, which keeps these events in order relative to other events.
     pub fn queue_event(&mut self, event: DomEvent) {
         if let Some(evicted) = self.pending_events.push(event) {
-            self.clear_pending_selectionchange(&evicted);
+            self.nodes.clear_pending_selectionchange(&evicted);
         }
     }
 
@@ -911,50 +909,19 @@ impl BaseDocument {
             EventDispatchSource::UserAgent,
             timestamp,
         )) {
-            self.clear_pending_selectionchange(&evicted);
+            self.nodes.clear_pending_selectionchange(&evicted);
         }
     }
 
     pub(crate) fn queue_selectionchange(&mut self, target: NodeId, timestamp: Timestamp) {
-        if target == self.root_node_id {
-            if std::mem::replace(&mut self.has_pending_selectionchange, true) {
-                return;
-            }
-        } else if let Some(node) = self.nodes.get_mut(target) {
-            if node.flags.contains(NodeFlags::HAS_PENDING_SELECTIONCHANGE) {
-                return;
-            }
-            node.flags.insert(NodeFlags::HAS_PENDING_SELECTIONCHANGE);
-        } else {
+        let Some(node) = self.nodes.get_mut(target) else {
+            return;
+        };
+        if node.flags.contains(NodeFlags::HAS_PENDING_SELECTIONCHANGE) {
             return;
         }
+        node.flags.insert(NodeFlags::HAS_PENDING_SELECTIONCHANGE);
         self.queue_ua_event(target, DomEventData::SelectionChange, timestamp);
-    }
-
-    fn clear_pending_selectionchange(&mut self, event: &DomEvent) {
-        Self::release_selectionchange(
-            event,
-            self.root_node_id,
-            &mut self.has_pending_selectionchange,
-            &mut self.nodes,
-        );
-    }
-
-    fn release_selectionchange(
-        event: &DomEvent,
-        root: NodeId,
-        document_pending: &mut bool,
-        nodes: &mut NodeTree,
-    ) {
-        if matches!(event.data, DomEventData::SelectionChange)
-            && event.source == EventDispatchSource::UserAgent
-        {
-            if event.target == root {
-                *document_pending = false;
-            } else if let Some(node) = nodes.get_mut(event.target) {
-                node.flags.remove(NodeFlags::HAS_PENDING_SELECTIONCHANGE);
-            }
-        }
     }
 
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding
@@ -966,7 +933,7 @@ impl BaseDocument {
         loop {
             let event = self.pending_events.pop()?;
             // A listener can schedule a new selectionchange as soon as this one is dispatched.
-            self.clear_pending_selectionchange(&event);
+            self.nodes.clear_pending_selectionchange(&event);
             if self.nodes.contains_key(event.target) {
                 return Some(event);
             }
@@ -1063,12 +1030,7 @@ impl BaseDocument {
                     EventDispatchSource::UserAgent,
                     self.frame_time,
                 )) {
-                    Self::release_selectionchange(
-                        &evicted,
-                        self.root_node_id,
-                        &mut self.has_pending_selectionchange,
-                        nodes,
-                    );
+                    nodes.clear_pending_selectionchange(&evicted);
                 }
             }
             true

@@ -3,10 +3,12 @@
 use std::ops::{Index, IndexMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use blitz_traits::events::{DomEvent, DomEventData, EventDispatchSource};
 use blitz_traits::node_id::NodeId;
 use slotmap::{Key as _, KeyData, SlotMap};
 
 use crate::Node;
+use crate::node::NodeFlags;
 
 slotmap::new_key_type! {
     /// The internal [`slotmap`] key for node storage. Only used at the
@@ -94,6 +96,15 @@ impl NodeTree {
     /// Get a mutable reference to the node with the given id, if it is still live.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         self.map.get_mut(to_key(id))
+    }
+
+    pub(crate) fn clear_pending_selectionchange(&mut self, event: &DomEvent) {
+        if matches!(event.data, DomEventData::SelectionChange)
+            && event.source == EventDispatchSource::UserAgent
+            && let Some(node) = self.get_mut(event.target)
+        {
+            node.flags.remove(NodeFlags::HAS_PENDING_SELECTIONCHANGE);
+        }
     }
 
     /// Insert a node constructed with knowledge of its own id.
