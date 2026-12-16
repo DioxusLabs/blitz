@@ -100,7 +100,7 @@ pub(crate) fn build_inline_layout_into(
     let boxes = &mut text_layout.boxes;
     boxes.clear();
 
-    build_inline_children(&mut builder, boxes, nodes, root_node);
+    build_inline_children(&mut builder, boxes, nodes, root_node, false);
 
     let (text, offset_map) = builder.build_into(&mut text_layout.layout);
     text_layout.text = text;
@@ -112,11 +112,19 @@ pub(crate) fn build_inline_layout_into(
         boxes: &mut Vec<InlineLayoutBox>,
         nodes: &crate::NodeTree,
         node: &crate::Node,
+        use_layout_children: bool,
     ) {
         if let Some(before_id) = node.before() {
             build_inline_layout_recursive(builder, boxes, nodes, before_id);
         }
-        for &child_id in node.children.iter() {
+        // Use the layout children (not the DOM children) so that table parts wrapped in an
+        // anonymous inline-table are laid out inside the wrapper. Not for the root: its
+        // layout children are the embedded-box list, not its inline content.
+        let children = match node.layout_children.borrow().as_deref() {
+            Some(wrapped) if use_layout_children => wrapped.to_vec(),
+            _ => node.children.to_vec(),
+        };
+        for child_id in children {
             build_inline_layout_recursive(builder, boxes, nodes, child_id);
         }
         if let Some(after_id) = node.after() {
@@ -170,7 +178,7 @@ pub(crate) fn build_inline_layout_into(
                         });
                         builder
                             .push_modified_span(properties.into_iter().flatten(), text_transform);
-                        build_inline_children(builder, boxes, nodes, node);
+                        build_inline_children(builder, boxes, nodes, node, true);
                         builder.pop_span();
                     }
                     (DisplayOutside::Inline, DisplayInside::Flow)
@@ -190,7 +198,7 @@ pub(crate) fn build_inline_layout_into(
                                     ..Default::default()
                                 });
                             builder.push_span(style, text_transform);
-                            build_inline_children(builder, boxes, nodes, node);
+                            build_inline_children(builder, boxes, nodes, node, true);
                             builder.pop_span();
                         }
                     }
