@@ -105,6 +105,8 @@ pub enum UiEventData {
     DragLeave(BlitzDragEvent),
     /// A drag has been dropped on the document
     Drop(BlitzDragEvent),
+    WindowFocus,
+    WindowBlur,
 }
 impl UiEventData {
     pub fn discriminant(&self) -> u8 {
@@ -258,6 +260,8 @@ pub enum DomEventKind {
     CompositionUpdate,
     CompositionEnd,
     SelectStart,
+    WindowFocus,
+    WindowBlur,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -314,6 +318,8 @@ impl FromStr for DomEventKind {
             "change" => Ok(Self::Change),
             "select" => Ok(Self::Select),
             "selectstart" => Ok(Self::SelectStart),
+            "windowfocus" => Ok(Self::WindowFocus),
+            "windowblur" => Ok(Self::WindowBlur),
             "composition" => Ok(Self::Ime),
             "compositionstart" => Ok(Self::CompositionStart),
             "compositionupdate" => Ok(Self::CompositionUpdate),
@@ -426,6 +432,8 @@ pub enum DomEventData {
     CompositionUpdate(BlitzCompositionEvent),
     CompositionEnd(BlitzCompositionEvent),
     SelectStart,
+    WindowFocus,
+    WindowBlur,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -486,6 +494,8 @@ impl DomEventData {
             Self::Change { .. } => "change",
             Self::Select { .. } => "select",
             Self::SelectStart => "selectstart",
+            Self::WindowFocus => "windowfocus",
+            Self::WindowBlur => "windowblur",
             Self::Ime { .. } => "composition",
             Self::CompositionStart { .. } => "compositionstart",
             Self::CompositionUpdate { .. } => "compositionupdate",
@@ -566,6 +576,8 @@ impl DomEventData {
             Self::Change { .. } => DomEventKind::Change,
             Self::Select { .. } => DomEventKind::Select,
             Self::SelectStart => DomEventKind::SelectStart,
+            Self::WindowFocus => DomEventKind::WindowFocus,
+            Self::WindowBlur => DomEventKind::WindowBlur,
             Self::Ime { .. } => DomEventKind::Ime,
             Self::CompositionStart { .. } => DomEventKind::CompositionStart,
             Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
@@ -647,6 +659,7 @@ impl DomEventData {
             Self::Change { .. } => false,
             Self::Select { .. } => false,
             Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -725,6 +738,7 @@ impl DomEventData {
             Self::Change { .. } => true,
             Self::Select { .. } => true,
             Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
