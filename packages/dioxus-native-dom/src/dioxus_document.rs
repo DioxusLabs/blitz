@@ -361,7 +361,7 @@ impl EventHandler for DioxusEventHandler<'_> {
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
             DomEventData::SelectStart
-            | DomEventData::ViewportResize(_)
+            | DomEventData::WindowResize(_)
             | DomEventData::WindowFocus
             | DomEventData::WindowBlur => None,
 

@@ -19,7 +19,7 @@ impl EventQueue {
     pub(crate) fn push(&mut self, event: DomEvent) {
         if matches!(
             event.data,
-            DomEventData::Scroll(_) | DomEventData::Resize(_) | DomEventData::ViewportResize(_)
+            DomEventData::Scroll(_) | DomEventData::Resize(_) | DomEventData::WindowResize(_)
         ) && let Some(last) = self.events.back_mut()
             && std::mem::discriminant(&last.data) == std::mem::discriminant(&event.data)
             && last.target == event.target

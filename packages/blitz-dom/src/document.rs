@@ -26,7 +26,7 @@ use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
     BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
     UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
@@ -871,7 +871,7 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// A `scroll`, `resize`, or `windowresize` event replaces an event of the same
     /// kind for the same target at the back of the queue, so several of them queued before
     /// the queue is drained dispatch one event with the latest data. Only the back of the
     /// queue is considered, which keeps these events in order relative to other events.
@@ -2862,7 +2862,7 @@ impl BaseDocument {
         if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
             self.queue_ua_event(
                 self.root_node().id,
-                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                DomEventData::WindowResize(BlitzWindowResizeEvent {
                     width: new_css_size.width,
                     height: new_css_size.height,
                 }),

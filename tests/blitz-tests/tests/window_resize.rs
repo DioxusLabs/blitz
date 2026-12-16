@@ -1,15 +1,15 @@
 use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_traits::events::{
-    BlitzViewportResizeEvent, DomEvent, DomEventData, DomEventKind, EventDispatchSource, EventState,
+    BlitzWindowResizeEvent, DomEvent, DomEventData, DomEventKind, EventDispatchSource, EventState,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
-struct ViewportResizeRecorder(Rc<RefCell<Vec<BlitzViewportResizeEvent>>>);
+struct WindowResizeRecorder(Rc<RefCell<Vec<BlitzWindowResizeEvent>>>);
 
-impl EventHandler for ViewportResizeRecorder {
+impl EventHandler for WindowResizeRecorder {
     fn handle_event(
         &mut self,
         chain: &[NodeId],
@@ -17,14 +17,14 @@ impl EventHandler for ViewportResizeRecorder {
         doc: &mut dyn Document,
         _event_state: &mut EventState,
     ) {
-        if let DomEventData::ViewportResize(size) = event.data {
+        if let DomEventData::WindowResize(size) = event.data {
             let root = doc.inner().root_node().id;
             assert_eq!(chain, [root]);
             assert_eq!(event.target, root);
             assert_eq!(event.source, EventDispatchSource::UserAgent);
-            assert_eq!(event.name(), "viewportresize");
-            assert_eq!(event.name().parse(), Ok(DomEventKind::ViewportResize));
-            assert_eq!(event.data.kind(), DomEventKind::ViewportResize);
+            assert_eq!(event.name(), "windowresize");
+            assert_eq!(event.name().parse(), Ok(DomEventKind::WindowResize));
+            assert_eq!(event.data.kind(), DomEventKind::WindowResize);
             assert_eq!(event.data.discriminant(), event.data.kind().discriminant());
             assert!(!event.bubbles);
             assert!(!event.cancelable);
@@ -43,23 +43,23 @@ fn make_doc(viewport: Viewport) -> HtmlDocument {
     )
 }
 
-fn drain_viewport_resizes(doc: &mut HtmlDocument) -> Vec<BlitzViewportResizeEvent> {
-    let recorder = ViewportResizeRecorder::default();
+fn drain_window_resizes(doc: &mut HtmlDocument) -> Vec<BlitzWindowResizeEvent> {
+    let recorder = WindowResizeRecorder::default();
     EventDriver::new(doc, recorder.clone()).flush_pending_events();
     recorder.0.take()
 }
 
 #[test]
-fn viewport_resize_reports_inner_size_in_css_pixels() {
+fn window_resize_reports_inner_size_in_css_pixels() {
     let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
-    assert!(drain_viewport_resizes(&mut doc).is_empty());
+    assert!(drain_window_resizes(&mut doc).is_empty());
 
     doc.set_viewport(Viewport::new(900, 700, 2.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
     assert_eq!(
-        drain_viewport_resizes(&mut doc),
-        [BlitzViewportResizeEvent {
+        drain_window_resizes(&mut doc),
+        [BlitzWindowResizeEvent {
             width: 450.0,
             height: 350.0,
         }]
@@ -68,8 +68,8 @@ fn viewport_resize_reports_inner_size_in_css_pixels() {
     doc.viewport_mut().set_zoom(2.0);
     doc.resolve_at_time_origin();
     assert_eq!(
-        drain_viewport_resizes(&mut doc),
-        [BlitzViewportResizeEvent {
+        drain_window_resizes(&mut doc),
+        [BlitzWindowResizeEvent {
             width: 225.0,
             height: 175.0,
         }]
@@ -77,17 +77,17 @@ fn viewport_resize_reports_inner_size_in_css_pixels() {
 }
 
 #[test]
-fn initial_viewport_size_does_not_queue_viewport_resize() {
+fn initial_viewport_size_does_not_queue_window_resize() {
     let mut doc = make_doc(Viewport::default());
     doc.set_viewport(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
-    assert!(drain_viewport_resizes(&mut doc).is_empty());
+    assert!(drain_window_resizes(&mut doc).is_empty());
 
     doc.set_viewport(Viewport::default());
     doc.resolve_at_time_origin();
     assert_eq!(
-        drain_viewport_resizes(&mut doc),
-        [BlitzViewportResizeEvent {
+        drain_window_resizes(&mut doc),
+        [BlitzWindowResizeEvent {
             width: 0.0,
             height: 0.0,
         }]
@@ -96,8 +96,8 @@ fn initial_viewport_size_does_not_queue_viewport_resize() {
     doc.set_viewport(Viewport::new(900, 700, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
     assert_eq!(
-        drain_viewport_resizes(&mut doc),
-        [BlitzViewportResizeEvent {
+        drain_window_resizes(&mut doc),
+        [BlitzWindowResizeEvent {
             width: 900.0,
             height: 700.0,
         }]
@@ -105,22 +105,22 @@ fn initial_viewport_size_does_not_queue_viewport_resize() {
 }
 
 #[test]
-fn unchanged_css_size_does_not_queue_viewport_resize() {
+fn unchanged_css_size_does_not_queue_window_resize() {
     let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
 
     doc.set_viewport(Viewport::new(1600, 1200, 2.0, ColorScheme::Dark));
     doc.resolve_at_time_origin();
-    assert!(drain_viewport_resizes(&mut doc).is_empty());
+    assert!(drain_window_resizes(&mut doc).is_empty());
 
     doc.viewport_mut().window_size = (1400, 1000);
     doc.viewport_mut().window_size = (1600, 1200);
     doc.resolve_at_time_origin();
-    assert!(drain_viewport_resizes(&mut doc).is_empty());
+    assert!(drain_window_resizes(&mut doc).is_empty());
 }
 
 #[test]
-fn queued_viewport_resizes_coalesce_to_latest_size() {
+fn queued_window_resizes_coalesce_to_latest_size() {
     let mut doc = make_doc(Viewport::new(800, 600, 1.0, ColorScheme::Light));
     doc.resolve_at_time_origin();
 
@@ -129,8 +129,8 @@ fn queued_viewport_resizes_coalesce_to_latest_size() {
     doc.viewport_mut().window_size = (1000, 800);
     doc.resolve_at_time_origin();
     assert_eq!(
-        drain_viewport_resizes(&mut doc),
-        [BlitzViewportResizeEvent {
+        drain_window_resizes(&mut doc),
+        [BlitzWindowResizeEvent {
             width: 1000.0,
             height: 800.0,
         }]

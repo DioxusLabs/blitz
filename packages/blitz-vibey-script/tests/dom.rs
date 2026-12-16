@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use blitz_dom::{Document, DocumentConfig};
 use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
+use blitz_traits::shell::{ColorScheme, Viewport};
 use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
@@ -542,6 +543,33 @@ fn dom_content_loaded_and_window_load_fire() {
         "#,
     );
     assert_eq!(text_of_selector(&doc, "#out"), "dcl,load");
+}
+
+#[test]
+fn document_listener_receives_window_resize() {
+    let mut doc = doc_from_html(
+        r#"
+        <html><body>
+            <div id="out"></div>
+            <script>
+                document.addEventListener("windowresize", (event) => {
+                    document.getElementById("out").textContent = event.type;
+                });
+            </script>
+        </body></html>
+        "#,
+    );
+    doc.inner_mut()
+        .set_viewport(Viewport::new(800, 600, 1.0, ColorScheme::Light));
+    doc.inner_mut().resolve_at_time_origin();
+    doc.poll(None);
+    assert_eq!(text_of_selector(&doc, "#out"), "");
+
+    doc.inner_mut().viewport_mut().window_size = (900, 700);
+    doc.inner_mut().resolve_at_time_origin();
+    doc.poll(None);
+    assert_eq!(text_of_selector(&doc, "#out"), "windowresize");
+    assert!(doc.take_js_errors().is_empty());
 }
 
 #[test]
