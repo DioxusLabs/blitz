@@ -2,13 +2,6 @@ use dioxus_native::prelude::*;
 use tokio::time::{Duration, sleep};
 
 fn main() {
-    // Turn on the runtime and enter it
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let _guard = rt.enter();
-
     dioxus_native::launch(app);
 }
 
