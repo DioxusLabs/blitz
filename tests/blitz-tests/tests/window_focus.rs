@@ -113,7 +113,7 @@ fn window_blur_cancels_composition_without_blurring_the_input() {
 
     assert_eq!(
         harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowBlur)]),
-        ["compositionend", "windowblur"]
+        ["selectionchange", "compositionend", "windowblur"]
     );
     assert_eq!(harness.focused(), Some(input));
     assert_eq!(
