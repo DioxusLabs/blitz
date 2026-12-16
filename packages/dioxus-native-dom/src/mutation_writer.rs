@@ -234,7 +234,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
     }
 }
 
-type EventHandlerCounts = [u32; u8::MAX as usize + 1];
+type EventHandlerCounts = [u32; DomEventKind::COUNT];
 
 /// The state of the Dioxus integration with the RealDom
 #[derive(Debug)]
@@ -254,7 +254,7 @@ impl DioxusState {
     pub fn create(root_id: NodeId) -> Self {
         Self {
             stack: StackState::new(root_id),
-            event_handler_counts: [0; u8::MAX as usize + 1],
+            event_handler_counts: [0; DomEventKind::COUNT],
             queued_mounted_events: Vec::new(),
             buffered_mutations: MutationBuffer::default(),
         }

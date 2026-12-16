@@ -267,6 +267,9 @@ pub enum DomEventKind {
     Error,
 }
 impl DomEventKind {
+    /// Number of event kinds, based on the discriminant of the last variant.
+    pub const COUNT: usize = Self::Error as usize + 1;
+
     pub fn discriminant(self) -> u8 {
         self as u8
     }
