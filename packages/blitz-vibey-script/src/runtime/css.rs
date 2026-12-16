@@ -145,20 +145,17 @@ pub(super) fn get_computed_style(
             .into());
     };
     let proto = ctx.state.borrow().protos().computed_style.clone();
-    let pseudo = match args.get(1) {
+    // Limit pseudo resolution to the two generated nodes exposed by blitz-dom.
+    let target = match args.get(1) {
         Some(value) if !value.is_null_or_undefined() => {
             let mut pseudo = to_rust_string(value, context)?;
             pseudo.make_ascii_lowercase();
-            pseudo
+            match pseudo.trim_end_matches([' ', '\t', '\n', '\r', '\x0C']) {
+                "::before" | ":before" => StyleTarget::Before,
+                "::after" | ":after" => StyleTarget::After,
+                _ => StyleTarget::Element,
+            }
         }
-        _ => String::new(),
-    };
-    // CSSOM ignores a second argument that doesn't start with a colon.
-    // Only ::before and ::after currently have generated nodes we can query.
-    let target = match pseudo.trim_end_matches([' ', '\t', '\n', '\r', '\x0C']) {
-        "::before" | ":before" => StyleTarget::Before,
-        "::after" | ":after" => StyleTarget::After,
-        s if s.starts_with(':') => StyleTarget::Unsupported,
         _ => StyleTarget::Element,
     };
     let obj = JsObject::from_proto_and_data(

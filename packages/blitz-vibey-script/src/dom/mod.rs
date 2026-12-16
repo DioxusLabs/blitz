@@ -47,7 +47,6 @@ pub(crate) enum StyleTarget {
     Element,
     Before,
     After,
-    Unsupported,
 }
 
 /// Fetch the [`DomCtx`] from the Boa context's host-defined data

@@ -62,23 +62,18 @@ fn style_target(this: &JsValue) -> JsResult<(NodeId, StyleTarget)> {
         })
 }
 
-fn resolved_property_names(this: &JsValue) -> JsResult<&'static [&'static str]> {
-    match style_target(this)?.1 {
-        StyleTarget::Unsupported => Ok(&[]),
-        _ => Ok(blitz_dom::resolved_style_property_names()),
-    }
+fn get_resolved_length(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    Ok(JsValue::from(
+        blitz_dom::resolved_style_property_names().len() as u32,
+    ))
 }
 
-fn get_resolved_length(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    Ok(JsValue::from(resolved_property_names(this)?.len() as u32))
-}
-
-fn get_resolved_item(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn get_resolved_item(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let index = args
         .first()
         .unwrap_or(&JsValue::undefined())
         .to_number(context)?;
-    let names = resolved_property_names(this)?;
+    let names = blitz_dom::resolved_style_property_names();
     let name = if index >= 0.0 && index < names.len() as f64 {
         names[index as usize]
     } else {
@@ -106,7 +101,6 @@ fn get_resolved_property_value(
         StyleTarget::Element => Some(owner),
         StyleTarget::Before => doc.get_node(owner).and_then(|n| n.before()),
         StyleTarget::After => doc.get_node(owner).and_then(|n| n.after()),
-        StyleTarget::Unsupported => None,
     };
     let Some(node_id) = node_id else {
         return Ok(js_str(""));
