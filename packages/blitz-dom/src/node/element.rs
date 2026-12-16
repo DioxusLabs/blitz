@@ -217,6 +217,8 @@ impl DocumentData {
 /// [`Node`](super::Node).
 pub struct DocumentData {
     pub stylo_element_data: StyloData,
+    /// The rendering mode the document is in (see [`crate::quirks::QuirksMode`]).
+    pub quirks_mode: QuirksMode,
     /// Selector flags deposited here by `apply_selector_flags` when a
     /// `for_parent()` flag is applied while matching the root `<html>` element,
     /// whose parent node is the document.
@@ -250,6 +252,7 @@ impl std::fmt::Debug for DocumentData {
             .field("display_constructed_as", &self.display_constructed_as)
             .field("layout_data", &self.layout_data)
             .field("transform", &self.transform)
+            .field("quirks_mode", &self.quirks_mode)
             .finish_non_exhaustive()
     }
 }
@@ -258,6 +261,7 @@ impl DocumentData {
     pub fn new() -> Self {
         Self {
             stylo_element_data: Default::default(),
+            quirks_mode: QuirksMode::NoQuirks,
             selector_flags: AtomicSelectorFlags::default(),
             guard: None,
             dirty_descendants: AtomicBool::new(true),

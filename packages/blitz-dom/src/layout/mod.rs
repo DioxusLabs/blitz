@@ -34,6 +34,7 @@ pub(crate) mod inline;
 pub(crate) mod list;
 pub(crate) mod multicol;
 pub(crate) mod paint_tree;
+pub(crate) mod quirks;
 pub(crate) mod replaced;
 pub(crate) mod round;
 pub(crate) mod table;
@@ -112,6 +113,9 @@ pub struct LayoutPassState<'doc> {
     /// size, against which its percentage padding resolves (see `layout::writing_mode`).
     #[cfg(feature = "writing-mode")]
     pub(crate) orthogonal_percent_basis: Option<(crate::NodeId, f32)>,
+    /// The minimum heights the quirks-mode rules give the root and the body (see
+    /// `layout::quirks`).
+    quirks_floors: quirks::Floors,
 }
 
 impl<'doc> LayoutPassState<'doc> {
@@ -136,6 +140,7 @@ impl<'doc> LayoutPassState<'doc> {
     pub fn new(doc: &'doc mut BaseDocument) -> Self {
         #[cfg(feature = "writing-mode")]
         let root_id = doc.try_root_element().map(|root| root.id);
+        let quirks_floors = quirks::floors_for(doc);
         Self {
             #[cfg(feature = "writing-mode")]
             root_wm: root_id.map_or(stylo_taffy::WritingMode::empty(), |id| {
@@ -150,6 +155,7 @@ impl<'doc> LayoutPassState<'doc> {
             current_align_axis_is_inline: false,
             #[cfg(feature = "writing-mode")]
             orthogonal_percent_basis: None,
+            quirks_floors,
         }
     }
 }
@@ -213,6 +219,23 @@ impl LayoutPassState<'_> {
     }
     fn node_from_id_mut(&mut self, node_id: taffy::prelude::NodeId) -> &mut Node {
         &mut self.nodes[dom_node_id(node_id)]
+    }
+
+    /// Gives the root or the body the minimum height the quirks-mode rules ask for.
+    fn apply_quirks_floor(
+        &self,
+        dom_id: crate::NodeId,
+        style: &mut TaffyStyloStyle<ComputedStyleRef<'_>>,
+    ) {
+        let min_height = self
+            .quirks_floors
+            .root
+            .filter(|(id, _)| *id == dom_id)
+            .or_else(|| self.quirks_floors.body.filter(|(id, _)| *id == dom_id))
+            .map(|(_, min_height)| min_height);
+        if let Some(min_height) = min_height {
+            style.set_quirks_min_height(min_height);
+        }
     }
 
     /// Run the node's layout algorithm, then lay out the out-of-flow (absolute/fixed)
@@ -718,11 +741,15 @@ impl LayoutPartialTree for LayoutPassState<'_> {
             let dom_id = dom_node_id(node_id);
             let mut style = self.nodes[dom_id].layout_style_in(self.layout_wm_of(dom_id));
             style.set_percent_basis(self.orthogonal_percent_basis_of(dom_id));
+            self.apply_quirks_floor(dom_id, &mut style);
             style
         }
         #[cfg(not(feature = "writing-mode"))]
         {
-            self.node_from_id(node_id).layout_style()
+            let dom_id = dom_node_id(node_id);
+            let mut style = self.node_from_id(node_id).layout_style();
+            self.apply_quirks_floor(dom_id, &mut style);
+            style
         }
     }
 

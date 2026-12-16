@@ -52,6 +52,8 @@ mod iframe;
 mod layout;
 mod mutator;
 mod query_selector;
+/// The rendering mode a document is in.
+pub mod quirks;
 mod resolve;
 /// Computation of resolved CSS property values (`getComputedStyle()`)
 mod resolved_style;
@@ -71,6 +73,7 @@ mod tree;
 mod url;
 
 pub use cssom::{CssRuleInfo, CssomError};
+pub use quirks::QuirksMode;
 pub use resolved_style::{
     css_property_is_supported, parse_transform_matrix, resolved_style_property_names,
 };

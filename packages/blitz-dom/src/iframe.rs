@@ -73,6 +73,10 @@ impl BaseDocument {
             abort_signal: Some(abort_signal),
             subdocument_depth: self.subdocument_depth + 1,
             time_origin: self.frame_time,
+            // The frame's own document is parsed from its content, and the doctype of that
+            // content decides the mode it is in; until the parser has run, the frame's
+            // document is in no-quirks mode.
+            quirks_mode: None,
             // A sub-document is a separate devtools target with its own provider
             #[cfg(feature = "devtools")]
             devtools_provider: None,
