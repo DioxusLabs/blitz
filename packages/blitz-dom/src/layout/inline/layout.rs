@@ -111,6 +111,8 @@ struct InlineBoxMetrics {
 #[cfg(feature = "floats")]
 struct PendingFloat {
     node_id: NodeId,
+    /// The index of the float within the Parley layout's floated boxes
+    index: usize,
     output: LayoutOutput,
     margin: taffy::Rect<f32>,
     direction: taffy::FloatDirection,
@@ -187,6 +189,7 @@ impl LayoutPassState<'_> {
             margin,
             direction,
             clear,
+            ..
         } = float;
 
         // Note: `pos` is content-box relative
@@ -881,6 +884,9 @@ impl LayoutPassState<'_> {
             let mut line_slot = block_ctx.find_content_slot(0.0, 0.0, Clear::None, None);
             let mut has_active_floats = line_slot.segment_id.is_some();
             let mut pending_floats: Vec<PendingFloat> = Vec::new();
+            // The number of floats placed so far. Floats are placed in order, so this is also
+            // the index of the first float that hasn't been placed.
+            let mut placed_float_count = 0;
             let state = breaker.state_mut();
             state.set_layout_max_advance(max_advance);
             set_line_slot(state, &line_slot, scale, slack);
@@ -917,9 +923,16 @@ impl LayoutPassState<'_> {
 
                         let state = breaker.state_mut();
 
+                        // Parley yields a float as soon as it reaches the content after it. If
+                        // that content didn't fit and the line was broken before the float, then
+                        // the float belongs to a later line and will be yielded again.
+                        let next_float_index = state.next_floated_box_index();
+                        pending_floats.retain(|float| float.index < next_float_index);
+
                         if !pending_floats.is_empty() {
                             let min_y = state.line_y() as f32 / scale;
                             for float in pending_floats.drain(..) {
+                                placed_float_count = float.index + 1;
                                 self.place_inline_float(
                                     &mut block_ctx,
                                     float,
@@ -951,6 +964,12 @@ impl LayoutPassState<'_> {
                         continue;
                     }
                     YieldData::FloatedBox(box_break_data) => {
+                        // A float that was placed beside a line which was then broken before the
+                        // float is yielded again. It can't be unplaced, so it stays where it is.
+                        if box_break_data.index < placed_float_count {
+                            continue;
+                        }
+
                         let state = breaker.state_mut();
                         let node_id = NodeId::from_u64(box_break_data.id);
 
@@ -978,6 +997,7 @@ impl LayoutPassState<'_> {
                         let float_width = output.size.width + margin.left + margin.right;
                         let float = PendingFloat {
                             node_id,
+                            index: box_break_data.index,
                             output,
                             margin,
                             direction,
@@ -994,6 +1014,7 @@ impl LayoutPassState<'_> {
                         if !fits_on_line {
                             pending_floats.push(float);
                         } else {
+                            placed_float_count = float.index + 1;
                             let min_y = state.line_y() as f32 / scale;
                             self.place_inline_float(
                                 &mut block_ctx,
