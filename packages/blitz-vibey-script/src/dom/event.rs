@@ -453,6 +453,9 @@ pub(crate) fn create_event_for_dom_event(
         DomEventData::Copy(clipboard)
         | DomEventData::Cut(clipboard)
         | DomEventData::Paste(clipboard) => {
+            if dom_event.is_trusted() {
+                define_value(&event, "composed", JsValue::from(true), context);
+            }
             let data = DataTransferRef::wrap(clipboard.clipboard_data.clone(), context);
             define_value(&event, "clipboardData", data.into(), context);
             set_event_interface(ctx, &event, "ClipboardEvent", context);

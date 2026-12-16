@@ -1363,10 +1363,12 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
             <div id="log"></div>
             <script>
                 const button = document.getElementById("target");
-                button.addEventListener("copy", (event) => {
-                    event.clipboardData.setData("text/plain", "copied");
-                });
-                for (const name of ["copy", "paste"]) {
+                for (const [name, text] of [["copy", "copied"], ["cut", "cut"]]) {
+                    button.addEventListener(name, (event) => {
+                        event.clipboardData.setData("text/plain", text);
+                    });
+                }
+                for (const name of ["copy", "cut", "paste"]) {
                     document.body.addEventListener(name, (event) => {
                         const data = event.clipboardData;
                         if (name === "paste") data.setData("text/plain", "ignored");
@@ -1377,6 +1379,7 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
                             event.target === button,
                             event.bubbles,
                             event.cancelable,
+                            event.composed === true,
                             event.defaultPrevented,
                             data.getData("text/plain"),
                             data.getData("text/html") === "",
@@ -1395,20 +1398,26 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
     } else {
         Modifiers::CONTROL
     };
-    doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
-        key: Key::Character("c".into()),
-        code: Code::KeyC,
-        modifiers,
-        location: Location::Standard,
-        is_auto_repeating: false,
-        is_composing: false,
-        state: KeyState::Pressed,
-        text: None,
-    })));
+    for (key, code) in [("c", Code::KeyC), ("x", Code::KeyX)] {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::KeyDown(BlitzKeyEvent {
+            key: Key::Character(key.into()),
+            code,
+            modifiers,
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            text: None,
+        })));
+    }
     doc.handle_ui_event(UiEvent::untimed(UiEventData::Paste("pasted".into())));
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(
         text_of_selector(&doc, "#log"),
-        "true|true|true|true|true|true|copied|true|text/plain;true|true|true|true|true|true|pasted|true|text/plain;"
+        concat!(
+            "true|true|true|true|true|true|true|copied|true|text/plain;",
+            "true|true|true|true|true|true|true|cut|true|text/plain;",
+            "true|true|true|true|true|true|true|pasted|true|text/plain;",
+        )
     );
 }
