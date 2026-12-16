@@ -123,7 +123,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::TransitionEnd(_) => None,
         DomEventData::TransitionCancel(_) => None,
         DomEventData::Resize(_)
-        | DomEventData::ViewportResize(_)
+        | DomEventData::WindowResize(_)
         | DomEventData::WindowFocus
         | DomEventData::WindowBlur => None,
         DomEventData::Focus(_) => None,
@@ -404,7 +404,7 @@ pub(crate) fn handle_dom_event(
             // Handled elsewhere
         }
         DomEventData::Resize(_)
-        | DomEventData::ViewportResize(_)
+        | DomEventData::WindowResize(_)
         | DomEventData::WindowFocus
         | DomEventData::WindowBlur => {
             // Do nothing (no default action)
