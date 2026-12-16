@@ -116,6 +116,7 @@ mod svg_attr_sizing;
 mod svg_background_size;
 mod svg_text_fonts;
 mod text_geometry;
+mod text_input_caret;
 mod text_offset_map;
 mod text_selection_anonymous_block;
 mod text_transform;
