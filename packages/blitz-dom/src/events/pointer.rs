@@ -61,10 +61,12 @@ pub(crate) struct ScrollbarDragState {
 pub(crate) enum DragMode {
     /// We are not currently dragging
     None,
-    /// Waiting for selectstart's default action. If canceled, stays pending until release.
+    /// Waiting for selectstart's default action.
     PendingSelection { x: f32, y: f32 },
     /// We are currently dragging a selection (probably mouse)
     Selecting,
+    /// Selectstart was canceled; this drag cannot select until release.
+    SelectionCancelled,
     /// We are currently panning the document with a drag (probably touch)
     Panning(PanState),
     /// We are currently dragging a scrollbar thumb
@@ -250,7 +252,7 @@ pub(crate) fn handle_pointermove(
                     });
                     if let Some(target) = selection_target {
                         doc.drag_mode = DragMode::PendingSelection { x, y };
-                        doc.queue_ua_event(target, DomEventData::SelectStart, timestamp);
+                        doc.queue_ua_event_front(target, DomEventData::SelectStart, timestamp);
                     }
                 }
                 PointerKind::Finger => {

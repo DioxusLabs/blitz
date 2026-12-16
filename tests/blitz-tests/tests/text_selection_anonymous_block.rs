@@ -188,6 +188,7 @@ struct SelectionEvents {
     cancel_start: bool,
     starts: Vec<NodeId>,
     input_selections: Vec<BlitzSelectEvent>,
+    drag_event_order: Vec<DomEventKind>,
 }
 
 impl EventHandler for &mut SelectionEvents {
@@ -199,7 +200,11 @@ impl EventHandler for &mut SelectionEvents {
         state: &mut EventState,
     ) {
         match &event.data {
+            DomEventData::PointerMove(_) | DomEventData::PointerUp(_) => {
+                self.drag_event_order.push(event.data.kind());
+            }
             DomEventData::SelectStart if event.is_trusted() => {
+                self.drag_event_order.push(event.data.kind());
                 assert_eq!(event.name(), "selectstart");
                 assert_eq!(event.data.kind(), DomEventKind::SelectStart);
                 assert_eq!(event.source, EventDispatchSource::UserAgent);
@@ -298,6 +303,65 @@ fn mouse_and_pen_can_cross_the_anchor_without_restarting_selection() {
         assert!(doc.has_text_selection());
         assert_eq!(events.starts, [body]);
     }
+}
+
+#[test]
+fn selectstart_dispatches_before_the_remaining_queued_pointer_events() {
+    let mut doc = make_doc();
+    if !hit_is_text_in_anonymous_block(&doc) {
+        return;
+    }
+    let body = doc.query_selector("body").unwrap().unwrap();
+    let inner = doc.query_selector("#inner").unwrap().unwrap();
+    let (x, y) = OUTER_POS;
+    let (end_x, end_y) = node_center(&doc, inner);
+    let (focus_node, focus_offset) = doc.find_text_position(end_x, end_y).unwrap();
+    let held = MouseEventButtons::from(MouseEventButton::Main);
+    let mut events = SelectionEvents::default();
+    events.dispatch(
+        &mut doc,
+        [UiEventData::PointerDown(pointer_event(x, y, held))],
+    );
+
+    let timestamp = doc.frame_time();
+    for (target, data) in [
+        (
+            body,
+            DomEventData::PointerMove(pointer_event(20.0, y, held)),
+        ),
+        (
+            inner,
+            DomEventData::PointerMove(pointer_event(end_x, end_y, held)),
+        ),
+        (
+            inner,
+            DomEventData::PointerUp(pointer_event(end_x, end_y, MouseEventButtons::None)),
+        ),
+    ] {
+        doc.queue_event(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::Input,
+            timestamp,
+        ));
+    }
+    EventDriver::new(&mut doc, &mut events).flush_pending_events();
+
+    assert_eq!(
+        events.drag_event_order,
+        [
+            DomEventKind::PointerMove,
+            DomEventKind::SelectStart,
+            DomEventKind::PointerMove,
+            DomEventKind::PointerUp,
+        ]
+    );
+    assert_eq!(events.starts, [body]);
+    assert_eq!(
+        doc.get_text_selection_ranges().last(),
+        Some(&(focus_node, 0, focus_offset))
+    );
+    assert!(!doc.has_pending_events());
 }
 
 #[test]

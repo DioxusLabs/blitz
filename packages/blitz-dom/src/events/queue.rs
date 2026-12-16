@@ -2,6 +2,9 @@ use std::collections::VecDeque;
 
 use blitz_traits::events::{DomEvent, DomEventData};
 
+// Bound the queue in case the embedder never drains it.
+const MAX_PENDING_EVENTS: usize = 1024;
+
 /// The events queued on a document, waiting to be dispatched by an
 /// [`EventDriver`](crate::EventDriver).
 #[derive(Default)]
@@ -26,12 +29,17 @@ impl EventQueue {
             return;
         }
 
-        // Bound the queue in case the embedder never drains it
-        const MAX_PENDING_EVENTS: usize = 1024;
         if self.events.len() >= MAX_PENDING_EVENTS {
             self.events.pop_front();
         }
         self.events.push_back(event);
+    }
+
+    pub(crate) fn push_front(&mut self, event: DomEvent) {
+        if self.events.len() >= MAX_PENDING_EVENTS {
+            self.events.pop_back();
+        }
+        self.events.push_front(event);
     }
 
     pub(crate) fn pop(&mut self) -> Option<DomEvent> {

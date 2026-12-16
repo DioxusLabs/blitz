@@ -174,6 +174,13 @@ pub(crate) fn handle_dom_event(
             DomEventData::PointerUp(data) => {
                 handle_pointerup(doc, event.target, data, true, event.timestamp);
             }
+            DomEventData::SelectStart
+                if event.is_trusted()
+                    && matches!(doc.drag_mode, DragMode::PendingSelection { .. })
+                    && doc.mousedown_node_id == Some(event.target) =>
+            {
+                doc.drag_mode = DragMode::SelectionCancelled;
+            }
             // Cancelling `dragover` accepts the drop, with the `dropEffect` the event
             // was left with if that is an operation the source allows
             DomEventData::DragOver(data) => {
