@@ -2018,6 +2018,20 @@ impl BaseDocument {
             .then_some(invoker)
     }
 
+    /// Index of the innermost top-layer ancestor, including the node itself.
+    pub(crate) fn layer_index(&self, mut id: NodeId) -> Option<usize> {
+        if self.top_layer.is_empty() {
+            return None;
+        }
+        loop {
+            let node = self.get_node(id)?;
+            if node.is_layer_root() {
+                return self.top_layer.iter().position(|entry| entry.node == id);
+            }
+            id = node.parent?;
+        }
+    }
+
     /// Layer roots keep their DOM ancestry, including display suppression.
     pub(crate) fn visible_layer_root(&self, index: usize) -> Option<NodeId> {
         let id = self.top_layer[index].node;

@@ -172,7 +172,8 @@ impl GeometryResolver<'_> {
                         let parent = &doc.nodes[id];
                         parent.before() == Some(self.query) || parent.after() == Some(self.query)
                     });
-                    return self.geometry(origin?);
+                    let target = origin.or_else(|| doc.popover_invoker(self.query));
+                    return self.geometry(target?);
                 }
                 _ => return None,
             }
@@ -193,6 +194,13 @@ impl GeometryResolver<'_> {
         let doc = self.document;
         let node = doc.get_node(id)?;
         if id == self.query || !node.flags.is_in_document() || node.display_style()?.is_contents() {
+            return None;
+        }
+        // The document is laid out first, followed by layer roots in stack order.
+        // Higher layers may still have coordinates from the preceding frame.
+        let source_layer = doc.layer_index(id);
+        let query_layer = doc.layer_index(self.query);
+        if source_layer > query_layer {
             return None;
         }
         // Hidden descendants can retain layout data from an earlier frame.
@@ -222,7 +230,7 @@ impl GeometryResolver<'_> {
             let layout = current.unrounded_layout();
             x += layout.location.x;
             y += layout.location.y;
-            if current.is_root_element() {
+            if current.is_root_element() || current.is_layer_root() {
                 if self.owner.is_some() {
                     return None;
                 }
@@ -231,7 +239,9 @@ impl GeometryResolver<'_> {
             if current.is_out_of_flow() {
                 // Hoisted child links are committed after all siblings have
                 // been placed. During this pass use the style-based owner.
-                if !self.order.compare(doc, current.id, self.query).is_lt() {
+                if source_layer == query_layer
+                    && !self.order.compare(doc, current.id, self.query).is_lt()
+                {
                     return None;
                 }
                 let parent = self.positioned_owner(current)?;
