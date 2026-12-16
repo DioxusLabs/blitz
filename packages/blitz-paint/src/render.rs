@@ -297,21 +297,17 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         if self.root_element_id == Some(node.id) {
             return BlitzPoint { x: false, y: false };
         }
+        // Neither `overflow` nor paint containment applies to internal table boxes other than
+        // cells (rows, row groups, columns and column groups), so they never clip their content
+        let display = styles.clone_display();
+        if display.outside() == DisplayOutside::InternalTable
+            && display.inside() != DisplayInside::TableCell
+        {
+            return BlitzPoint { x: false, y: false };
+        }
         let box_style = styles.get_box();
-        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
-            let display = styles.clone_display();
-            let is_internal_table_box_other_than_cell = display.outside()
-                == DisplayOutside::InternalTable
-                && display.inside() != DisplayInside::TableCell;
-            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
-        };
-        // `overflow` does not apply to internal table boxes other than cells (rows and row
-        // groups are not block containers), so they never clip their content
-        let is_internal_table_box_other_than_cell = {
-            let display = styles.clone_display();
-            display.outside() == DisplayOutside::InternalTable
-                && display.inside() != DisplayInside::TableCell
-        };
+        let contain_paint =
+            box_style.slow_clone_contain().contains(Contain::PAINT) && !display.is_inline_flow();
         let element = node.element_data();
         let clips_both_axes = element.and_then(|e| e.raster_image_data()).is_some()
             || element.and_then(|e| e.sub_doc_data()).is_some()
@@ -319,10 +315,6 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             || contain_paint;
         if clips_both_axes {
             return BlitzPoint { x: true, y: true };
-        }
-        // `overflow` does not apply to table rows, row groups, columns or column groups
-        if is_internal_table_box_other_than_cell {
-            return BlitzPoint { x: false, y: false };
         }
         // Any axis whose overflow is not `visible` clips, which covers scroll containers
         // (hidden, scroll, auto) as well as `clip`. Scroll containers always clip both axes,
@@ -1482,22 +1474,26 @@ impl ElementCx<'_, '_> {
             let shape = &self.frame.border_box;
             let stroke = Stroke::new(self.scale);
 
-            let stroke_color = match self.node.taffy_display() {
-                taffy::Display::Block | taffy::Display::FlowRoot => {
-                    Color::new([1.0, 0.0, 0.0, 1.0])
-                }
-                taffy::Display::Flex => Color::new([0.0, 1.0, 0.0, 1.0]),
-                taffy::Display::Grid | taffy::Display::GridLanes => {
-                    Color::new([0.0, 0.0, 1.0, 1.0])
-                }
-                taffy::Display::Table
-                | taffy::Display::TableRowGroup
-                | taffy::Display::TableRow
-                | taffy::Display::TableCell
-                | taffy::Display::TableColumnGroup
-                | taffy::Display::TableColumn
-                | taffy::Display::TableCaption => Color::new([1.0, 0.0, 1.0, 1.0]),
-                taffy::Display::None => Color::new([0.0, 0.0, 1.0, 1.0]),
+            let display_inside = self
+                .node
+                .display_style()
+                .map_or(DisplayInside::Flow, |display| display.inside());
+            let stroke_color = match display_inside {
+                DisplayInside::Flow | DisplayInside::FlowRoot => Color::new([1.0, 0.0, 0.0, 1.0]),
+                DisplayInside::Table
+                | DisplayInside::TableRowGroup
+                | DisplayInside::TableHeaderGroup
+                | DisplayInside::TableFooterGroup
+                | DisplayInside::TableRow
+                | DisplayInside::TableCell
+                | DisplayInside::TableColumn
+                | DisplayInside::TableColumnGroup => Color::new([1.0, 0.0, 1.0, 1.0]),
+                DisplayInside::Grid
+                | DisplayInside::GridLanes
+                | DisplayInside::None
+                | DisplayInside::Contents => Color::new([0.0, 0.0, 1.0, 1.0]),
+                // Unmapped display types fall back to flex layout.
+                _ => Color::new([0.0, 1.0, 0.0, 1.0]),
             };
 
             scene.stroke(
