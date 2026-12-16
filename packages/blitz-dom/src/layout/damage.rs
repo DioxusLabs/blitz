@@ -64,6 +64,9 @@ impl BaseDocument {
         } else {
             return RestyleDamage::empty();
         };
+        if !own_damage.is_empty() {
+            self.update_anchor_names(node_id);
+        }
         let mut damage = own_damage;
 
         // Skip subtrees which contain no damage. Anonymous nodes are never

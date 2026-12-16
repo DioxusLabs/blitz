@@ -408,6 +408,7 @@ pub struct BaseDocument {
     pub(crate) stylesheet_generation: u64,
     /// Map from form control node ID's to their associated forms node ID's
     pub(crate) controls_to_form: HashMap<NodeId, NodeId>,
+    pub(crate) anchor_index: crate::anchor::AnchorIndex,
     /// Nodes that contain sub documents
     pub(crate) sub_document_nodes: HashSet<NodeId>,
     /// Load state (abort controller and in-flight request id) for each
@@ -600,6 +601,7 @@ impl BaseDocument {
             has_active_animations: false,
             subdoc_is_animating: false,
             has_canvas: false,
+            anchor_index: Default::default(),
             sub_document_nodes: HashSet::new(),
             iframe_loads: HashMap::new(),
 
@@ -1217,6 +1219,7 @@ impl BaseDocument {
     /// it so that stale NodeIds are never dereferenced after the slot is freed.
     pub(crate) fn remove_node_from_tree(&mut self, node_id: NodeId) -> Option<Node> {
         self.clear_interaction_state_for_removed_node(node_id);
+        self.anchor_index.remove(node_id);
         self.nodes.remove(node_id)
     }
 

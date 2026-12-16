@@ -822,6 +822,10 @@ fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
                 doc.pending_style_image_nodes.push(pe_node_id);
             }
         }
+        // A pseudo-element may have been created after damage propagation.
+        if let Some(id) = doc.nodes[node_id].pe_by_index(idx) {
+            doc.update_anchor_names(id);
+        }
     }
 }
 
