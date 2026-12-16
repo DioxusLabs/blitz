@@ -356,7 +356,8 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
             || element.name.local == local_name!("input")
                 && ((matches!(element_type, Some("checkbox" | "radio"))
                     && !element.checkbox_input_checked().unwrap_or(false))
-                    || matches!(element_type, Some("submit" | "button")))
+                    || element_type == Some("button")
+                    || (element.is_submit_button() && node.id != submitter_id))
         {
             continue;
         }
