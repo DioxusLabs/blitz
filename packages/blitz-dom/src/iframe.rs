@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
-use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::{AbortController, AbortSignal, Url};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
@@ -36,29 +36,24 @@ struct IframeNavigationProvider {
     parent_navigation_provider: Arc<dyn NavigationProvider>,
 }
 
-pub(crate) fn is_self_target(target: &str) -> bool {
-    target.is_empty() || target.eq_ignore_ascii_case("_self")
-}
-
 impl NavigationProvider for IframeNavigationProvider {
     fn navigate_to(&self, mut options: NavigationOptions) {
-        if let Some(target) = options
-            .target
-            .as_deref()
-            .filter(|target| !is_self_target(target))
-        {
-            if target.eq_ignore_ascii_case("_parent") {
-                options.target = None;
+        match options.target {
+            NavigationTarget::Self_ => {
+                let _ = self.tx.send(DocumentEvent::NavigateIframe {
+                    node_id: self.node_id,
+                    url: options.url,
+                });
+                self.shell_provider.request_redraw();
             }
-            self.parent_navigation_provider.navigate_to(options);
-            return;
+            NavigationTarget::Parent => {
+                options.target = NavigationTarget::Self_;
+                self.parent_navigation_provider.navigate_to(options);
+            }
+            NavigationTarget::Blank | NavigationTarget::Top | NavigationTarget::Named(_) => {
+                self.parent_navigation_provider.navigate_to(options);
+            }
         }
-
-        let _ = self.tx.send(DocumentEvent::NavigateIframe {
-            node_id: self.node_id,
-            url: options.url,
-        });
-        self.shell_provider.request_redraw();
     }
 }
 

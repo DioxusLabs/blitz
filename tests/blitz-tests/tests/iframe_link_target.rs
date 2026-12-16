@@ -5,7 +5,7 @@ use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::mouse_pointer_event;
 use blitz_traits::{
     events::{UiEvent, UiEventData},
-    navigation::{NavigationOptions, NavigationProvider},
+    navigation::{NavigationOptions, NavigationProvider, NavigationTarget},
     net::{NetHandler, NetProvider, Request},
     shell::{ColorScheme, Viewport},
 };
@@ -101,21 +101,27 @@ fn click_framed_link(href: &str, target: Option<&str>, nested: bool) -> ClickRes
     }
 }
 
-fn assert_top_level_navigation(result: ClickResult, url: &str, forwarded_target: Option<&str>) {
+fn assert_top_level_navigation(result: ClickResult, url: &str, forwarded_target: NavigationTarget) {
     let [navigation] = result.navigations.as_slice() else {
         panic!("expected one navigation, got {:?}", result.navigations);
     };
     assert_eq!(navigation.url.as_str(), url);
-    assert_eq!(navigation.target.as_deref(), forwarded_target);
+    assert_eq!(navigation.target, forwarded_target);
     assert_eq!(navigation.source_document, result.source_id);
     assert!(result.fetches.is_empty());
 }
 
 #[test]
 fn out_of_frame_targets_reach_the_top_level_provider() {
-    for target in ["_blank", "_top", "_parent", "_BLANK", "_new", "article"] {
+    for (target, forwarded) in [
+        ("_blank", NavigationTarget::Blank),
+        ("_top", NavigationTarget::Top),
+        ("_parent", NavigationTarget::Self_),
+        ("_BLANK", NavigationTarget::Blank),
+        ("_new", NavigationTarget::Named("_new".into())),
+        ("article", NavigationTarget::Named("article".into())),
+    ] {
         let result = click_framed_link("chapter.html", Some(target), false);
-        let forwarded = (target != "_parent").then_some(target);
         assert_top_level_navigation(result, CHAPTER_URL, forwarded);
     }
 }
@@ -136,13 +142,17 @@ fn nested_frame_targets_distinguish_parent_from_top() {
     assert_eq!(parent.fetches, [(parent.top_id, CHAPTER_URL.into())]);
 
     let top = click_framed_link("chapter.html", Some("_top"), true);
-    assert_top_level_navigation(top, CHAPTER_URL, Some("_top"));
+    assert_top_level_navigation(top, CHAPTER_URL, NavigationTarget::Top);
 }
 
 #[test]
 fn out_of_frame_target_bypasses_local_fragment_navigation() {
     let result = click_framed_link("#chapter", Some("_parent"), false);
-    assert_top_level_navigation(result, "https://example.com/toc.html#chapter", None);
+    assert_top_level_navigation(
+        result,
+        "https://example.com/toc.html#chapter",
+        NavigationTarget::Self_,
+    );
 }
 
 #[test]

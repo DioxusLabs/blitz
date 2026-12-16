@@ -19,6 +19,33 @@ impl NavigationProvider for DummyNavigationProvider {
     }
 }
 
+/// The browsing context requested by a navigation.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum NavigationTarget {
+    #[default]
+    Self_,
+    Blank,
+    Parent,
+    Top,
+    Named(String),
+}
+
+impl NavigationTarget {
+    pub fn from_attr(target: &str) -> Self {
+        if target.is_empty() || target.eq_ignore_ascii_case("_self") {
+            Self::Self_
+        } else if target.eq_ignore_ascii_case("_blank") {
+            Self::Blank
+        } else if target.eq_ignore_ascii_case("_parent") {
+            Self::Parent
+        } else if target.eq_ignore_ascii_case("_top") {
+            Self::Top
+        } else {
+            Self::Named(target.to_string())
+        }
+    }
+}
+
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct NavigationOptions {
@@ -30,8 +57,8 @@ pub struct NavigationOptions {
     /// Source document for the navigation
     pub source_document: usize,
 
-    /// Browsing context target for the navigation, if specified
-    pub target: Option<String>,
+    /// Browsing context target for the navigation
+    pub target: NavigationTarget,
 
     pub method: Method,
 
@@ -44,7 +71,7 @@ impl NavigationOptions {
             url,
             content_type,
             source_document,
-            target: None,
+            target: NavigationTarget::Self_,
             method: Method::GET,
             document_resource: Body::Empty,
         }
@@ -59,7 +86,7 @@ impl NavigationOptions {
         self
     }
 
-    pub fn set_target(mut self, target: Option<String>) -> Self {
+    pub fn set_target(mut self, target: NavigationTarget) -> Self {
         self.target = target;
         self
     }
