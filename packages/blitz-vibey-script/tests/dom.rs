@@ -991,6 +991,34 @@ fn uncaught_errors_fire_window_error_event() {
     );
 }
 
+// The generated node can be replaced while the JS declaration is still live.
+#[test]
+fn computed_style_follows_recreated_pseudo() {
+    let doc = doc_from_html(
+        r#"
+        <style>
+            #box { width: 100px }
+            #box::before { content: ""; display: block; width: 50% }
+            #box.off::before { content: none }
+            #box::after { content: ""; display: block; width: 12px }
+        </style>
+        <div id="box"></div><div id="out"></div>
+        <script>
+            const box = document.getElementById("box");
+            const before = getComputedStyle(box, "::before");
+            const widths = [before.width, getComputedStyle(box, ":after").width];
+            box.className = "off";
+            getComputedStyle(box).width; // Flush layout with no generated ::before.
+            box.style.width = "160px";
+            box.className = "";
+            widths.push(before.getPropertyValue("width"));
+            document.getElementById("out").textContent = widths.join("|");
+        </script>
+        "#,
+    );
+    assert_eq!(text_of_selector(&doc, "#out"), "50px|12px|80px");
+}
+
 // Layout-dependent properties resolve to used values, including through their
 // logical longhands and shorthands. Expected values are Chrome's.
 #[test]
