@@ -258,6 +258,11 @@ pub(crate) struct ResizeObserverEntry {
     pub(crate) last_size: Option<BlitzResizeEvent>,
 }
 
+pub(crate) struct TopLayerEntry {
+    node: NodeId,
+    invoker: NodeId,
+}
+
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
@@ -305,6 +310,7 @@ pub struct BaseDocument {
 
     /// The id of the root node (a Document node)
     pub(crate) root_node_id: NodeId,
+    pub(crate) top_layer: Vec<TopLayerEntry>,
 
     // Stylo
     /// The Stylo engine
@@ -556,6 +562,7 @@ impl BaseDocument {
             guard,
             nodes,
             root_node_id: NodeId::default(),
+            top_layer: Vec::new(),
             stylist,
             animations: DocumentAnimationSet::default(),
             snapshots,
@@ -1972,6 +1979,66 @@ impl BaseDocument {
         cb(&mut self.nodes[node_id]);
     }
 
+    /// Open a popover from its invoker, or close it when passed None.
+    pub(crate) fn set_popover_open(&mut self, id: NodeId, invoker: Option<NodeId>) {
+        use crate::node::NodeFlags;
+        let active = invoker.is_some();
+        self.top_layer.retain(|entry| entry.node != id);
+        if let Some(invoker) = invoker {
+            self.top_layer.push(TopLayerEntry { node: id, invoker });
+        }
+        self.snapshot_node_and(id, ElementState::POPOVER_OPEN, |node| {
+            node.flags.set(NodeFlags::TOP_LAYER, active);
+            if let Some(element) = node.element_data_mut() {
+                element
+                    .element_state
+                    .set(ElementState::POPOVER_OPEN, active);
+            }
+            node.mark_ancestors_dirty();
+            node.insert_damage(ALL_DAMAGE);
+        });
+        if let Some(parent) = self.nodes[id].parent {
+            self.nodes[parent].insert_damage(ALL_DAMAGE);
+        }
+    }
+
+    /// The button that opened this popover, if it is still in the document.
+    pub fn popover_invoker(&self, id: NodeId) -> Option<NodeId> {
+        let invoker = self
+            .top_layer
+            .iter()
+            .find(|entry| entry.node == id)?
+            .invoker;
+        self.get_node(invoker)?
+            .flags
+            .is_in_document()
+            .then_some(invoker)
+    }
+
+    /// Layer roots keep their DOM ancestry, including display suppression.
+    pub(crate) fn visible_layer_root(&self, index: usize) -> Option<NodeId> {
+        let id = self.top_layer[index].node;
+        let node = self.get_node(id)?;
+        let display = node.display_style()?;
+        if !node.flags.is_in_document() || display.is_none() || display.is_contents() {
+            return None;
+        }
+        let mut current = node.parent;
+        while let Some(parent) = current {
+            let ancestor = self.get_node(parent)?;
+            if ancestor.display_style().is_some_and(|s| s.is_none()) {
+                return None;
+            }
+            current = ancestor.parent;
+        }
+        Some(id)
+    }
+
+    /// Visible top-layer boxes in painting order, oldest first.
+    pub fn visible_layer_roots(&self) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        (0..self.top_layer.len()).filter_map(|index| self.visible_layer_root(index))
+    }
+
     // Takes (x, y) co-ordinates (relative to the )
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
         self.hit_with_scrollbar(x, y).0
@@ -2388,6 +2455,24 @@ impl BaseDocument {
             return (None, None);
         }
         let mut scrollbar = None;
+        for id in self.visible_layer_roots().rev() {
+            let node = &self.nodes[id];
+            let scroll = if node.position()
+                == style::properties::generated::longhands::position::computed_value::T::Fixed
+            {
+                self.viewport_scroll()
+            } else {
+                crate::Point::ZERO
+            };
+            if let Some(hit) = node.hit_inner(
+                x - scroll.x as f32,
+                y - scroll.y as f32,
+                self.viewport().scale_f64(),
+                &mut scrollbar,
+            ) {
+                return (Some(hit), scrollbar);
+            }
+        }
         let hit = self
             .root_element()
             .hit_inner(x, y, self.viewport().scale_f64(), &mut scrollbar);

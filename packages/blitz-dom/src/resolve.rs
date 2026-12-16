@@ -150,6 +150,12 @@ impl BaseDocument {
         // after layout and transforms so that stacking-context roots created by
         // this frame's transforms are picked up, and before damage is cleared.
         self.build_paint_tree(root_node_id);
+        for index in 0..self.top_layer.len() {
+            if let Some(id) = self.visible_layer_root(index) {
+                self.resolve_transforms(id, resolve_all);
+                self.build_paint_tree(id);
+            }
+        }
         timer.record_time("paint_tree");
 
         // Clear all damage and dirty flags, walking only subtrees which are
@@ -284,6 +290,13 @@ impl BaseDocument {
     /// Ensure that the layout_children field is populated for all nodes
     pub fn resolve_layout_children(&mut self) {
         resolve_layout_children_recursive(self, self.root_node().id);
+        for index in 0..self.top_layer.len() {
+            if let Some(id) = self.visible_layer_root(index) {
+                self.nodes[id].layout_parent.set(None);
+                self.nodes[id].oof_containing_block.set(None);
+                resolve_layout_children_recursive(self, id);
+            }
+        }
 
         fn resolve_layout_children_recursive(doc: &mut BaseDocument, node_id: NodeId) {
             // Anonymous blocks and pseudo-elements can be removed from the slab
@@ -481,14 +494,20 @@ impl BaseDocument {
             height: AvailableSpace::Definite(size.height.to_f32_px()),
         };
 
-        let root_element_id = crate::taffy_node_id(self.root_element().id);
+        self.layout_root(self.root_element().id, available_space);
+        for index in 0..self.top_layer.len() {
+            if let Some(id) = self.visible_layer_root(index) {
+                self.layout_root(id, available_space);
+            }
+        }
+    }
 
-        // println!("\n\nRESOLVE LAYOUT\n===========\n");
-
+    fn layout_root(&mut self, id: crate::NodeId, available_space: taffy::Size<AvailableSpace>) {
+        let root_element_id = crate::taffy_node_id(id);
         let mut state = LayoutPassState::new(self);
         #[cfg(feature = "writing-mode")]
         let available_space = {
-            state.layout_wm = state.layout_wm_of(crate::dom_node_id(root_element_id));
+            state.layout_wm = state.layout_wm_of(id);
             if state.layout_wm.is_vertical() {
                 available_space.transpose()
             } else {
@@ -500,8 +519,5 @@ impl BaseDocument {
         state.physicalise_and_round_layout(root_element_id);
         #[cfg(not(feature = "writing-mode"))]
         state.round_layout(root_element_id);
-
-        // println!("\n\n");
-        // taffy::print_tree(self, root_node_id)
     }
 }
