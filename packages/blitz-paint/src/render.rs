@@ -51,7 +51,7 @@ use style::values::generics::color::GenericColor;
 use taffy::Layout;
 
 /// An opacity just below 1.0, used to force the renderer to allocate an isolated
-/// buffer for mask and text-clip isolation layers. Renderers (e.g. vello_cpu) may optimize
+/// buffer for isolation layers. Renderers (e.g. vello_cpu) may optimize
 /// layers with `Mix::Normal`/`Compose::SrcOver` and an opacity of exactly 1.0 into
 /// plain non-isolated clip layers, in which case the mask layer (or `Compose::DestIn`
 /// text-clip layer) would erase the backdrop behind the element rather than just the
@@ -225,6 +225,21 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         let bg_width = (self.width as f32).max(root_element.final_layout().size.width);
         let bg_height = (self.height as f32).max(root_element.final_layout().size.height);
 
+        // The canvas background is part of the root stacking context's backdrop.
+        let root_layer_pushed = self.layer_manager.maybe_push_layer(
+            scene,
+            root_element
+                .stacking_context
+                .as_ref()
+                .is_some_and(|context| context.has_blending_descendant),
+            BlendMode::default(),
+            ALMOST_OPAQUE,
+            Affine::IDENTITY,
+            &self.viewport_rect(),
+            None,
+            None,
+        );
+
         let background_color = self
             .canvas_background_node_id
             .and_then(|id| self.dom.get_node(id))
@@ -272,6 +287,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         };
 
         self.render_element(scene, root_id, root_transform, viewport_clip_rect);
+        self.layer_manager.maybe_pop_layer(scene, root_layer_pushed);
 
         // Render debug overlay
         if self.dom.devtools().highlight_hover {
@@ -585,6 +601,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
         let mut cx = self.element_cx(node, *node.final_layout(), transform, custom_widget_scene);
 
+        let border_box = cx.frame.border_box_path().bounding_box();
+        let filter = convert_filters(&effects.filter.0, border_box).map(Arc::new);
+        let backdrop_filter = convert_filters(&effects.backdrop_filter.0, border_box).map(Arc::new);
+        let has_effect_layer = has_opacity || filter.is_some() || backdrop_filter.is_some();
+
         // If this element clips its overflow it establishes a scrollport: narrow the clip
         // rectangle passed to descendants to the visible (clipped) region so that content
         // scrolled out of view is culled rather than drawn and clipped away. The box used
@@ -627,19 +648,23 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         // Use the viewport in scene coordinates so outlines, shadows and overflowing
         // descendants are not clipped to the element's border box.
         let blend = convert_blend_mode(effects.mix_blend_mode);
-        let isolate = styles.get_box().isolation == Isolation::Isolate;
+        let explicit_isolation = styles.get_box().isolation == Isolation::Isolate;
+        let needs_isolation = !explicit_isolation
+            && blend == BlendMode::default()
+            && Some(node_id) != self.root_element_id
+            && node
+                .stacking_context
+                .as_ref()
+                .is_some_and(|context| context.has_blending_descendant)
+            && !cx.has_css_mask();
+        let isolate = explicit_isolation || (needs_isolation && !has_effect_layer);
         let blend_layer_pushed = self.layer_manager.maybe_push_layer(
             scene,
             isolate || blend != BlendMode::default(),
             blend,
-            if isolate { 1.0 - f32::EPSILON } else { 1.0 },
+            if isolate { ALMOST_OPAQUE } else { 1.0 },
             Affine::IDENTITY,
-            &Rect::new(
-                self.initial_x,
-                self.initial_y,
-                self.initial_x + self.width as f64,
-                self.initial_y + self.height as f64,
-            ),
+            &self.viewport_rect(),
             None,
             None,
         );
@@ -669,11 +694,6 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 // Save it so that the mask can be drawn untransformed by scroll offsets.
                 let unscrolled_transform = cx.transform;
 
-                let border_box = cx.frame.border_box_path().bounding_box();
-                let filter = convert_filters(&effects.filter.0, border_box).map(Arc::new);
-                let backdrop_filter =
-                    convert_filters(&effects.backdrop_filter.0, border_box).map(Arc::new);
-
                 // Adjust effect layer clip by filter expansion area
                 //
                 // Returns a rectangle centered at the origin representing how much the filter
@@ -695,11 +715,16 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
                 // Opacity/Filter layer if box has opacity or a filter.
                 // Clipped to border-box as it needs to include the background and borders.
+                // A backend that ignores the filter must still isolate blending descendants.
                 self.layer_manager.maybe_with_layer(
                     scene,
-                    has_opacity || filter.is_some() || backdrop_filter.is_some(),
+                    has_effect_layer,
                     BlendMode::default(),
-                    opacity,
+                    if needs_isolation && opacity == 1.0 {
+                        ALMOST_OPAQUE
+                    } else {
+                        opacity
+                    },
                     cx.transform,
                     &effect_layer_clip,
                     filter,
@@ -775,6 +800,15 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             .maybe_pop_layer(scene, blend_layer_pushed);
         self.layer_manager
             .maybe_pop_layer(scene, css_clip_layer_pushed);
+    }
+
+    fn viewport_rect(&self) -> Rect {
+        Rect::new(
+            self.initial_x,
+            self.initial_y,
+            self.initial_x + self.width as f64,
+            self.initial_y + self.height as f64,
+        )
     }
 
     fn render_node(
