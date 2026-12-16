@@ -814,11 +814,13 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.update_wakeup_deadline();
             }
             WindowEvent::Focused(focused) => {
-                if !focused {
+                let event = if focused {
+                    UiEventData::WindowFocus
+                } else {
                     self.input_state.set_modifiers(Modifiers::empty());
-                }
-                self.doc
-                    .handle_ui_event(UiEvent::new(UiEventData::WindowFocus(focused), now));
+                    UiEventData::WindowBlur
+                };
+                self.doc.handle_ui_event(UiEvent::new(event, now));
                 self.update_wakeup_deadline();
             }
             WindowEvent::TouchpadPressure { .. } => {}

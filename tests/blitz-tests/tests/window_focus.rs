@@ -47,15 +47,23 @@ fn window_focus_events_report_only_transitions() {
     let mut events = Vec::new();
     assert!(harness.base().has_focus());
 
-    for (focused, expected) in [
-        (true, None),
-        (false, Some(DomEventKind::WindowBlur)),
-        (false, None),
-        (true, Some(DomEventKind::WindowFocus)),
-        (true, None),
+    for (event, focused, expected) in [
+        (UiEventData::WindowFocus, true, None),
+        (
+            UiEventData::WindowBlur,
+            false,
+            Some(DomEventKind::WindowBlur),
+        ),
+        (UiEventData::WindowBlur, false, None),
+        (
+            UiEventData::WindowFocus,
+            true,
+            Some(DomEventKind::WindowFocus),
+        ),
+        (UiEventData::WindowFocus, true, None),
     ] {
         EventDriver::new(&mut harness.doc, WindowEventLog(&mut events))
-            .handle_ui_event(UiEvent::new(UiEventData::WindowFocus(focused), EVENT_TIME));
+            .handle_ui_event(UiEvent::new(event, EVENT_TIME));
         assert_eq!(harness.base().has_focus(), focused);
         assert!(events.drain(..).eq(expected));
     }
@@ -81,7 +89,7 @@ fn window_blur_ends_scrollbar_drag_and_clears_active_state() {
     assert!(harness.base().get_mousedown_node_id().is_some());
     assert!(harness.base().scrollbar_drag_target().is_some());
 
-    harness.dispatch(UiEvent::untimed(UiEventData::WindowFocus(false)));
+    harness.dispatch(UiEvent::untimed(UiEventData::WindowBlur));
     assert!(!harness.base().get_node(scroller).unwrap().is_active());
     assert_eq!(harness.base().get_mousedown_node_id(), None);
     assert_eq!(harness.base().scrollbar_drag_target(), None);
@@ -104,12 +112,12 @@ fn window_blur_cancels_composition_without_blurring_the_input() {
     );
 
     assert_eq!(
-        harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowFocus(false))]),
+        harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowBlur)]),
         ["compositionend", "windowblur"]
     );
     assert_eq!(harness.focused(), Some(input));
     assert_eq!(
-        harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowFocus(true))]),
+        harness.dispatch_recorded([UiEvent::untimed(UiEventData::WindowFocus)]),
         ["windowfocus"]
     );
     assert_eq!(harness.focused(), Some(input));
@@ -118,8 +126,8 @@ fn window_blur_cancels_composition_without_blurring_the_input() {
 #[test]
 fn dioxus_documents_handle_window_focus_transitions() {
     let mut harness = Harness::from_component(VNode::empty);
-    harness.dispatch(UiEvent::untimed(UiEventData::WindowFocus(false)));
+    harness.dispatch(UiEvent::untimed(UiEventData::WindowBlur));
     assert!(!harness.base().has_focus());
-    harness.dispatch(UiEvent::untimed(UiEventData::WindowFocus(true)));
+    harness.dispatch(UiEvent::untimed(UiEventData::WindowFocus));
     assert!(harness.base().has_focus());
 }

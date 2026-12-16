@@ -105,7 +105,8 @@ pub enum UiEventData {
     DragLeave(BlitzDragEvent),
     /// A drag has been dropped on the document
     Drop(BlitzDragEvent),
-    WindowFocus(bool),
+    WindowFocus,
+    WindowBlur,
 }
 impl UiEventData {
     pub fn discriminant(&self) -> u8 {

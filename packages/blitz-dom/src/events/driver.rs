@@ -223,8 +223,10 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     }
 
     fn dispatch_ui_event(&mut self, event: UiEventData, timestamp: Timestamp) {
-        if let UiEventData::WindowFocus(focused) = event {
-            self.doc.inner_mut().set_window_focused(focused, timestamp);
+        if matches!(event, UiEventData::WindowFocus | UiEventData::WindowBlur) {
+            self.doc
+                .inner_mut()
+                .set_window_focused(matches!(event, UiEventData::WindowFocus), timestamp);
             self.flush_pending_events();
             return;
         }
@@ -348,7 +350,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::DragOver(_) => drag_target,
             UiEventData::DragLeave(_) => drag_target,
             UiEventData::Drop(_) => drag_target,
-            UiEventData::WindowFocus(_) => unreachable!(),
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
         // Fall back to the root element. A document without a root element (e.g. an
         // empty iframe sub-document) has no event target, so there is nothing to do.
@@ -374,7 +376,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             ),
             // Out/leave events were dispatched by `handle_pointer_leave`
             UiEventData::PointerLeave(_) => {}
-            UiEventData::WindowFocus(_) => unreachable!(),
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
