@@ -198,3 +198,47 @@ fn redirected_image_error_cleans_up_pending_images() {
 
     assert_eq!(raster_dimensions(&doc, b), Some((1, 1)));
 }
+
+#[test]
+fn late_response_does_not_replace_a_restyled_background_or_mask() {
+    let net = Arc::new(ManualNetProvider::default());
+    let mut doc = HtmlDocument::from_html(
+        r#"<div id="target" style="background-image:url(https://example.test/a);
+            mask-image:url(https://example.test/a)"></div>"#,
+        DocumentConfig {
+            net_provider: Some(net.clone()),
+            ..Default::default()
+        },
+    );
+    doc.resolve_at_time_origin();
+    let (_, old) = net.requests.lock().unwrap().pop().unwrap();
+
+    let target = doc.get_element_by_id("target").unwrap();
+    doc.mutate().set_attribute(
+        target,
+        blitz_dom::qual_name!("style"),
+        "background-image:url(https://example.test/b); mask-image:url(https://example.test/b)",
+    );
+    doc.resolve_at_time_origin();
+    let (_, current) = net.requests.lock().unwrap().pop().unwrap();
+
+    // The new request redirects. Match the original URL, not the CDN URL.
+    current.bytes(
+        "https://cdn.example.test/b.png".into(),
+        Bytes::from_static(PNG_1X1),
+    );
+    doc.resolve_at_time_origin();
+    old.bytes(
+        "https://example.test/a".into(),
+        Bytes::from_static(br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>"#),
+    );
+    doc.resolve_at_time_origin();
+
+    let el = doc.get_node(target).unwrap().element_data().unwrap();
+    for layer in [&el.background_images[0], &el.mask_images[0]] {
+        assert!(matches!(
+            layer.as_ref().unwrap().image,
+            ImageData::Raster(_)
+        ));
+    }
+}
