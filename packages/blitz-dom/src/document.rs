@@ -866,6 +866,21 @@ impl BaseDocument {
         ));
     }
 
+    /// Queue an engine-generated event to be dispatched next.
+    pub(crate) fn queue_ua_event_front(
+        &mut self,
+        target: NodeId,
+        data: DomEventData,
+        timestamp: Timestamp,
+    ) {
+        self.pending_events.push_front(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        ));
+    }
+
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding
     /// events whose target node has been dropped since they were queued.
     ///
@@ -1305,7 +1320,10 @@ impl BaseDocument {
         let drag_references_node = match &self.drag_mode {
             DragMode::Panning(state) => state.target == node_id,
             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
-            DragMode::Selecting | DragMode::None => false,
+            DragMode::PendingSelection { .. }
+            | DragMode::Selecting
+            | DragMode::SelectionCancelled
+            | DragMode::None => false,
         };
         if drag_references_node {
             self.drag_mode = DragMode::None;

@@ -61,8 +61,12 @@ pub(crate) struct ScrollbarDragState {
 pub(crate) enum DragMode {
     /// We are not currently dragging
     None,
+    /// Waiting for selectstart's default action.
+    PendingSelection { x: f32, y: f32 },
     /// We are currently dragging a selection (probably mouse)
     Selecting,
+    /// Selectstart was canceled; this drag cannot select until release.
+    SelectionCancelled,
     /// We are currently panning the document with a drag (probably touch)
     Panning(PanState),
     /// We are currently dragging a scrollbar thumb
@@ -233,26 +237,22 @@ pub(crate) fn handle_pointermove(
         if dx.abs() > 2.0 || dy.abs() > 2.0 {
             match event.id.kind() {
                 PointerKind::Mouse | PointerKind::Pen => {
-                    if let Some(mousedown_node_id) = doc.mousedown_node_id {
-                        let node = &doc.nodes[mousedown_node_id];
-                        if let Some(style) = node.primary_styles() {
-                            let user_select = style.clone_user_select();
-                            if user_select == UserSelect::None {
-                                // Do nothing. Continue with rest of function
-                            } else if user_select == UserSelect::Auto {
-                                if let Some(parent) = node.parent {
-                                    let node = &doc.nodes[parent];
-                                    if let Some(style) = node.primary_styles() {
-                                        let user_select = style.clone_user_select();
-                                        if user_select == UserSelect::None {
-                                            // Do nothing. Continue with rest of function
-                                        } else {
-                                            doc.drag_mode = DragMode::Selecting;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let selection_target = doc.mousedown_node_id.filter(|&id| {
+                        let node = &doc.nodes[id];
+                        !node.element_data().is_some_and(|el| {
+                            matches!(el.special_data, SpecialElementData::TextInput(_))
+                        }) && node
+                            .primary_styles()
+                            .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
+                            && node.parent.is_some_and(|parent| {
+                                doc.nodes[parent].primary_styles().is_some_and(|style| {
+                                    style.clone_user_select() != UserSelect::None
+                                })
+                            })
+                    });
+                    if let Some(target) = selection_target {
+                        doc.drag_mode = DragMode::PendingSelection { x, y };
+                        doc.queue_ua_event_front(target, DomEventData::SelectStart, timestamp);
                     }
                 }
                 PointerKind::Finger => {
@@ -373,7 +373,7 @@ pub(crate) fn handle_pointermove(
         }
 
         changed = true;
-    } else if event.is_mouse()
+    } else if (event.is_mouse() || event.is_pen())
         && buttons != MouseEventButtons::None
         && doc.drag_mode == DragMode::Selecting
         && doc.extend_text_selection_to_point(x, y)
