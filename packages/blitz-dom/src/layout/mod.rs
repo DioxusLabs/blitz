@@ -21,11 +21,12 @@ use style::values::generics::length::{
 use stylo_taffy::CopyStyleGetters;
 use stylo_taffy::TaffyStyloStyle;
 use taffy::{
-    AxisStaticEdge, AxisStaticPosition, BlockContext, CalcHandle, CoreStyle as _,
-    DetailedLayoutInfo, FlexDirection, LayoutContainingBlock, LayoutPartialTree, MaybeMath as _,
-    NodeId, OofCandidate, ResolveOrZero, RoundTree, RunMode, TraversePartialTree, TraverseTree,
-    compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_lanes_layout,
-    compute_grid_layout, compute_leaf_layout, compute_oof_layout, prelude::*,
+    AxisStaticEdge, AxisStaticPosition, BlockContext, BoxGenerationMode, CalcHandle,
+    CoreStyle as _, DetailedLayoutInfo, FlexDirection, IntrinsicWidthsInput, IntrinsicWidthsOutput,
+    LayoutContainingBlock, LayoutPartialTree, MaybeMath as _, NodeId, OofCandidate, ResolveOrZero,
+    RoundTree, RunMode, TraversePartialTree, TraverseTree, compute_block_layout,
+    compute_cached_layout, compute_flexbox_layout, compute_grid_lanes_layout, compute_grid_layout,
+    compute_leaf_layout, compute_oof_layout, prelude::*,
 };
 
 pub(crate) mod construct;
@@ -95,6 +96,7 @@ pub(crate) fn resolve_calc_value(calc: CalcHandle, parent_size: f32) -> f32 {
 /// paginated layout — and delegates everything else to Blitz).
 pub struct LayoutPassState<'doc> {
     doc: &'doc mut BaseDocument,
+    flex_item_measure: Option<NodeId>,
     /// The writing mode of the box whose layout algorithm is currently running (see
     /// `layout::writing_mode`). Child styles read during that algorithm are expressed in its axes.
     #[cfg(feature = "writing-mode")]
@@ -137,6 +139,7 @@ impl<'doc> LayoutPassState<'doc> {
         #[cfg(feature = "writing-mode")]
         let root_id = doc.try_root_element().map(|root| root.id);
         Self {
+            flex_item_measure: None,
             #[cfg(feature = "writing-mode")]
             root_wm: root_id.map_or(stylo_taffy::WritingMode::empty(), |id| {
                 doc.root_layout_wm(id)
@@ -274,6 +277,7 @@ impl LayoutPassState<'_> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> taffy::tree::LayoutOutput {
         let orthogonal_percent_basis = self.orthogonal_percent_basis_of(dom_node_id(node_id));
+        let flex_item_measure = self.flex_item_measure == Some(node_id);
         let node = &mut self.nodes[dom_node_id(node_id)];
 
         let font_styles = node.primary_styles().map(|style| {
@@ -291,6 +295,10 @@ impl LayoutPassState<'_> {
         let font_size = font_styles.map(|s| s.0);
         let resolved_line_height = font_styles.map(|s| s.1);
 
+        #[cfg(feature = "writing-mode")]
+        let is_vertical = node.writing_mode().is_vertical();
+        #[cfg(not(feature = "writing-mode"))]
+        let is_vertical = false;
         match &mut node.data {
             NodeData::Text(data) => {
                 // With the new "inline context" architecture all text nodes should be wrapped in an "inline layout context"
@@ -428,122 +436,7 @@ impl LayoutPassState<'_> {
                 }
 
                 if is_replaced_element(&element_data.name.local) {
-                    // Width/height attributes are presentational hints mapped to the CSS
-                    // width/height properties by
-                    // `synthesize_presentational_hints_for_legacy_attributes`, so they
-                    // are already part of the style. They are only read here for the
-                    // elements whose attributes determine their *intrinsic* size
-                    // (canvas, and custom widgets on canvas tags).
-                    let attr_size = taffy::Size {
-                        width: element_data
-                            .attr(local_name!("width"))
-                            .and_then(|val| val.parse::<f32>().ok()),
-                        height: element_data
-                            .attr(local_name!("height"))
-                            .and_then(|val| val.parse::<f32>().ok()),
-                    };
-
-                    // Get the element's intrinsic dimensions and default object size
-                    let (intrinsic_sizes, default_object_size) = match &element_data.special_data {
-                        SpecialElementData::Image(image_data) => match &**image_data {
-                            ImageData::Raster(image) => {
-                                let (width, height) = (image.width as f32, image.height as f32);
-                                (
-                                    IntrinsicSizes {
-                                        width: Some(width),
-                                        height: Some(height),
-                                        ratio: Some(width / height),
-                                    },
-                                    DEFAULT_OBJECT_SIZE,
-                                )
-                            }
-                            #[cfg(feature = "svg")]
-                            ImageData::Svg(svg) => {
-                                let mut width = svg.intrinsic_width();
-                                let mut height = svg.intrinsic_height();
-                                // An SVG with no declared dimensions and no viewBox has no
-                                // intrinsic dimensions per CSS, but usvg still resolves a
-                                // concrete size; use it in place of the default object size.
-                                if width.is_none()
-                                    && height.is_none()
-                                    && svg.viewbox_aspect_ratio().is_none()
-                                {
-                                    let size = svg.tree.size();
-                                    width = Some(size.width());
-                                    height = Some(size.height());
-                                }
-                                (
-                                    IntrinsicSizes {
-                                        width,
-                                        height,
-                                        ratio: Some(svg.aspect_ratio()),
-                                    },
-                                    DEFAULT_OBJECT_SIZE,
-                                )
-                            }
-                            ImageData::None => (IntrinsicSizes::default(), taffy::Size::ZERO),
-                        },
-                        SpecialElementData::Canvas(_)
-                        | SpecialElementData::SubDocument(_)
-                        | SpecialElementData::None => {
-                            tag_intrinsic_sizes(&element_data.name.local, attr_size)
-                        }
-                        #[cfg(feature = "custom-widget")]
-                        SpecialElementData::CustomWidget(widget_data) => {
-                            let (fallback, default_object_size) =
-                                tag_intrinsic_sizes(&element_data.name.local, attr_size);
-                            // A canvas's content attributes determine its intrinsic size,
-                            // overriding the widget-reported one; the widget-reported size
-                            // in turn overrides the tag's fallback.
-                            let attr_intrinsic =
-                                if *element_data.name.local == local_name!("canvas") {
-                                    attr_size
-                                } else {
-                                    taffy::Size::NONE
-                                };
-                            let attr_ratio = match (attr_intrinsic.width, attr_intrinsic.height) {
-                                (Some(w), Some(h)) => Some(w / h),
-                                _ => None,
-                            };
-                            let widget_sizes = widget_data.widget.intrinsic_sizes();
-                            (
-                                IntrinsicSizes {
-                                    width: attr_intrinsic
-                                        .width
-                                        .or(widget_sizes.width)
-                                        .or(fallback.width),
-                                    height: attr_intrinsic
-                                        .height
-                                        .or(widget_sizes.height)
-                                        .or(fallback.height),
-                                    ratio: attr_ratio.or(widget_sizes.ratio).or(fallback.ratio),
-                                },
-                                default_object_size,
-                            )
-                        }
-                        _ => unreachable!(),
-                    };
-
-                    #[cfg(feature = "writing-mode")]
-                    let (intrinsic_sizes, default_object_size) =
-                        if node.writing_mode().is_vertical() {
-                            // Intrinsic sizes are physical; the element's algorithm runs in its own writing mode
-                            (
-                                crate::layout::replaced::IntrinsicSizes {
-                                    width: intrinsic_sizes.height,
-                                    height: intrinsic_sizes.width,
-                                    ratio: intrinsic_sizes.ratio.map(|ratio| 1.0 / ratio),
-                                },
-                                default_object_size.transpose(),
-                            )
-                        } else {
-                            (intrinsic_sizes, default_object_size)
-                        };
-
-                    let replaced_context = ReplacedContext {
-                        intrinsic_sizes,
-                        default_object_size,
-                    };
+                    let replaced_context = replaced_context(element_data, is_vertical);
 
                     let mut style = node.layout_style();
                     style.set_percent_basis(orthogonal_percent_basis);
@@ -552,6 +445,7 @@ impl LayoutPassState<'_> {
                         &style,
                         resolve_calc_value,
                         &replaced_context,
+                        flex_item_measure,
                     );
                 }
 
@@ -584,9 +478,17 @@ impl LayoutPassState<'_> {
                     };
                     let context = Arc::clone(context);
 
+                    let flex_item_style = flex_item_measure.then(|| taffy::Style {
+                        size: taffy::Size {
+                            width: taffy::Dimension::auto(),
+                            height: taffy::Dimension::auto(),
+                        },
+                        ..context.style.clone()
+                    });
                     let mut table_wrapper = TableTreeWrapper {
                         doc: self,
                         ctx: context,
+                        flex_item_style,
                     };
                     let mut output = compute_grid_layout(&mut table_wrapper, node_id, inputs);
 
@@ -668,6 +570,117 @@ impl LayoutPassState<'_> {
     }
 }
 
+fn replaced_context(element_data: &crate::node::ElementData, is_vertical: bool) -> ReplacedContext {
+    // Width/height attributes are presentational hints mapped to the CSS
+    // width/height properties by
+    // `synthesize_presentational_hints_for_legacy_attributes`, so they
+    // are already part of the style. They are only read here for the
+    // elements whose attributes determine their *intrinsic* size
+    // (canvas, and custom widgets on canvas tags).
+    let attr_size = taffy::Size {
+        width: element_data
+            .attr(local_name!("width"))
+            .and_then(|val| val.parse::<f32>().ok()),
+        height: element_data
+            .attr(local_name!("height"))
+            .and_then(|val| val.parse::<f32>().ok()),
+    };
+
+    // Get the element's intrinsic dimensions and default object size
+    let (intrinsic_sizes, default_object_size) = match &element_data.special_data {
+        SpecialElementData::Image(image_data) => match &**image_data {
+            ImageData::Raster(image) => {
+                let (width, height) = (image.width as f32, image.height as f32);
+                (
+                    IntrinsicSizes {
+                        width: Some(width),
+                        height: Some(height),
+                        ratio: Some(width / height),
+                    },
+                    DEFAULT_OBJECT_SIZE,
+                )
+            }
+            #[cfg(feature = "svg")]
+            ImageData::Svg(svg) => {
+                let mut width = svg.intrinsic_width();
+                let mut height = svg.intrinsic_height();
+                // An SVG with no declared dimensions and no viewBox has no
+                // intrinsic dimensions per CSS, but usvg still resolves a
+                // concrete size; use it in place of the default object size.
+                if width.is_none() && height.is_none() && svg.viewbox_aspect_ratio().is_none() {
+                    let size = svg.tree.size();
+                    width = Some(size.width());
+                    height = Some(size.height());
+                }
+                (
+                    IntrinsicSizes {
+                        width,
+                        height,
+                        ratio: Some(svg.aspect_ratio()),
+                    },
+                    DEFAULT_OBJECT_SIZE,
+                )
+            }
+            ImageData::None => (IntrinsicSizes::default(), taffy::Size::ZERO),
+        },
+        SpecialElementData::Canvas(_)
+        | SpecialElementData::SubDocument(_)
+        | SpecialElementData::None => tag_intrinsic_sizes(&element_data.name.local, attr_size),
+        #[cfg(feature = "custom-widget")]
+        SpecialElementData::CustomWidget(widget_data) => {
+            let (fallback, default_object_size) =
+                tag_intrinsic_sizes(&element_data.name.local, attr_size);
+            // A canvas's content attributes determine its intrinsic size,
+            // overriding the widget-reported one; the widget-reported size
+            // in turn overrides the tag's fallback.
+            let attr_intrinsic = if *element_data.name.local == local_name!("canvas") {
+                attr_size
+            } else {
+                taffy::Size::NONE
+            };
+            let attr_ratio = match (attr_intrinsic.width, attr_intrinsic.height) {
+                (Some(w), Some(h)) => Some(w / h),
+                _ => None,
+            };
+            let widget_sizes = widget_data.widget.intrinsic_sizes();
+            (
+                IntrinsicSizes {
+                    width: attr_intrinsic
+                        .width
+                        .or(widget_sizes.width)
+                        .or(fallback.width),
+                    height: attr_intrinsic
+                        .height
+                        .or(widget_sizes.height)
+                        .or(fallback.height),
+                    ratio: attr_ratio.or(widget_sizes.ratio).or(fallback.ratio),
+                },
+                default_object_size,
+            )
+        }
+        _ => unreachable!(),
+    };
+
+    let (intrinsic_sizes, default_object_size) = if is_vertical {
+        // Intrinsic sizes are physical; the element's algorithm runs in its own writing mode
+        (
+            crate::layout::replaced::IntrinsicSizes {
+                width: intrinsic_sizes.height,
+                height: intrinsic_sizes.width,
+                ratio: intrinsic_sizes.ratio.map(|ratio| 1.0 / ratio),
+            },
+            default_object_size.transpose(),
+        )
+    } else {
+        (intrinsic_sizes, default_object_size)
+    };
+
+    ReplacedContext {
+        intrinsic_sizes,
+        default_object_size,
+    }
+}
+
 impl TraversePartialTree for LayoutPassState<'_> {
     type ChildIter<'a>
         = RefCellChildIter<'a>
@@ -702,6 +715,101 @@ impl TraversePartialTree for LayoutPassState<'_> {
 }
 impl TraverseTree for LayoutPassState<'_> {}
 
+impl LayoutPassState<'_> {
+    fn dispatch_intrinsic_widths(
+        &mut self,
+        node_id: NodeId,
+        inputs: IntrinsicWidthsInput,
+    ) -> IntrinsicWidthsOutput {
+        let id = dom_node_id(node_id);
+        let node = &self.nodes[id];
+        match &node.data {
+            NodeData::Element(element) | NodeData::AnonymousBlock(element) => {
+                if node.layout_style().box_generation_mode() == BoxGenerationMode::None {
+                    return IntrinsicWidthsOutput::default();
+                }
+                let min_max = |min, max| IntrinsicWidthsOutput {
+                    sizes: taffy::IntrinsicSizes {
+                        min_content: min,
+                        max_content: max,
+                    },
+                    depends_on_block_constraints: false,
+                };
+                if element.name.local == local_name!("textarea") {
+                    let width = element
+                        .attr(local_name!("cols"))
+                        .and_then(|cols| cols.parse::<f32>().ok())
+                        .map_or(300.0, |cols| {
+                            let font_size = node.primary_styles().map_or(16.0, |style| {
+                                style.slow_clone_font_size().used_size().px()
+                            });
+                            cols * font_size * 0.6
+                        });
+                    return min_max(width, width);
+                }
+                if element.name.local == local_name!("input") {
+                    match element.attr(local_name!("type")) {
+                        Some("hidden" | "checkbox") => return min_max(0.0, 0.0),
+                        None
+                        | Some(
+                            "text" | "password" | "email" | "number" | "tel" | "url" | "search",
+                        ) => {
+                            return min_max(0.0, 300.0);
+                        }
+                        _ => {}
+                    }
+                }
+                if is_replaced_element(&element.name.local) {
+                    #[cfg(feature = "writing-mode")]
+                    let is_vertical = node.writing_mode().is_vertical();
+                    #[cfg(not(feature = "writing-mode"))]
+                    let is_vertical = false;
+                    return replaced::compute_replaced_intrinsic_widths(
+                        inputs,
+                        &replaced_context(element, is_vertical),
+                    );
+                }
+                if node.flags.is_table_root() {
+                    let SpecialElementData::TableRoot(context) = &element.special_data else {
+                        panic!("Node marked as table root but doesn't have TableContext");
+                    };
+                    let mut table = TableTreeWrapper {
+                        ctx: Arc::clone(context),
+                        doc: self,
+                        flex_item_style: None,
+                    };
+                    return taffy::compute_grid_intrinsic_widths(&mut table, node_id, inputs);
+                }
+                if node.flags.is_inline_root() {
+                    return self.compute_inline_intrinsic_widths(id, inputs);
+                }
+                match node.taffy_display() {
+                    Display::Block | Display::FlowRoot if self.is_multicol_container(node_id) => {
+                        multicol::compute_multicol_intrinsic_widths(self, node_id, inputs)
+                    }
+                    Display::Block | Display::FlowRoot => {
+                        taffy::compute_block_intrinsic_widths(self, node_id, inputs)
+                    }
+                    Display::Flex => {
+                        #[cfg(feature = "writing-mode")]
+                        {
+                            self.current_align_axis_is_inline = node.is_column_flex_container();
+                        }
+                        taffy::compute_flexbox_intrinsic_widths(self, node_id, inputs)
+                    }
+                    Display::Grid => taffy::compute_grid_intrinsic_widths(self, node_id, inputs),
+                    Display::GridLanes => {
+                        taffy::compute_grid_lanes_intrinsic_widths(self, node_id, inputs)
+                    }
+                    Display::None => IntrinsicWidthsOutput::default(),
+                }
+            }
+            NodeData::Document(_) => taffy::compute_block_intrinsic_widths(self, node_id, inputs),
+            _ => IntrinsicWidthsOutput::default(),
+        }
+    }
+}
+
 impl LayoutPartialTree for LayoutPassState<'_> {
     type CoreContainerStyle<'a>
         = TaffyStyloStyle<ComputedStyleRef<'a>>
@@ -712,18 +820,22 @@ impl LayoutPartialTree for LayoutPassState<'_> {
 
     fn get_core_container_style(&self, node_id: NodeId) -> Self::CoreContainerStyle<'_> {
         #[cfg(feature = "writing-mode")]
-        {
+        let mut style = {
             // Container styles are read by the node's own algorithm (or, for the containing block
             // of an out-of-flow box, by that box's algorithm) and are expressed in the node's writing mode.
             let dom_id = dom_node_id(node_id);
             let mut style = self.nodes[dom_id].layout_style_in(self.layout_wm_of(dom_id));
             style.set_percent_basis(self.orthogonal_percent_basis_of(dom_id));
             style
-        }
+        };
         #[cfg(not(feature = "writing-mode"))]
-        {
-            self.node_from_id(node_id).layout_style()
-        }
+        let mut style = self.node_from_id(node_id).layout_style();
+
+        style.flags.set(
+            stylo_taffy::StyleFlags::FLEX_ITEM_MEASURE,
+            self.flex_item_measure == Some(node_id),
+        );
+        style
     }
 
     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
@@ -743,6 +855,30 @@ impl LayoutPartialTree for LayoutPassState<'_> {
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
             tree.compute_child_layout_internal(node_id, inputs, None)
         })
+    }
+
+    fn compute_intrinsic_widths(
+        &mut self,
+        node_id: NodeId,
+        inputs: IntrinsicWidthsInput,
+    ) -> IntrinsicWidthsOutput {
+        if !matches!(
+            self.node_from_id(node_id).data,
+            NodeData::Document(_) | NodeData::Element(_) | NodeData::AnonymousBlock(_)
+        ) {
+            return IntrinsicWidthsOutput::default();
+        }
+        #[cfg(feature = "writing-mode")]
+        {
+            self.compute_intrinsic_widths_in_own_wm(node_id, inputs)
+        }
+        #[cfg(not(feature = "writing-mode"))]
+        taffy::compute_cached_intrinsic_widths(
+            self,
+            node_id,
+            inputs,
+            Self::dispatch_intrinsic_widths,
+        )
     }
 }
 
@@ -782,6 +918,19 @@ impl LayoutContainingBlock for LayoutPassState<'_> {
 }
 
 impl taffy::CacheTree for LayoutPassState<'_> {
+    fn cache_get_intrinsic_widths(&self, node_id: NodeId) -> Option<taffy::IntrinsicSizes> {
+        self.node_from_id(node_id)
+            .try_layout_data()?
+            .cache
+            .get_intrinsic_widths()
+    }
+
+    fn cache_store_intrinsic_widths(&mut self, node_id: NodeId, sizes: taffy::IntrinsicSizes) {
+        self.node_from_id_mut(node_id)
+            .cache_mut()
+            .store_intrinsic_widths(sizes);
+    }
+
     #[inline]
     fn cache_get(
         &self,
@@ -922,6 +1071,32 @@ impl taffy::LayoutFlexboxContainer for LayoutPassState<'_> {
 
     fn get_flexbox_child_style(&self, child_node_id: NodeId) -> Self::FlexboxItemStyle<'_> {
         self.child_layout_style(self.node_from_id(child_node_id))
+    }
+
+    fn compute_flex_item_layout(
+        &mut self,
+        child_node_id: NodeId,
+        inputs: taffy::LayoutInput,
+    ) -> taffy::LayoutOutput {
+        let known = inputs.known_dimensions;
+        let definite = inputs.known_dimensions_are_definite;
+        if known.width.is_some() && known.height.is_some() && definite.width && definite.height {
+            return self.compute_child_layout(child_node_id, inputs);
+        }
+        let needs_parent_sizing = {
+            let style = self.get_core_container_style(child_node_id);
+            let size = style.size();
+            !size.width.is_auto() || !size.height.is_auto() || style.is_replaced()
+        };
+        if !needs_parent_sizing {
+            return self.compute_child_layout(child_node_id, inputs);
+        }
+        // The standalone layout cache doesn't distinguish probes whose preferred size is
+        // applied by the flex parent from those whose preferred size is applied by the child.
+        let previous = self.flex_item_measure.replace(child_node_id);
+        let output = self.compute_child_layout_internal(child_node_id, inputs, None);
+        self.flex_item_measure = previous;
+        output
     }
 }
 

@@ -1,5 +1,5 @@
 use blitz_traits::node_id::NodeId;
-use parley::{AlignmentOptions, BreakReason, IndentOptions};
+use parley::{AlignmentOptions, BreakReason, ContentWidths, IndentOptions};
 use smallvec::SmallVec;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::{
@@ -9,10 +9,10 @@ use style::values::{
 use stylo_taffy::CopyStyleGetters;
 use taffy::{
     AvailableSpace, AxisStaticPosition, BlockContainerStyle, BlockContext, BlockFormattingContext,
-    BoxSizing, CollapsibleMarginSet, CompactLength, CoreStyle as _, Direction, LayoutInput,
-    LayoutOutput, LayoutPartialTree as _, MaybeMath as _, MaybeResolve as _, OofCandidate,
-    OofCandidates, OofItemStyle, OofPositioningArea, Overflow, Point, RequestedAxis,
-    ResolveOrZero as _, RunMode, Size, SizingMode,
+    BoxSizing, CollapsibleMarginSet, CompactLength, CoreStyle as _, Direction, IntrinsicSizes,
+    IntrinsicWidthsInput, IntrinsicWidthsOutput, LayoutInput, LayoutOutput, LayoutPartialTree as _,
+    MaybeMath as _, MaybeResolve as _, OofCandidate, OofCandidates, OofItemStyle,
+    OofPositioningArea, Overflow, Point, RequestedAxis, ResolveOrZero as _, RunMode, Size,
 };
 
 #[cfg(feature = "floats")]
@@ -170,6 +170,258 @@ fn retry_line_slot(
 }
 
 impl LayoutPassState<'_> {
+    fn atomic_inline_widths(
+        &mut self,
+        node: taffy::NodeId,
+        parent_size: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+    ) -> IntrinsicWidthsOutput {
+        let style = self.child_layout_style(self.node_from_id(node));
+        let margin = style
+            .margin()
+            .resolve_or_zero(parent_size, resolve_calc_value)
+            .sum_axes();
+        let pb = (style
+            .padding()
+            .resolve_or_zero(parent_size.width, resolve_calc_value)
+            + style
+                .border()
+                .resolve_or_zero(parent_size.width, resolve_calc_value))
+        .sum_axes();
+        let gutter = style.overflow().transpose().map(|overflow| {
+            if overflow == Overflow::Scroll {
+                style.scrollbar_width()
+            } else {
+                0.0
+            }
+        });
+        let inset = pb + Size::from(gutter);
+        let adjust = if style.box_sizing() == BoxSizing::ContentBox {
+            pb
+        } else {
+            Size::ZERO
+        };
+        let ratio = style
+            .aspect_ratio()
+            .filter(|ratio| ratio.is_finite() && *ratio > 0.0);
+        let size = style.size();
+        let preferred = size
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_add(adjust);
+        let min = style
+            .min_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_add(adjust);
+        let max = style
+            .max_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_add(adjust);
+        drop(style);
+        let transfer = |height: Option<f32>| {
+            height
+                .zip(ratio)
+                .map(|(h, ratio)| (h - adjust.height).max(0.0) * ratio + adjust.width)
+        };
+        let height = preferred
+            .height
+            .map(|height| height.maybe_clamp(min.height, max.height));
+        let min_width = min.width.maybe_max(transfer(min.height));
+        let max_width = max.width.maybe_min(transfer(max.height));
+        let finish =
+            |width: f32| width.maybe_clamp(min_width, max_width).max(pb.width) + margin.width;
+        if let Some(width) = preferred.width.or_else(|| transfer(height)) {
+            let width = finish(width);
+            return IntrinsicWidthsOutput {
+                sizes: IntrinsicSizes {
+                    min_content: width,
+                    max_content: width,
+                },
+                depends_on_block_constraints: false,
+            };
+        }
+        let output = self.compute_intrinsic_widths(
+            node,
+            IntrinsicWidthsInput {
+                known_height: height.map(|h| (h - inset.height).max(0.0)),
+                parent_height: parent_size.height,
+                available_height: available_space
+                    .height
+                    .maybe_sub(margin.height + inset.height)
+                    .maybe_max(0.0),
+                max_height: max.height.map(|h| (h - inset.height).max(0.0)),
+            },
+        );
+        let measure = |width_constraint| {
+            let child_inputs = LayoutInput {
+                available_space: Size {
+                    width: width_constraint,
+                    height: available_space.height,
+                },
+                parent_size,
+                ..LayoutInput::HIDDEN
+            };
+            let width_input = inline_box_inputs(
+                size.width,
+                taffy::Rect {
+                    left: margin.width,
+                    right: 0.0,
+                    top: margin.height,
+                    bottom: 0.0,
+                },
+                child_inputs,
+            );
+            finish(width_input.known_dimensions.width.unwrap_or_else(|| {
+                output
+                    .sizes
+                    .fit(width_input.available_space.width.maybe_sub(inset.width))
+                    + inset.width
+            }))
+        };
+        IntrinsicWidthsOutput {
+            sizes: IntrinsicSizes {
+                min_content: measure(AvailableSpace::MinContent),
+                max_content: measure(AvailableSpace::MaxContent),
+            },
+            depends_on_block_constraints: output.depends_on_block_constraints,
+        }
+    }
+
+    fn measure_inline_widths(
+        &mut self,
+        layout: &parley::Layout<crate::text::parley::TextBrush>,
+        parent_size: Size<Option<f32>>,
+        available_space: Size<AvailableSpace>,
+        use_laid_out_replaced_widths: bool,
+    ) -> IntrinsicWidthsOutput {
+        let scale = layout.scale();
+        let mut depends = false;
+        let text = layout.calculate_content_widths_with(|ibox| {
+            let node_id = taffy::NodeId::from(ibox.id);
+            if use_laid_out_replaced_widths
+                && self.node_from_id(node_id).layout_style().is_replaced()
+            {
+                return ContentWidths {
+                    min: ibox.width,
+                    max: ibox.width,
+                };
+            }
+            let output = self.atomic_inline_widths(node_id, parent_size, available_space);
+            depends |= output.depends_on_block_constraints;
+            ContentWidths {
+                min: output.sizes.min_content * scale,
+                max: output.sizes.max_content * scale,
+            }
+        });
+        IntrinsicWidthsOutput {
+            sizes: IntrinsicSizes {
+                min_content: text.min / scale,
+                max_content: text.max / scale,
+            },
+            depends_on_block_constraints: depends,
+        }
+    }
+
+    pub(crate) fn compute_inline_intrinsic_widths(
+        &mut self,
+        node_id: NodeId,
+        inputs: IntrinsicWidthsInput,
+    ) -> IntrinsicWidthsOutput {
+        let inline = self.nodes[node_id]
+            .data
+            .downcast_element_mut()
+            .unwrap()
+            .take_inline_layout()
+            .unwrap();
+        let indent = self.nodes[node_id]
+            .primary_styles()
+            .map(|s| s.slow_clone_text_indent())
+            .unwrap_or_else(GenericTextIndent::zero);
+        let indent_amount =
+            indent.length.resolve(CSSPixelLength::new(0.0)).px() * inline.layout.scale();
+        let mut layout_with_indent = None;
+        if indent_amount != 0.0
+            || indent.each_line
+            || indent.hanging
+            || indent.length.has_percentage()
+        {
+            let mut layout = inline.layout.clone();
+            layout.set_text_indent(
+                indent_amount,
+                IndentOptions {
+                    each_line: indent.each_line,
+                    hanging: indent.hanging,
+                },
+            );
+            layout_with_indent = Some(layout);
+        }
+        let parent_size = Size {
+            width: None,
+            height: if self.nodes[node_id].is_anonymous() {
+                inputs.parent_height
+            } else {
+                inputs.known_height
+            },
+        };
+        let available_space = Size {
+            width: AvailableSpace::MaxContent,
+            height: inputs
+                .known_height
+                .map_or(inputs.available_height, AvailableSpace::Definite),
+        };
+        let mut output = self.measure_inline_widths(
+            layout_with_indent.as_ref().unwrap_or(&inline.layout),
+            parent_size,
+            available_space,
+            false,
+        );
+        // A different definite block size can resolve percentages on atomic inlines.
+        output.depends_on_block_constraints |= inline.layout.inline_boxes().len() != 0;
+        #[cfg(feature = "floats")]
+        {
+            let mut min_float: f32 = 0.0;
+            let mut max_float: f32 = 0.0;
+            let mut left = 0.0;
+            let mut right = 0.0;
+            for ibox in inline.layout.floated_boxes() {
+                let node_id = taffy::NodeId::from(ibox.id);
+                let style = self.child_layout_style(self.node_from_id(node_id));
+                let (float, clear) = (style.float(), style.clear());
+                drop(style);
+                let width = self.atomic_inline_widths(
+                    node_id,
+                    parent_size,
+                    Size {
+                        width: AvailableSpace::MaxContent,
+                        height: AvailableSpace::MaxContent,
+                    },
+                );
+                output.depends_on_block_constraints = true;
+                min_float = min_float.max(width.sizes.min_content);
+                if matches!(clear, Clear::Left | Clear::Both) {
+                    left = 0.0;
+                }
+                if matches!(clear, Clear::Right | Clear::Both) {
+                    right = 0.0;
+                }
+                match float {
+                    Float::Left => left += width.sizes.max_content,
+                    Float::Right => right += width.sizes.max_content,
+                    Float::None => {}
+                }
+                max_float = max_float.max(left + right);
+            }
+            output.sizes.min_content = output.sizes.min_content.max(min_float);
+            output.sizes.max_content =
+                (output.sizes.max_content + max_float).max(output.sizes.min_content);
+        }
+        self.nodes[node_id]
+            .data
+            .downcast_element_mut()
+            .unwrap()
+            .inline_layout_data = Some(inline);
+        output
+    }
+
     /// Place a float laid out by inline layout at or below `min_y` (content-box relative)
     #[cfg(feature = "floats")]
     fn place_inline_float(
@@ -230,7 +482,7 @@ impl LayoutPassState<'_> {
             run_mode,
             ..
         } = inputs;
-        let style = self.nodes[node_id].layout_style();
+        let style = self.get_core_container_style(crate::taffy_node_id(node_id));
 
         // Pull these out earlier to avoid borrowing issues
         let is_scroll_container =
@@ -248,37 +500,22 @@ impl LayoutPassState<'_> {
             Size::ZERO
         };
 
-        // Resolve node's preferred/min/max sizes (width/heights) against the available space (percentages resolve to pixel values)
-        // For ContentSize mode, we pretend that the node has no size styles as these should be ignored.
-        let (clamped_style_size, min_size, max_size, _aspect_ratio) = match inputs.sizing_mode {
-            SizingMode::ContentSize => {
-                let node_size = known_dimensions;
-                let node_min_size = Size::NONE;
-                let node_max_size = Size::NONE;
-                (node_size, node_min_size, node_max_size, None)
-            }
-            SizingMode::InherentSize => {
-                let aspect_ratio = style.aspect_ratio();
-                let style_size = style
-                    .size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_apply_aspect_ratio(aspect_ratio)
-                    .maybe_add(box_sizing_adjustment);
-                let style_min_size = style
-                    .min_size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_apply_aspect_ratio(aspect_ratio)
-                    .maybe_add(box_sizing_adjustment);
-                let style_max_size = style
-                    .max_size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_add(box_sizing_adjustment);
-
-                let node_size =
-                    known_dimensions.or(style_size.maybe_clamp(style_min_size, style_max_size));
-                (node_size, style_min_size, style_max_size, aspect_ratio)
-            }
-        };
+        let aspect_ratio = style.aspect_ratio();
+        let style_size = style
+            .size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_apply_aspect_ratio(aspect_ratio)
+            .maybe_add(box_sizing_adjustment);
+        let min_size = style
+            .min_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_apply_aspect_ratio(aspect_ratio)
+            .maybe_add(box_sizing_adjustment);
+        let max_size = style
+            .max_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_add(box_sizing_adjustment);
+        let clamped_style_size = known_dimensions.or(style_size.maybe_clamp(min_size, max_size));
 
         // If both min and max in a given axis are set and max <= min then this determines the size in that axis
         let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
@@ -373,7 +610,6 @@ impl LayoutPassState<'_> {
             known_dimensions,
             parent_size,
             available_space,
-            sizing_mode,
             ..
         } = inputs;
 
@@ -386,7 +622,7 @@ impl LayoutPassState<'_> {
             .unwrap();
         let scale = inline_layout.layout.scale();
 
-        let style = self.nodes[node_id].layout_style();
+        let style = self.get_core_container_style(crate::taffy_node_id(node_id));
 
         // Note: both horizontal and vertical percentage padding/borders are resolved against the container's inline size (i.e. width).
         // This is not a bug, but is how CSS is specified (see: https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
@@ -429,37 +665,22 @@ impl LayoutPassState<'_> {
         // || !inline_layout.text.is_empty();
         // || inline_layout.layout.inline_boxes().len() > 0;
 
-        // Resolve node's preferred/min/max sizes (width/heights) against the available space (percentages resolve to pixel values)
-        // For ContentSize mode, we pretend that the node has no size styles as these should be ignored.
-        let (node_size, node_min_size, node_max_size, aspect_ratio) = match sizing_mode {
-            SizingMode::ContentSize => {
-                let node_size = known_dimensions;
-                let node_min_size = Size::NONE;
-                let node_max_size = Size::NONE;
-                (node_size, node_min_size, node_max_size, None)
-            }
-            SizingMode::InherentSize => {
-                let aspect_ratio = style.aspect_ratio();
-                let style_size = style
-                    .size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_apply_aspect_ratio(aspect_ratio)
-                    .maybe_add(box_sizing_adjustment);
-                let style_min_size = style
-                    .min_size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_apply_aspect_ratio(aspect_ratio)
-                    .maybe_add(box_sizing_adjustment);
-                let style_max_size = style
-                    .max_size()
-                    .maybe_resolve(parent_size, resolve_calc_value)
-                    .maybe_add(box_sizing_adjustment);
-
-                let node_size =
-                    known_dimensions.or(style_size.maybe_clamp(style_min_size, style_max_size));
-                (node_size, style_min_size, style_max_size, aspect_ratio)
-            }
-        };
+        let aspect_ratio = style.aspect_ratio();
+        let style_size = style
+            .size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_apply_aspect_ratio(aspect_ratio)
+            .maybe_add(box_sizing_adjustment);
+        let node_min_size = style
+            .min_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_apply_aspect_ratio(aspect_ratio)
+            .maybe_add(box_sizing_adjustment);
+        let node_max_size = style
+            .max_size()
+            .maybe_resolve(parent_size, resolve_calc_value)
+            .maybe_add(box_sizing_adjustment);
+        let node_size = known_dimensions.or(style_size.maybe_clamp(node_min_size, node_max_size));
 
         let suppresses_baseline = style.contain().suppresses_baseline();
         let overflow = style.overflow();
@@ -516,7 +737,6 @@ impl LayoutPassState<'_> {
         let child_inputs = taffy::tree::LayoutInput {
             known_dimensions: Size::NONE,
             available_space,
-            sizing_mode: SizingMode::InherentSize,
             parent_size: Size {
                 width: available_space.width.into_option(),
                 // Anonymous blocks do not establish the containing block for percentages.
@@ -652,14 +872,16 @@ impl LayoutPassState<'_> {
             .width
             .map(|border_box_width| border_box_width - pbw)
             .unwrap_or_else(|| {
-                // TODO: Cache content widths.
-                //
-                // This is a little tricky as the size of the inline boxes may depend on whether we are sizing under
-                // and a min-content or max-content constraint. So if we want to compute both widths in one pass then
-                // we need to store both a min-content and max-content size on each box.
-                let content_sizes = inline_layout.layout.calculate_content_widths();
-                let min_content_width = content_sizes.min / scale;
-                let max_content_width = content_sizes.max / scale;
+                let widths = self
+                    .measure_inline_widths(
+                        &inline_layout.layout,
+                        child_inputs.parent_size,
+                        child_inputs.available_space,
+                        true,
+                    )
+                    .sizes;
+                let min_content_width = widths.min_content;
+                let max_content_width = widths.max_content;
 
                 #[cfg(feature = "floats")]
                 let float_width = match available_space.width {

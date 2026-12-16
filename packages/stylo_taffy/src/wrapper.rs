@@ -34,6 +34,8 @@ bitflags! {
         const IS_BUTTON = 1 << 3;
         /// Whether the node is a button-type input whose label always uses block layout
         const IS_BUTTON_INPUT = 1 << 4;
+        /// The parent flex algorithm already resolved the preferred size.
+        const FLEX_ITEM_MEASURE = 1 << 5;
     }
 }
 
@@ -249,6 +251,12 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn size(&self) -> taffy::Size<taffy::Dimension> {
+        if self.flags.contains(StyleFlags::FLEX_ITEM_MEASURE) {
+            return taffy::Size {
+                width: taffy::Dimension::auto(),
+                height: taffy::Dimension::auto(),
+            };
+        }
         let position_styles = self.style.get_position();
         self.size(taffy::Size {
             width: convert::dimension(&position_styles.width),

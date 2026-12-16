@@ -1,7 +1,7 @@
 use markup5ever::{LocalName, local_name};
 use taffy::{
     AvailableSpace, BoxSizing, CalcHandle, CoreStyle, LayoutInput, LayoutOutput, MaybeMath,
-    MaybeResolve, RequestedAxis, ResolveOrZero as _, RunMode, Size, SizingMode,
+    MaybeResolve, RequestedAxis, ResolveOrZero as _, RunMode, Size,
 };
 
 /// Whether an element is a replaced element laid out as a leaf box with an
@@ -49,19 +49,104 @@ enum Violation {
     Max,
 }
 
+pub(super) fn compute_replaced_intrinsic_widths(
+    inputs: taffy::IntrinsicWidthsInput,
+    context: &ReplacedContext,
+) -> taffy::IntrinsicWidthsOutput {
+    let size = inherent_size(context, AvailableSpace::MinContent, None);
+    let ratio = context
+        .intrinsic_sizes
+        .ratio
+        .filter(|r| r.is_finite() && *r > 0.0);
+    let height = inputs
+        .known_height
+        .or(inputs.max_height.filter(|&max| max < size.height));
+    let width = height
+        .zip(ratio)
+        .map_or(size.width, |(height, ratio)| height * ratio);
+    taffy::IntrinsicWidthsOutput {
+        sizes: taffy::IntrinsicSizes {
+            min_content: width,
+            max_content: width,
+        },
+        depends_on_block_constraints: ratio.is_some(),
+    }
+}
+
+fn inherent_size(
+    context: &ReplacedContext,
+    available_width: AvailableSpace,
+    parent_width: Option<f32>,
+) -> Size<f32> {
+    // Concrete object size per the CSS default sizing algorithm with no
+    // specified size (https://drafts.csswg.org/css-images/#default-sizing):
+    // missing intrinsic dimensions are derived from the aspect ratio when
+    // possible, otherwise taken from the default object size. An element with
+    // only an intrinsic aspect ratio uses the stretch-fit width in normal flow
+    // (CSS2 §10.3.2) when the available width is definite; shrink-to-fit
+    // contexts (min/max-content) contain it within the default object size.
+    //
+    // Only the intrinsic ratio participates here: the `aspect-ratio` property
+    // affects the sizing of the box, not the natural dimensions of its content.
+    let intrinsic = context.intrinsic_sizes;
+    let intrinsic_ratio = intrinsic.ratio.filter(|r| r.is_finite() && *r > 0.0);
+    let default_size = context.default_object_size;
+    match (intrinsic.width, intrinsic.height) {
+        (Some(w), Some(h)) => Size {
+            width: w,
+            height: h,
+        },
+        (Some(w), None) => Size {
+            width: w,
+            height: intrinsic_ratio
+                .map(|r| w / r)
+                .unwrap_or(default_size.height),
+        },
+        (None, Some(h)) => Size {
+            width: intrinsic_ratio.map(|r| h * r).unwrap_or(default_size.width),
+            height: h,
+        },
+        (None, None) => match intrinsic_ratio {
+            Some(ratio) => {
+                // A ratio-only replaced element stretches to fit the width it is laid out
+                // in: the available width if definite, else (under a max-content constraint)
+                // its containing block, per CSS2 §10.3.2.
+                let stretch_fit_width = match available_width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    AvailableSpace::MaxContent => parent_width,
+                    AvailableSpace::MinContent => None,
+                };
+                if let Some(width) = stretch_fit_width {
+                    Size {
+                        width,
+                        height: width / ratio,
+                    }
+                } else {
+                    // Contain within the default object size
+                    let scale = (default_size.width / ratio).min(default_size.height);
+                    Size {
+                        width: scale * ratio,
+                        height: scale,
+                    }
+                }
+            }
+            None => default_size,
+        },
+    }
+}
+
 pub fn compute_replaced_layout(
     inputs: LayoutInput,
     style: &impl CoreStyle,
     resolve_calc_value: impl Fn(CalcHandle, f32) -> f32,
     context: &ReplacedContext,
+    flex_item_measure: bool,
 ) -> LayoutOutput {
     let LayoutInput {
         known_dimensions,
         parent_size,
         available_space,
-        sizing_mode,
         run_mode,
-        axis: requested_axis,
         ..
     } = inputs;
 
@@ -155,60 +240,7 @@ pub fn compute_replaced_layout(
     let style_aspect_ratio = style.aspect_ratio().filter(is_usable_ratio);
     let aspect_ratio: Option<f32> = style_aspect_ratio.or(intrinsic.ratio.filter(is_usable_ratio));
 
-    // Concrete object size per the CSS default sizing algorithm with no
-    // specified size (https://drafts.csswg.org/css-images/#default-sizing):
-    // missing intrinsic dimensions are derived from the aspect ratio when
-    // possible, otherwise taken from the default object size. An element with
-    // only an intrinsic aspect ratio uses the stretch-fit width in normal flow
-    // (CSS2 §10.3.2) when the available width is definite; shrink-to-fit
-    // contexts (min/max-content) contain it within the default object size.
-    //
-    // Only the intrinsic ratio participates here: the `aspect-ratio` property
-    // affects the sizing of the box, not the natural dimensions of its content.
-    let intrinsic_ratio = intrinsic.ratio.filter(is_usable_ratio);
-    let default_size = context.default_object_size;
-    let inherent_size = match (intrinsic.width, intrinsic.height) {
-        (Some(w), Some(h)) => Size {
-            width: w,
-            height: h,
-        },
-        (Some(w), None) => Size {
-            width: w,
-            height: intrinsic_ratio
-                .map(|r| w / r)
-                .unwrap_or(default_size.height),
-        },
-        (None, Some(h)) => Size {
-            width: intrinsic_ratio.map(|r| h * r).unwrap_or(default_size.width),
-            height: h,
-        },
-        (None, None) => match intrinsic_ratio {
-            Some(ratio) => {
-                // A ratio-only replaced element stretches to fit the width it is laid out
-                // in: the available width if definite, else (under a max-content constraint)
-                // its containing block, per CSS2 §10.3.2.
-                let stretch_fit_width = match available_space.width {
-                    AvailableSpace::Definite(width) => Some(width),
-                    AvailableSpace::MaxContent => parent_size.width,
-                    AvailableSpace::MinContent => None,
-                };
-                if let Some(width) = stretch_fit_width {
-                    Size {
-                        width,
-                        height: width / ratio,
-                    }
-                } else {
-                    // Contain within the default object size
-                    let scale = (default_size.width / ratio).min(default_size.height);
-                    Size {
-                        width: scale * ratio,
-                        height: scale,
-                    }
-                }
-            }
-            None => default_size,
-        },
-    };
+    let inherent_size = inherent_size(context, available_space.width, parent_size.width);
     // The `aspect-ratio` property coerces the natural height to match the natural width, in the
     // box-sizing box (https://github.com/w3c/csswg-drafts/issues/11236).
     let inherent_size = match style_aspect_ratio {
@@ -254,7 +286,7 @@ pub fn compute_replaced_layout(
     let style_size = size_style
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
         .maybe_sub(box_sizing_adjustment);
-    let style_size = Size {
+    let mut style_size = Size {
         width: if size_style.width.is_stretch() {
             stretch_size.width
         } else {
@@ -275,14 +307,8 @@ pub fn compute_replaced_layout(
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
         .maybe_max(min_size)
         .maybe_sub(box_sizing_adjustment);
-
-    // For ContentSize mode, ignore preferred/min size styles in the axis being measured: the
-    // parent layout algorithm applies them itself, and content-based measurement should return
-    // the content size (the intrinsic size for replaced elements). Constraints in the opposite
-    // axis are retained as they transfer through the aspect ratio (transferred size suggestion).
-    let mut style_size = style_size;
-    if sizing_mode == SizingMode::ContentSize {
-        match requested_axis {
+    if flex_item_measure {
+        match inputs.axis {
             RequestedAxis::Horizontal => {
                 style_size.width = None;
                 min_size.width = None;
