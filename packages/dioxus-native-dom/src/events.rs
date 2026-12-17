@@ -14,13 +14,14 @@ use dioxus_html::{
     AnimationData, BeforeInputData, CancelData, ClipboardData, CompositionData, DataTransfer,
     DragData, FileData, FocusData, FormData, FormValue, HasAnimationData, HasBeforeInputData,
     HasClipboardData, HasCompositionData, HasDataTransferData, HasDragData, HasFileData,
-    HasFocusData, HasFormData, HasKeyboardData, HasMouseData, HasPointerData, HasResizeData,
-    HasScrollData, HasSelectionData, HasTouchData, HasTouchPointData, HasTransitionData,
-    HasWheelData, HtmlEventConverter, ImageData, InputType, KeyboardData, MediaData, MountedData,
-    MountedError, MountedResult, MouseData, NativeDataTransfer, NativeFileData, PlatformEventData,
-    PointerData, RenderedElementBacking, ResizeData, ResizeResult, ScrollBehavior, ScrollData,
-    ScrollLogicalPosition, ScrollToOptions, SelectionData, SelectionDirection, TextSelection,
-    ToggleData, TouchData, TouchPoint, TransitionData, VisibleData, WheelData,
+    HasFocusData, HasFormData, HasImageData, HasKeyboardData, HasMouseData, HasPointerData,
+    HasResizeData, HasScrollData, HasSelectionData, HasTouchData, HasTouchPointData,
+    HasTransitionData, HasWheelData, HtmlEventConverter, ImageData, InputType, KeyboardData,
+    MediaData, MountedData, MountedError, MountedResult, MouseData, NativeDataTransfer,
+    NativeFileData, PlatformEventData, PointerData, RenderedElementBacking, ResizeData,
+    ResizeResult, ScrollBehavior, ScrollData, ScrollLogicalPosition, ScrollToOptions,
+    SelectionData, SelectionDirection, TextSelection, ToggleData, TouchData, TouchPoint,
+    TransitionData, VisibleData, WheelData,
     geometry::{
         ClientPoint, ElementPoint, PagePoint, PixelsRect, PixelsSize, PixelsVector2D, ScreenPoint,
         WheelDelta,
@@ -113,8 +114,8 @@ impl HtmlEventConverter for NativeConverter {
         event.downcast::<NativeDragData>().unwrap().clone().into()
     }
 
-    fn convert_image_data(&self, _event: &PlatformEventData) -> ImageData {
-        unimplemented!("todo: convert_image_data in dioxus-native. requires support in blitz")
+    fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
+        (*event.downcast::<NativeLoadData>().unwrap()).into()
     }
 
     fn convert_media_data(&self, _event: &PlatformEventData) -> MediaData {
@@ -673,6 +674,21 @@ impl HasCompositionData for NativeCompositionData {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NativeLoadData {
+    pub load_error: bool,
+}
+
+impl HasImageData for NativeLoadData {
+    fn load_error(&self) -> bool {
+        self.load_error
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self as &dyn Any
     }
 }
 

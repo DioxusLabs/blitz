@@ -513,7 +513,9 @@ pub(crate) fn create_event_for_dom_event(
             set_event_interface(ctx, &event, "SubmitEvent", context);
         }
 
-        DomEventData::SelectionChange => set_event_interface(ctx, &event, "Event", context),
+        DomEventData::SelectionChange | DomEventData::Load | DomEventData::Error => {
+            set_event_interface(ctx, &event, "Event", context)
+        }
 
         _ => {}
     }

@@ -263,8 +263,13 @@ pub enum DomEventKind {
     WindowFocus,
     WindowBlur,
     SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventKind {
+    /// Number of variants in [`DomEventKind`].
+    pub const COUNT: usize = Self::Error as usize + 1;
+
     pub fn discriminant(self) -> u8 {
         self as u8
     }
@@ -348,6 +353,8 @@ impl FromStr for DomEventKind {
 
             "submit" => Ok(Self::Submit),
             "reset" => Ok(Self::Reset),
+            "load" => Ok(Self::Load),
+            "error" => Ok(Self::Error),
             _ => Err(()),
         }
     }
@@ -437,6 +444,8 @@ pub enum DomEventData {
     WindowFocus,
     WindowBlur,
     SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -527,6 +536,8 @@ impl DomEventData {
 
             Self::Submit { .. } => "submit",
             Self::Reset { .. } => "reset",
+            Self::Load => "load",
+            Self::Error => "error",
 
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
@@ -610,6 +621,8 @@ impl DomEventData {
 
             Self::Submit { .. } => DomEventKind::Submit,
             Self::Reset { .. } => DomEventKind::Reset,
+            Self::Load => DomEventKind::Load,
+            Self::Error => DomEventKind::Error,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -688,6 +701,7 @@ impl DomEventData {
 
             Self::Submit { .. } => true,
             Self::Reset { .. } => true,
+            Self::Load | Self::Error => false,
 
             Self::AppleStandardKeybinding { .. } => true,
         }
@@ -767,6 +781,7 @@ impl DomEventData {
 
             Self::Submit { .. } => true,
             Self::Reset { .. } => true,
+            Self::Load | Self::Error => false,
 
             Self::AppleStandardKeybinding { .. } => false,
         }

@@ -1874,6 +1874,8 @@ impl BaseDocument {
         self.image_cache
             .insert(request_url.to_string(), image.clone());
 
+        let timestamp = self.frame_time();
+
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
             match image_type {
@@ -1887,11 +1889,16 @@ impl BaseDocument {
                     if element.custom_widget_data().is_some() {
                         continue;
                     }
+                    let is_html_img = element.is_html_img();
                     element.special_data = SpecialElementData::Image(Box::new(image.clone()));
 
                     // Clear layout cache
                     node.clear_layout_cache();
                     node.insert_damage(ALL_DAMAGE);
+
+                    if is_html_img {
+                        self.queue_ua_event(node_id, DomEventData::Load, timestamp);
+                    }
                 }
                 ImageType::Background(idx) | ImageType::Mask(idx) => {
                     let Some(node) = self.get_node_mut(node_id) else {
@@ -1917,11 +1924,24 @@ impl BaseDocument {
         }
     }
 
-    /// Clear stale image data for elements whose fetch or decode failed.
+    /// Clear stale image data and queue `error` events for HTML `<img>` elements
+    /// whose fetch or decode failed.
     fn handle_failed_image(&mut self, request_url: &str, waiting_nodes: Vec<(NodeId, ImageType)>) {
+        let timestamp = self.frame_time();
+
         for (node_id, image_type) in waiting_nodes {
             if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
-                self.nodes[node_id].clear_image_data();
+                let node = &mut self.nodes[node_id];
+                let element = node.element_data().unwrap();
+                #[cfg(feature = "custom-widget")]
+                if element.custom_widget_data().is_some() {
+                    continue;
+                }
+                let is_html_img = element.is_html_img();
+                node.clear_image_data();
+                if is_html_img {
+                    self.queue_ua_event(node_id, DomEventData::Error, timestamp);
+                }
             }
         }
     }
