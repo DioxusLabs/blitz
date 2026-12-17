@@ -60,6 +60,8 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
+        /// Laid out as a separate root until removed from the top layer.
+        const TOP_LAYER = 0b00010000;
     }
 }
 
@@ -1118,6 +1120,11 @@ impl Node {
         matches!(self.data, NodeData::Element { .. })
     }
 
+    /// Whether this box is laid out separately as a top layer root.
+    pub fn is_layer_root(&self) -> bool {
+        self.flags.contains(NodeFlags::TOP_LAYER)
+    }
+
     /// Whether this is the document's root element (`<html>`). Its containing block is the
     /// document node, so `containing_block().is_none()` does not tell it apart.
     pub fn is_root_element(&self) -> bool {
@@ -1821,6 +1828,9 @@ impl Node {
     /// `oof_containing_block` for a hoisted out-of-flow box, otherwise the
     /// `layout_parent`.
     pub fn containing_block(&self) -> Option<NodeId> {
+        if self.is_layer_root() {
+            return None;
+        }
         self.oof_containing_block
             .get()
             .or_else(|| self.layout_parent.get())

@@ -131,6 +131,9 @@ pub(crate) fn build_inline_layout_into(
         node_id: NodeId,
     ) {
         let node = &nodes[node_id];
+        if node.is_layer_root() {
+            return;
+        }
 
         let style = node.primary_styles();
         let style = style.as_ref();

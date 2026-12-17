@@ -11,7 +11,7 @@ use blitz_traits::{
     navigation::{NavigationOptions, NavigationTarget},
     time::Timestamp,
 };
-use markup5ever::local_name;
+use markup5ever::{LocalName, local_name};
 use style::values::computed::{Overflow, TouchAction, UserSelect};
 use style_dom::ElementState;
 use taffy::AbsoluteAxis;
@@ -663,6 +663,18 @@ pub(crate) fn handle_click(
             }
 
             match el.name.local {
+                local_name!("button") | local_name!("input")
+                    if (el.name.local == local_name!("button")
+                        || el
+                            .attr(local_name!("type"))
+                            .is_some_and(|ty| ty.eq_ignore_ascii_case("button")))
+                        && !(el.is_submit_button()
+                            && doc.controls_to_form.contains_key(&node_id))
+                        && el.has_attr(LocalName::from("popovertarget")) =>
+                {
+                    activate_popover(doc, node_id);
+                    break 'matched;
+                }
                 local_name!("input") if el.attr(local_name!("type")) == Some("checkbox") => {
                     let mut is_checked = false;
                     doc.snapshot_node_and(node_id, ElementState::CHECKED, |node| {
@@ -851,4 +863,25 @@ pub(crate) fn handle_click(
             timestamp,
         );
     }
+}
+
+fn activate_popover(doc: &mut BaseDocument, invoker: NodeId) {
+    let button = &doc.nodes[invoker];
+    let Some(id) = button
+        .attr(LocalName::from("popovertarget"))
+        .and_then(|name| doc.get_element_by_id(name))
+    else {
+        return;
+    };
+    if doc.nodes[id].attr(LocalName::from("popover")).is_none() {
+        return;
+    }
+    let action = button
+        .attr(LocalName::from("popovertargetaction"))
+        .unwrap_or("toggle");
+    let open = doc.nodes[id].is_layer_root();
+    if action.eq_ignore_ascii_case(if open { "show" } else { "hide" }) {
+        return;
+    }
+    doc.set_popover_open(id, (!open).then_some(invoker));
 }

@@ -60,6 +60,7 @@ use style::data::{ElementData as StyloElementData, ElementStyles};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
+use style::properties::generated::longhands::position::computed_value::T as Position;
 use style::properties::style_structs::Font;
 use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
@@ -258,6 +259,11 @@ pub(crate) struct ResizeObserverEntry {
     pub(crate) last_size: Option<BlitzResizeEvent>,
 }
 
+pub(crate) struct TopLayerEntry {
+    node: NodeId,
+    invoker: NodeId,
+}
+
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
@@ -305,6 +311,7 @@ pub struct BaseDocument {
 
     /// The id of the root node (a Document node)
     pub(crate) root_node_id: NodeId,
+    pub(crate) top_layer: Vec<TopLayerEntry>,
 
     // Stylo
     /// The Stylo engine
@@ -557,6 +564,7 @@ impl BaseDocument {
             guard,
             nodes,
             root_node_id: NodeId::default(),
+            top_layer: Vec::new(),
             stylist,
             animations: DocumentAnimationSet::default(),
             snapshots,
@@ -1984,6 +1992,66 @@ impl BaseDocument {
         cb(&mut self.nodes[node_id]);
     }
 
+    /// Open a popover from its invoker, or close it when passed None.
+    pub(crate) fn set_popover_open(&mut self, id: NodeId, invoker: Option<NodeId>) {
+        use crate::node::NodeFlags;
+        let active = invoker.is_some();
+        self.top_layer.retain(|entry| entry.node != id);
+        if let Some(invoker) = invoker {
+            self.top_layer.push(TopLayerEntry { node: id, invoker });
+        }
+        self.snapshot_node_and(id, ElementState::POPOVER_OPEN, |node| {
+            node.flags.set(NodeFlags::TOP_LAYER, active);
+            if let Some(element) = node.element_data_mut() {
+                element
+                    .element_state
+                    .set(ElementState::POPOVER_OPEN, active);
+            }
+            node.mark_ancestors_dirty();
+            node.insert_damage(ALL_DAMAGE);
+        });
+        if let Some(parent) = self.nodes[id].parent {
+            self.nodes[parent].insert_damage(ALL_DAMAGE);
+        }
+    }
+
+    /// The button that opened this popover, if it is still in the document.
+    pub fn popover_invoker(&self, id: NodeId) -> Option<NodeId> {
+        let invoker = self
+            .top_layer
+            .iter()
+            .find(|entry| entry.node == id)?
+            .invoker;
+        self.get_node(invoker)?
+            .flags
+            .is_in_document()
+            .then_some(invoker)
+    }
+
+    /// Layer roots keep their DOM ancestry, including display suppression.
+    pub(crate) fn visible_layer_root(&self, index: usize) -> Option<NodeId> {
+        let id = self.top_layer[index].node;
+        let node = self.get_node(id)?;
+        let display = node.display_style()?;
+        if !node.flags.is_in_document() || display.is_none() || display.is_contents() {
+            return None;
+        }
+        let mut current = node.parent;
+        while let Some(parent) = current {
+            let ancestor = self.get_node(parent)?;
+            if ancestor.display_style().is_some_and(|s| s.is_none()) {
+                return None;
+            }
+            current = ancestor.parent;
+        }
+        Some(id)
+    }
+
+    /// Visible top-layer boxes in painting order, oldest first.
+    pub fn visible_layer_roots(&self) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        (0..self.top_layer.len()).filter_map(|index| self.visible_layer_root(index))
+    }
+
     /// Hit-test viewport-relative coordinates in CSS pixels.
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
         self.hit_with_scrollbar(x, y).0
@@ -2400,13 +2468,25 @@ impl BaseDocument {
             return (None, None);
         }
         let scroll = self.viewport_scroll();
+        let page_x = x + scroll.x as f32;
+        let page_y = y + scroll.y as f32;
+        let scale = self.viewport().scale_f64();
         let mut scrollbar = None;
-        let hit = self.root_element().hit_inner(
-            x + scroll.x as f32,
-            y + scroll.y as f32,
-            self.viewport().scale_f64(),
-            &mut scrollbar,
-        );
+        for id in self.visible_layer_roots().rev() {
+            let node = &self.nodes[id];
+            // Fixed top-layer roots are positioned directly in the viewport.
+            let (layer_x, layer_y) = if node.position() == Position::Fixed {
+                (x, y)
+            } else {
+                (page_x, page_y)
+            };
+            if let Some(hit) = node.hit_inner(layer_x, layer_y, scale, &mut scrollbar) {
+                return (Some(hit), scrollbar);
+            }
+        }
+        let hit = self
+            .root_element()
+            .hit_inner(page_x, page_y, scale, &mut scrollbar);
         (hit, scrollbar)
     }
 
