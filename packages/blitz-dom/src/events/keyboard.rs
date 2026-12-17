@@ -251,6 +251,9 @@ impl BaseDocument {
             GeneratedTextInputEvent::Select | GeneratedTextInputEvent::PreEditChange => {
                 self.shell_provider.request_redraw();
             }
+            GeneratedTextInputEvent::SelectionChange => {
+                self.queue_selectionchange(node_id, timestamp);
+            }
             GeneratedTextInputEvent::Submit => {
                 self.commit_focused_input_change(node_id, timestamp);
                 implicit_form_submission(self, node_id, timestamp);

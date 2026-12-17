@@ -17,6 +17,7 @@ pub enum GeneratedTextInputEvent {
     BeforeInput(BlitzBeforeInputEvent),
     Input,
     Select,
+    SelectionChange,
     PreEditChange,
     CompositionStart,
     CompositionUpdate(SmolStr),
