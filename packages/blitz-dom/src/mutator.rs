@@ -600,13 +600,7 @@ impl DocumentMutator<'_> {
             // Fall back to loading from the `src` attribute (if any)
             self.load_iframe(node_id);
         } else if (tag, attr) == tag_and_attr!("img", "src") && node_is_in_document {
-            #[cfg(feature = "custom-widget")]
-            let is_custom_widget = element.custom_widget_data().is_some();
-            #[cfg(not(feature = "custom-widget"))]
-            let is_custom_widget = false;
-            if !is_custom_widget {
-                clear_img = true;
-            }
+            clear_img = true;
         }
         if clear_img {
             self.doc.remove_pending_image_waiter(node_id);
@@ -1495,16 +1489,8 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         };
         let is_html_img = element.is_html_img();
-        let is_svg = element.name.ns == ns!(svg);
-        let raw_src = if is_svg {
-            // usvg resolves `data:` URLs and `#fragment` references itself
-            element
-                .svg_href()
-                .filter(|href| !href.starts_with('#') && !is_data_url(href))
-        } else {
-            element.attr(local_name!("src"))
-        };
-        let Some(src) = raw_src
+        let Some(src) = element
+            .image_source_attr()
             .filter(|src| !src.is_empty())
             .and_then(|src| self.doc.resolve_url(src))
         else {
@@ -1515,12 +1501,12 @@ impl<'doc> DocumentMutator<'doc> {
         };
 
         // Check cache first
-        if let Some(cached_image) = self.doc.image_cache.get(src.as_str()).cloned() {
+        if let Some(cached_image) = self.doc.image_cache.get(src.as_str()) {
             #[cfg(feature = "tracing")]
             tracing::info!("Loading image {src} from cache");
             let node = &mut self.doc.nodes[target_id];
             node.element_data_mut().unwrap().special_data =
-                SpecialElementData::Image(Box::new(cached_image));
+                SpecialElementData::Image(Box::new(cached_image.clone()));
             node.clear_layout_cache();
             node.insert_damage(ALL_DAMAGE);
             return;
@@ -1632,7 +1618,7 @@ impl<'doc> DocumentMutator<'doc> {
 }
 
 /// Set 'checked' state on an input based on given attributevalue
-fn is_data_url(url: &str) -> bool {
+pub(crate) fn is_data_url(url: &str) -> bool {
     url.trim_start()
         .get(..5)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))

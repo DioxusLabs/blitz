@@ -2,7 +2,7 @@ use blitz_traits::node_id::NodeId;
 use cssparser::Parser;
 use kurbo::{Affine, Rect as KurboRect};
 use linebender_resource_handle::Blob;
-use markup5ever::{LocalName, QualName, local_name};
+use markup5ever::{LocalName, QualName, local_name, ns};
 use selectors::matching::QuirksMode;
 use std::str::FromStr;
 use std::sync::atomic::AtomicBool;
@@ -31,6 +31,7 @@ use super::stylo_data::StyloData;
 use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
 use crate::layout::table::TableContext;
+use crate::mutator::is_data_url;
 use crate::node::{TextBrush, TextInputData, TextLayout};
 use crate::{Document, ExpandedName, nsname};
 
@@ -586,8 +587,10 @@ impl ElementData {
     }
 
     pub(crate) fn image_source_attr(&self) -> Option<&str> {
-        if self.name.ns == markup5ever::ns!(svg) {
+        if self.name.ns == ns!(svg) {
+            // usvg resolves `data:` URLs and `#fragment` references itself
             self.svg_href()
+                .filter(|href| !href.starts_with('#') && !is_data_url(href))
         } else {
             self.attr(local_name!("src"))
         }

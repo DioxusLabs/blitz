@@ -814,22 +814,29 @@ impl BaseDocument {
         }
     }
 
+    /// Remove and return the waiters for `request_url`, if `request_id` is its current request.
+    fn take_pending_image(
+        &mut self,
+        request_url: &str,
+        request_id: usize,
+    ) -> Vec<(NodeId, ImageType)> {
+        match self.pending_images.get(request_url) {
+            Some(pending) if pending.request_id == request_id => {
+                self.pending_images.remove(request_url).unwrap().waiters
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether `node_id` is an in-document element whose current image source
     /// resolves to `request_url`.
     fn node_matches_image_url(&self, node_id: NodeId, request_url: &str) -> bool {
-        let Some(node) = self.get_node(node_id) else {
-            return false;
-        };
-        if !node.flags.is_in_document() {
-            return false;
-        }
-        let Some(element) = node.element_data() else {
-            return false;
-        };
-        let Some(raw_src) = element.image_source_attr().filter(|s| !s.is_empty()) else {
-            return false;
-        };
-        self.resolve_url(raw_src)
+        self.get_node(node_id)
+            .filter(|node| node.flags.is_in_document())
+            .and_then(|node| node.element_data())
+            .and_then(|el| el.image_source_attr())
+            .filter(|src| !src.is_empty())
+            .and_then(|src| self.resolve_url(src))
             .is_some_and(|resolved| resolved.as_str() == request_url)
     }
 
@@ -1753,34 +1760,17 @@ impl BaseDocument {
         let resource = match res.result {
             Ok(resource) => resource,
             Err(err) => {
-                let is_pending_image = self
-                    .pending_images
-                    .get(&res.request_url)
-                    .is_some_and(|pending| pending.request_id == res.request_id);
-                if is_pending_image {
-                    let waiting_nodes = self
-                        .pending_images
-                        .remove(&res.request_url)
-                        .map(|pending| pending.waiters)
-                        .unwrap_or_default();
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(
-                        url = res.request_url.as_str(),
-                        waiting_nodes = waiting_nodes.len(),
-                        error = err.as_str(),
-                        "Image resource load failed"
-                    );
-                    self.handle_failed_image(&res.request_url, waiting_nodes);
-                } else {
-                    #[cfg(feature = "tracing")]
-                    tracing::warn!(
-                        url = res.request_url.as_str(),
-                        error = err.as_str(),
-                        "Resource load failed"
-                    );
-                    #[cfg(not(feature = "tracing"))]
-                    let _ = err;
-                }
+                let waiting_nodes = self.take_pending_image(&res.request_url, res.request_id);
+                #[cfg(feature = "tracing")]
+                tracing::warn!(
+                    url = res.request_url.as_str(),
+                    waiting_nodes = waiting_nodes.len(),
+                    error = err.as_str(),
+                    "Resource load failed"
+                );
+                #[cfg(not(feature = "tracing"))]
+                let _ = err;
+                self.handle_failed_image(&res.request_url, waiting_nodes);
                 return;
             }
         };
@@ -1872,19 +1862,7 @@ impl BaseDocument {
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
     fn apply_loaded_image(&mut self, request_url: &str, request_id: usize, image: ImageData) {
-        // Get all nodes waiting for this image request
-        let waiting_nodes = if self
-            .pending_images
-            .get(request_url)
-            .is_some_and(|pending| pending.request_id == request_id)
-        {
-            self.pending_images
-                .remove(request_url)
-                .map(|pending| pending.waiters)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let waiting_nodes = self.take_pending_image(request_url, request_id);
 
         #[cfg(feature = "tracing")]
         tracing::info!(

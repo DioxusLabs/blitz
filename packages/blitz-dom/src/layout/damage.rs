@@ -3,6 +3,7 @@ use blitz_traits::node_id::NodeId;
 use markup5ever::local_name;
 use stylo_taffy::CopyStyleGetters;
 
+use crate::document::PendingImage;
 use crate::net::ResourceHandler;
 use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
@@ -626,7 +627,7 @@ impl BaseDocument {
                         );
                         self.pending_images.insert(
                             url_str.to_string(),
-                            crate::document::PendingImage {
+                            PendingImage {
                                 request_id: handler.request_id(),
                                 waiters: vec![(node_id, kind.image_type(idx))],
                             },
