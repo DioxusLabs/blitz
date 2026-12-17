@@ -276,8 +276,10 @@ impl BaseDocument {
 
         let children = self.nodes[node_id].layout_children.borrow_mut().take();
         if let Some(children) = children {
-            let is_flex_or_grid =
-                matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+            let is_flex_or_grid = matches!(
+                display.inside(),
+                DisplayInside::Flex | DisplayInside::Grid | DisplayInside::GridLanes
+            );
 
             // Out-of-flow boxes are laid out (and painted) relative to their
             // containing block, as recorded by Taffy's out-of-flow pass in the

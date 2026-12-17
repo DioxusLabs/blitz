@@ -223,6 +223,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     }
 
     fn dispatch_ui_event(&mut self, event: UiEventData, timestamp: Timestamp) {
+        if matches!(event, UiEventData::WindowFocus | UiEventData::WindowBlur) {
+            self.doc
+                .inner_mut()
+                .set_window_focused(matches!(event, UiEventData::WindowFocus), timestamp);
+            self.flush_pending_events();
+            return;
+        }
+
         let doc = self.doc.inner();
 
         // A non-hovering pointer (finger) ends hover once it is lifted or cancelled
@@ -248,6 +256,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                if let Some(target) = hover_node_id
+                    && doc.focus_node_id == Some(target)
+                {
+                    doc.finish_pending_composition(target, timestamp);
+                }
             }
             UiEventData::PointerUp(event) => {
                 hover_node_id = self.handle_pointer_move(event, timestamp);
@@ -337,6 +350,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::DragOver(_) => drag_target,
             UiEventData::DragLeave(_) => drag_target,
             UiEventData::Drop(_) => drag_target,
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
         // Fall back to the root element. A document without a root element (e.g. an
         // empty iframe sub-document) has no event target, so there is nothing to do.
@@ -362,13 +376,19 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             ),
             // Out/leave events were dispatched by `handle_pointer_leave`
             UiEventData::PointerLeave(_) => {}
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
-            UiEventData::KeyUp(data) => {
+            UiEventData::KeyUp(mut data) => {
+                data.is_composing |= self.doc.inner().is_composing_node(target);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
-            UiEventData::KeyDown(data) => {
+            UiEventData::KeyDown(mut data) => {
+                let mut doc = self.doc.inner_mut();
+                doc.finish_pending_composition(target, timestamp);
+                data.is_composing |= doc.is_composing_node(target);
+                drop(doc);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {

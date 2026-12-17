@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use blitz_dom::{BaseDocument, DocumentConfig, StyleThreading};
 use blitz_html::{HtmlDocument, HtmlProvider};
-use blitz_traits::net::{Request, Url};
+use blitz_traits::net::Request;
 #[cfg(feature = "devtools")]
 use blitz_traits::shell::ShellProvider;
 #[cfg(feature = "devtools")]
@@ -38,7 +38,7 @@ pub fn Toolbar(
     mut url_input_value: Signal<String>,
     tabs: Store<Vec<Tab>>,
     active_tab_id: Signal<TabId>,
-    open_new_tab: Callback<Url>,
+    open_new_tab: Callback<Request>,
     mut show_fps: Signal<bool>,
 ) -> Element {
     let home_url = use_hook(|| AboutPage::NewTab.parsed_url());
@@ -164,7 +164,7 @@ pub fn Toolbar(
         // existing tab already showing the page if there is one, otherwise
         // open it in a new tab.
         if page == AboutPage::NewTab {
-            open_new_tab(page.parsed_url());
+            open_new_tab(Request::get(page.parsed_url()));
             return;
         }
         let existing = tabs.iter().find_map(|tab| {
@@ -175,7 +175,7 @@ pub fn Toolbar(
         });
         match existing {
             Some(id) => active_tab_id.set(id),
-            None => open_new_tab(page.parsed_url()),
+            None => open_new_tab(Request::get(page.parsed_url())),
         }
     });
     let open_action = use_callback(move |_| {

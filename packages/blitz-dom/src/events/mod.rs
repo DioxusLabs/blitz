@@ -10,7 +10,7 @@ use blitz_traits::events::{
     BlitzDragOperation, DomEvent, DomEventData, PointerCoords, UiEvent, UiEventData,
 };
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
-pub(crate) use ime::handle_ime_event;
+pub(crate) use ime::ImeComposition;
 use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{
@@ -104,7 +104,13 @@ fn map_dom_event_to_ui_event(
         DomEventData::DoubleClick(_) => None,
         DomEventData::BeforeInput(_) => None,
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => None,
-        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => None,
+        DomEventData::Input(_)
+        | DomEventData::Change(_)
+        | DomEventData::Select(_)
+        | DomEventData::SelectStart => None,
+        DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => None,
         DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
@@ -116,7 +122,10 @@ fn map_dom_event_to_ui_event(
         DomEventData::TransitionStart(_) => None,
         DomEventData::TransitionEnd(_) => None,
         DomEventData::TransitionCancel(_) => None,
-        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => None,
+        DomEventData::Resize(_)
+        | DomEventData::WindowResize(_)
+        | DomEventData::WindowFocus
+        | DomEventData::WindowBlur => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
@@ -167,6 +176,13 @@ pub(crate) fn handle_dom_event(
             }
             DomEventData::PointerUp(data) => {
                 handle_pointerup(doc, event.target, data, true, event.timestamp);
+            }
+            DomEventData::SelectStart
+                if event.is_trusted()
+                    && matches!(doc.drag_mode, DragMode::PendingSelection { .. })
+                    && doc.mousedown_node_id == Some(event.target) =>
+            {
+                doc.drag_mode = DragMode::SelectionCancelled;
             }
             // Cancelling `dragover` accepts the drop, with the `dropEffect` the event
             // was left with if that is an operation the source allows
@@ -321,7 +337,7 @@ pub(crate) fn handle_dom_event(
             );
         }
         DomEventData::Ime(event) => {
-            handle_ime_event(doc, event.clone(), timestamp);
+            doc.handle_ime_event(event.clone(), timestamp);
         }
         DomEventData::BeforeInput(before_input) => {
             if event.is_trusted() {
@@ -331,7 +347,12 @@ pub(crate) fn handle_dom_event(
         DomEventData::Copy(_) | DomEventData::Cut(_) | DomEventData::Paste(_) => {
             doc.handle_clipboard_event(event, false);
         }
-        DomEventData::Input(_) | DomEventData::Change(_) | DomEventData::Select(_) => {
+        DomEventData::Input(_)
+        | DomEventData::Change(_)
+        | DomEventData::Select(_)
+        | DomEventData::CompositionStart(_)
+        | DomEventData::CompositionUpdate(_)
+        | DomEventData::CompositionEnd(_) => {
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {
@@ -382,7 +403,10 @@ pub(crate) fn handle_dom_event(
         DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
             // Handled elsewhere
         }
-        DomEventData::Resize(_) | DomEventData::ViewportResize(_) => {
+        DomEventData::Resize(_)
+        | DomEventData::WindowResize(_)
+        | DomEventData::WindowFocus
+        | DomEventData::WindowBlur => {
             // Do nothing (no default action)
         }
         DomEventData::AnimationStart(_)
@@ -412,6 +436,15 @@ pub(crate) fn handle_dom_event(
         }
         DomEventData::Submit(data) => {
             doc.submit_form(target_node_id, data.submitter.unwrap_or(target_node_id));
+        }
+        DomEventData::SelectStart => {
+            if event.is_trusted()
+                && let DragMode::PendingSelection { x, y } = doc.drag_mode
+                && doc.mousedown_node_id == Some(target_node_id)
+            {
+                doc.drag_mode = DragMode::Selecting;
+                doc.extend_text_selection_to_point(x, y);
+            }
         }
         DomEventData::Reset(_) => {
             doc.reset_form(target_node_id);

@@ -44,6 +44,7 @@ use style::{
 
 use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
 use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
+use style::computed_values::direction::T as Direction;
 use style::computed_values::isolation::T as Isolation;
 use style::computed_values::position::T as Position;
 use style::values::generics::color::GenericColor;
@@ -1126,7 +1127,9 @@ impl ElementCx<'_, '_> {
                         AntiAliasing::Enabled,
                     );
                 }
-                if let Some(cursor) = input_data.editor.cursor_geometry(1.5) {
+                if input_data.editor.selection_is_collapsed()
+                    && let Some(cursor) = input_data.editor.cursor_geometry(1.5)
+                {
                     let color = self.style.get_inherited_text().color;
                     let caret_color = match &self.style.get_inherited_ui().caret_color.0 {
                         ColorOrAuto::Auto => color,
@@ -1169,18 +1172,18 @@ impl ElementCx<'_, '_> {
             content_box_subpixel_offset,
         }) = self.list_item
         {
-            // Right align and pad the bullet when rendering outside
             let x_padding = match marker {
                 Marker::Char(_) => 8.0,
                 Marker::String(_) => 0.0,
             };
-            // Outside markers are placed outside the list item's border box
+            // Place the marker outside the list item's inline-start border edge
             // (`pos` is the origin of its content box)
             let item_layout = self.node.final_layout();
-            let x_offset = -(layout.full_width() / layout.scale()
-                + x_padding
-                + item_layout.padding.left
-                + item_layout.border.left);
+            let left_inset = item_layout.padding.left + item_layout.border.left;
+            let x_offset = match self.style.clone_direction() {
+                Direction::Ltr => -(left_inset + x_padding + layout.full_width() / layout.scale()),
+                Direction::Rtl => item_layout.size.width - left_inset + x_padding,
+            };
 
             // Align the marker with the baseline of the first line of text in the list item
             let y_offset = if let Some((text_layout, first_text_line)) = &self
@@ -1415,8 +1418,9 @@ impl ElementCx<'_, '_> {
     fn draw_image(&self, scene: &mut impl PaintScene) {
         if let Some(image) = self.element.raster_image_data() {
             let content_box = self.frame.content_box();
-            let width = content_box.width() as u32;
-            let height = content_box.height() as u32;
+            if content_box.width() <= 0.0 || content_box.height() <= 0.0 {
+                return;
+            }
             let x = content_box.origin().x;
             let y = content_box.origin().y;
 
@@ -1427,8 +1431,8 @@ impl ElementCx<'_, '_> {
 
             // Apply object-fit algorithm
             let container_size = taffy::Size {
-                width: width as f32,
-                height: height as f32,
+                width: content_box.width() as f32,
+                height: content_box.height() as f32,
             };
             let object_size = taffy::Size {
                 width: image.width as f32,
@@ -1515,6 +1519,7 @@ impl ElementCx<'_, '_> {
                     Color::new([1.0, 0.0, 0.0, 1.0])
                 }
                 DisplayInside::Grid
+                | DisplayInside::GridLanes
                 | DisplayInside::Table
                 | DisplayInside::None
                 | DisplayInside::Contents => Color::new([0.0, 0.0, 1.0, 1.0]),

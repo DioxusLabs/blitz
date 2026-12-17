@@ -1,5 +1,5 @@
 use crate::NodeTree;
-use crate::events::{DragMode, EventQueue, WheelGesture, handle_dom_event};
+use crate::events::{DragMode, EventQueue, ImeComposition, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
 use crate::mutator::ViewportMut;
@@ -26,7 +26,7 @@ use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
     BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
     UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
@@ -345,11 +345,13 @@ pub struct BaseDocument {
     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
     /// The node each captured pointer's events are sent to, instead of the node under it
     pub(crate) pointer_captures: SmallVec<[(BlitzPointerId, NodeId); 2]>,
+    pub(crate) window_focused: bool,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
     /// The last committed value of the currently focused text input (if any), used to
     /// decide whether to dispatch a `change` event on Enter or blur.
     pub(crate) focused_input_committed_value: Option<String>,
+    pub(crate) ime_composition: Option<ImeComposition>,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
@@ -588,8 +590,10 @@ impl BaseDocument {
             hover_hit_node_id: None,
             hover_node_is_text: false,
             last_client_pointer_position: None,
+            window_focused: true,
             focus_node_id: None,
             focused_input_committed_value: None,
+            ime_composition: None,
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
@@ -859,6 +863,32 @@ impl BaseDocument {
         self.nodes.get_mut(node_id)
     }
 
+    /// Returns whether the window containing this document has focus.
+    pub fn has_focus(&self) -> bool {
+        self.window_focused
+    }
+
+    pub(crate) fn set_window_focused(&mut self, focused: bool, timestamp: Timestamp) {
+        if self.window_focused == focused {
+            return;
+        }
+        self.window_focused = focused;
+
+        let data = if focused {
+            DomEventData::WindowFocus
+        } else {
+            self.unactive_node();
+            self.mousedown_node_id = None;
+            self.drag_mode = DragMode::None;
+            if let Some(id) = self.focus_node_id {
+                self.cancel_ime_composition(id, timestamp);
+            }
+            self.shell_provider.request_redraw();
+            DomEventData::WindowBlur
+        };
+        self.queue_ua_event(self.root_node().id, data, timestamp);
+    }
+
     pub fn get_focussed_node_id(&self) -> Option<NodeId> {
         self.focus_node_id
             .or(self.try_root_element().map(|el| el.id))
@@ -884,7 +914,7 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// A `scroll`, `resize`, or `windowresize` event replaces an event of the same
     /// kind for the same target at the back of the queue, so several of them queued before
     /// the queue is drained dispatch one event with the latest data. Only the back of the
     /// queue is considered, which keeps these events in order relative to other events.
@@ -900,6 +930,21 @@ impl BaseDocument {
         timestamp: Timestamp,
     ) {
         self.queue_event(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        ));
+    }
+
+    /// Queue an engine-generated event to be dispatched next.
+    pub(crate) fn queue_ua_event_front(
+        &mut self,
+        target: NodeId,
+        data: DomEventData,
+        timestamp: Timestamp,
+    ) {
+        self.pending_events.push_front(DomEvent::new(
             target,
             data,
             EventDispatchSource::UserAgent,
@@ -1294,6 +1339,7 @@ impl BaseDocument {
             return;
         }
 
+        self.reset_ime_composition(node_id);
         if self.hover_node_id == Some(node_id) {
             self.hover_node_id = self.nearest_surviving_element_ancestor(node_id);
             self.hover_node_is_text = false;
@@ -1344,7 +1390,10 @@ impl BaseDocument {
         let drag_references_node = match &self.drag_mode {
             DragMode::Panning(state) => state.target == node_id,
             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
-            DragMode::Selecting | DragMode::None => false,
+            DragMode::PendingSelection { .. }
+            | DragMode::Selecting
+            | DragMode::SelectionCancelled
+            | DragMode::None => false,
         };
         if drag_references_node {
             self.drag_mode = DragMode::None;
@@ -1613,40 +1662,6 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
-    fn parse_media_list(&self, media: &str) -> MediaList {
-        use cssparser::Parser;
-        use style::stylesheets::CssRuleType;
-
-        let mut context = self.stylo_parser_context(CssRuleType::Media);
-        MediaList::parse(&mut context, &mut Parser::new(media))
-    }
-
-    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
-        let list = self.parse_media_list(media);
-        *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
-    }
-
-    /// Whether a `media` attribute value matches the current device
-    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
-        use style::stylesheets::CustomMediaEvaluator;
-
-        let list = self.parse_media_list(media);
-        let quirks_mode = self.stylist.quirks_mode();
-        list.evaluate(
-            self.stylist_device(),
-            quirks_mode,
-            &mut CustomMediaEvaluator::none(),
-        )
-    }
-
-    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
-        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
-            self.set_stylesheet_media(sheet, media);
-            self.stylist
-                .force_stylesheet_origins_dirty(Origin::Author.into());
-        }
-    }
-
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
         if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
             element
@@ -1869,7 +1884,10 @@ impl BaseDocument {
                         };
                         images.get_mut(idx)
                     });
-                    if let Some(Some(layer_image)) = layer_image {
+                    // A restyle can reuse this layer index for a different URL mid-fetch.
+                    if let Some(Some(layer_image)) = layer_image
+                        && layer_image.url.as_str() == request_url
+                    {
                         layer_image.status = Status::Ok;
                         layer_image.image = image.clone();
                     }
@@ -2156,6 +2174,7 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
+            self.cancel_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
             self.focused_input_committed_value = None;
@@ -2269,6 +2288,7 @@ impl BaseDocument {
         }
 
         if let Some(id) = old_focus_node_id {
+            self.cancel_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
         }
 
@@ -2901,7 +2921,7 @@ impl BaseDocument {
         if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
             self.queue_ua_event(
                 self.root_node().id,
-                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                DomEventData::WindowResize(BlitzWindowResizeEvent {
                     width: new_css_size.width,
                     height: new_css_size.height,
                 }),
