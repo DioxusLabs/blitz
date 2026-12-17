@@ -808,12 +808,10 @@ impl BaseDocument {
         if let Some(url) = self.resolve_url_for_image(node_id)
             && let Some(pending) = self.pending_images.get_mut(url.as_str())
         {
+            // Keep the in-flight request so future waiters can reuse it.
             pending
                 .waiting_nodes
                 .retain(|waiting| *waiting != (node_id, ImageType::Image));
-            if pending.waiting_nodes.is_empty() {
-                self.pending_images.remove(url.as_str());
-            }
         }
     }
 

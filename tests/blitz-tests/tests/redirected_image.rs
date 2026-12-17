@@ -351,12 +351,11 @@ fn stale_responses_are_ignored_and_current_failures_clear_the_image() {
             doc.resolve_at_time_origin();
             assert_image_events(&mut doc, &[]);
         } else {
-            old_handler.bytes(old_url, Bytes::from_static(PNG_1X1));
-            doc.resolve_at_time_origin();
-            assert_image_events(&mut doc, &[]);
-            // The stale response was still cached.
+            // Use a coalesced waiter to check that the stale response was processed.
             let other = append_img(&mut doc, obsolete);
             assert!(net.requests.lock().unwrap().is_empty());
+            old_handler.bytes(old_url, Bytes::from_static(PNG_1X1));
+            doc.resolve_at_time_origin();
             assert_image_events(&mut doc, &[(other, DomEventKind::Load)]);
         }
         assert_eq!(raster_dimensions(&doc, img), Some((1, 1)));
