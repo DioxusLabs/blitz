@@ -832,24 +832,24 @@ impl BaseDocument {
     /// the element to scroll to, or `None` to scroll to the top of the document (matching
     /// browser behaviour for empty and `top` fragments).
     fn resolve_fragment_scroll_target(&self, fragment: &str) -> Option<Option<NodeId>> {
-        // Fragments are percent-encoded in URLs (e.g. `%20`); decode before matching.
-        let decoded = percent_encoding::percent_decode_str(fragment)
-            .decode_utf8_lossy()
-            .into_owned();
-
-        if !decoded.is_empty() {
-            if let Some(node_id) = self.get_fragment_target(&decoded) {
-                return Some(Some(node_id));
-            }
-        }
-
-        // An empty fragment, or the special "top" fragment when no matching element exists,
-        // scrolls to the top of the document.
-        if decoded.is_empty() || decoded.eq_ignore_ascii_case("top") {
+        if fragment.is_empty() {
             return Some(None);
         }
 
-        None
+        // HTML looks up the literal fragment before trying its UTF-8 decoded form.
+        // Avoid a second named-anchor search when decoding did not change it.
+        if let Some(node_id) = self.get_fragment_target(fragment) {
+            return Some(Some(node_id));
+        }
+
+        let decoded = percent_encoding::percent_decode_str(fragment).decode_utf8_lossy();
+        if decoded != fragment
+            && let Some(node_id) = self.get_fragment_target(&decoded)
+        {
+            return Some(Some(node_id));
+        }
+
+        decoded.eq_ignore_ascii_case("top").then_some(None)
     }
 
     fn scroll_to_fragment_with_behavior(

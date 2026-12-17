@@ -44,16 +44,15 @@ fn editor_hit_testing_uses_css_pixels_at_fractional_scale() {
         let field = harness.node("#field");
         let selection = |harness: &Harness<_>| {
             let doc = harness.base();
-            let selection = doc
+            let editor = &doc
                 .get_node(field)
                 .unwrap()
                 .element_data()
                 .unwrap()
                 .text_input_data()
                 .unwrap()
-                .editor
-                .raw_selection();
-            (selection.anchor().index(), selection.focus().index())
+                .editor;
+            (editor.selection_anchor(), editor.selection_focus())
         };
         harness.click_at(60.0, 20.0);
         let (_, caret) = selection(&harness);

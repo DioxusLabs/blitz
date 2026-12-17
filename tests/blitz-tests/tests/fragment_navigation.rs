@@ -125,6 +125,24 @@ fn scroll_to_fragment_scrolls_to_element() {
 }
 
 #[test]
+fn scroll_to_fragment_prefers_literal_ids_before_decoding() {
+    let mut doc = layout_doc(
+        r#"<body style="margin:0">
+        <div style="height:300px"></div>
+        <div id="a b" style="height:100px"></div>
+        <div id="a%20b" style="height:100px"></div>
+        <div style="height:300px"></div>
+    </body>"#,
+    );
+
+    assert!(doc.scroll_to_fragment("a%20b"));
+    assert_eq!(doc.viewport_scroll().y, 400.0);
+    // Without a literal match, the decoded fragment still resolves.
+    assert!(doc.scroll_to_fragment("%61%20b"));
+    assert_eq!(doc.viewport_scroll().y, 300.0);
+}
+
+#[test]
 fn scroll_to_fragment_top_scrolls_to_top() {
     let mut doc = layout_doc(HTML);
 

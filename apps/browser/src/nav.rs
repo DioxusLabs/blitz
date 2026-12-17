@@ -27,7 +27,7 @@ fn synthesize_duckduckgo_search_req(query: &str) -> Request {
         Some(String::from("application/x-www-form-urlencoded")),
         0,
     )
-    .set_method(Method::GET)
+    .with_method(Method::GET)
     .into_request()
 }
 

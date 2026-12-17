@@ -97,9 +97,10 @@ fn observe_resize_reports_initial_and_changed_sizes_with_refcounting() {
         );
     }
 
-    // Second unobserve drops refcount to 0, so further resizes fire nothing
+    // Second unobserve drops refcount to 0, so further resizes only fire viewport events
     harness.base_mut().unobserve_resize(box_id);
     resize_viewport(&mut harness.base_mut(), 500, 400);
+    assert!(drain_resizes(&mut harness.base_mut()).is_empty());
     assert!(!harness.base().has_pending_events());
 }
 

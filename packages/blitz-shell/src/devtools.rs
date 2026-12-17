@@ -171,7 +171,7 @@ impl<Rend: WindowRenderer> BlitzApplication<Rend> {
         let picker_event = match event {
             WindowEvent::PointerMoved { position, .. } => {
                 let coords = window.pointer_coords(*position);
-                let Some((doc_id, x, y)) = find_picking(coords.page_x, coords.page_y) else {
+                let Some((doc_id, x, y)) = find_picking(coords.client_x, coords.client_y) else {
                     return false;
                 };
                 PickerEvent::Hovered { doc_id, x, y }
@@ -183,7 +183,7 @@ impl<Rend: WindowRenderer> BlitzApplication<Rend> {
                     return true;
                 }
                 let coords = window.pointer_coords(*position);
-                let Some((doc_id, x, y)) = find_picking(coords.page_x, coords.page_y) else {
+                let Some((doc_id, x, y)) = find_picking(coords.client_x, coords.client_y) else {
                     return false;
                 };
                 self.devtools.picker_pressed_windows.insert(window_id);

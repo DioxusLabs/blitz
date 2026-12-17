@@ -87,6 +87,64 @@ fn key_enter() -> UiEvent {
 }
 
 #[test]
+fn submitter_overrides_reach_the_navigation_provider() {
+    let nav = Arc::new(RecordingNav::default());
+    let doc = html_doc(
+        r#"<form id="f" action="/default" method="post">
+            <input name="q" value="blitz">
+            <button id="btn" formaction="/button" formmethod="get">Go</button>
+            <input id="send" type="submit" name="pick" value="send" formaction="/input" formmethod="get">
+            <input type="submit" name="pick" value="other">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    for selector in ["#btn", "#send"] {
+        let submitter = doc.query_selector(selector).unwrap().unwrap();
+        doc.submit_form(form, submitter);
+    }
+    assert_eq!(
+        nav.take(),
+        [
+            "https://example.com/button?q=blitz",
+            "https://example.com/input?q=blitz&pick=send",
+        ]
+    );
+}
+
+#[test]
+fn only_submit_controls_submit_the_form_on_click() {
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(
+        r#"<form id="f" action="/default" method="post">
+            <button type="button" style="position:fixed;left:0;top:0;width:80px;height:40px">Button</button>
+            <input id="image" type="IMAGE" formaction="/image" formmethod="get"
+                style="position:fixed;left:100px;top:0;width:80px;height:40px">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    let image = doc.query_selector("#image").unwrap().unwrap();
+    let mut recorder = SubmitRecorder {
+        prevent: false,
+        seen: Vec::new(),
+    };
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 20.0, 20.0);
+    }
+    assert!(recorder.seen.is_empty());
+    assert!(nav.take().is_empty());
+
+    {
+        let mut driver = EventDriver::new(&mut doc, &mut recorder);
+        click_at(&mut driver, 120.0, 20.0);
+    }
+    assert_eq!(recorder.seen, [(form, Some(image), true, true)]);
+    assert_eq!(nav.take(), ["https://example.com/image?"]);
+}
+
+#[test]
 fn submit_button_click_dispatches_cancelable_submit_event() {
     let html = r#"<html><body style="margin:0">
         <form id="f" action="/search">
@@ -121,6 +179,20 @@ fn submit_button_click_dispatches_cancelable_submit_event() {
     }
     assert_eq!(recorder.seen, vec![(form_id, Some(btn_id), true, true)]);
     assert_eq!(nav.take(), vec!["https://example.com/search?q=hello"]);
+}
+
+#[test]
+fn mailto_get_navigates_with_replaced_headers_and_encoded_spaces() {
+    let nav = Arc::new(RecordingNav::default());
+    let doc = html_doc(
+        r#"<form id="f" action="mailto:team@example.com?subject=old">
+            <input name="subject" value="A + B">
+        </form>"#,
+        nav.clone(),
+    );
+    let form = doc.query_selector("#f").unwrap().unwrap();
+    doc.submit_form(form, form);
+    assert_eq!(nav.take(), ["mailto:team@example.com?subject=A%20%2B%20B"]);
 }
 
 #[test]
