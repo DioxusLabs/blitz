@@ -4,7 +4,7 @@
 //! final collapsed text and style runs are fed directly to Parley's `StyleRunBuilder` without
 //! Parley rescanning the text.
 
-use std::ops::Range;
+use std::range::Range;
 
 use parley::{
     Brush, CollapsedSpace, InlineBox, StyleProperty, StyleRunBuilder, TextStyle, TextWrapMode,
@@ -100,10 +100,11 @@ pub struct TextChange {
 
 /// Collapses the white space of an inline formatting context's text for
 /// [`InlineBuilder`](crate::InlineBuilder) and records where each part of each source node
-/// (identified by `Id`) ended up in the layout text. Each piece of text's style is identified by
+/// (identified by `u64`) ended up in the layout text. Each piece of text's style is identified by
 /// its [`SpanStyle`].
-pub(crate) struct Collapser<Id> {
-    map: TextOffsetMapBuilder<Id>,
+#[derive(Default)]
+pub(crate) struct Collapser {
+    map: TextOffsetMapBuilder,
     /// The collapsed text committed so far (pending white space isn't).
     text: String,
     ends_with_break: bool,
@@ -114,20 +115,7 @@ pub(crate) struct Collapser<Id> {
     wrappable_style: Option<(u16, u16)>,
 }
 
-impl<Id> Default for Collapser<Id> {
-    fn default() -> Self {
-        Self {
-            map: TextOffsetMapBuilder::default(),
-            text: String::new(),
-            ends_with_break: false,
-            pending: None,
-            next_change: 0,
-            wrappable_style: None,
-        }
-    }
-}
-
-impl<Id: Copy + Ord> Collapser<Id> {
+impl Collapser {
     pub(crate) fn with_text(mut text: String) -> Self {
         text.clear();
         Self {
@@ -149,7 +137,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         &mut self,
         runs: &mut StyleRunBuilder<'_, impl Brush>,
         style: SpanStyle,
-        node: Id,
+        node: u64,
         source: &str,
         text: &str,
         changes: &[TextChange],
@@ -167,13 +155,13 @@ impl<Id: Copy + Ord> Collapser<Id> {
         &mut self,
         runs: &mut StyleRunBuilder<'_, impl Brush>,
         style: SpanStyle,
-        node: Id,
+        node: u64,
         text: &str,
         white_space: WhiteSpace,
     ) {
         let generated = TextChange {
-            source: 0..0,
-            text: 0..text.len(),
+            source: Range::from(0..0),
+            text: Range::from(0..text.len()),
         };
         self.push_text(runs, style, node, "", text, &[generated], white_space);
     }
@@ -182,7 +170,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         &mut self,
         runs: &mut StyleRunBuilder<'_, impl Brush>,
         style: SpanStyle,
-        node: Id,
+        node: u64,
     ) {
         self.map.begin_node(node);
         self.pending = None;
@@ -198,7 +186,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         &mut self,
         runs: &mut StyleRunBuilder<'_, impl Brush>,
         style: SpanStyle,
-        node: Id,
+        node: u64,
         inline_box: InlineBox,
     ) -> usize {
         self.map.begin_node(node);
@@ -216,7 +204,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         index
     }
 
-    pub(crate) fn push_out_of_flow_box(&mut self, node: Id) -> usize {
+    pub(crate) fn push_out_of_flow_box(&mut self, node: u64) -> usize {
         self.map.begin_node(node);
         let index = self.text.len();
         self.map.push(UnitKind::Variable, 0, index);
@@ -224,7 +212,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
         index
     }
 
-    pub(crate) fn finish(self) -> (String, TextOffsetMap<Id>) {
+    pub(crate) fn finish(self) -> (String, TextOffsetMap) {
         (self.text, self.map.finish())
     }
 
@@ -248,7 +236,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                 style,
                 text,
                 changes,
-                0..text.len(),
+                Range::from(0..text.len()),
                 UnitKind::Identity,
             );
             return;
@@ -270,7 +258,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    pos..pos + c.len_utf8(),
+                    Range::from(pos..pos + c.len_utf8()),
                     UnitKind::Identity,
                 );
                 pos += c.len_utf8();
@@ -292,7 +280,7 @@ impl<Id: Copy + Ord> Collapser<Id> {
                     style,
                     text,
                     changes,
-                    pos..pos + len,
+                    Range::from(pos..pos + len),
                     UnitKind::CollapsibleText,
                 );
                 pos += len;

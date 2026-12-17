@@ -3,6 +3,7 @@ use floem_editor_core::buffer::rope_text::RopeText;
 use kurbo::{Affine, Point, Rect, Size, Vec2};
 use parley::PositionedLayoutItem;
 use peniko::{Color, Fill};
+use std::range::Range;
 
 use crate::layout::{TextLayout, caret_point, line_range, range_rects};
 use crate::{CodeEditor, TextContext};
@@ -100,7 +101,7 @@ impl CodeEditor {
             for region in regions_on_line.filter(|r| !r.is_caret()) {
                 let start = region.min().max(range.start) - range.start;
                 let end = region.max().min(range.end) - range.start;
-                for rect in range_rects(layout, start..end) {
+                for rect in range_rects(layout, Range::from(start..end)) {
                     let rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
                     scene.fill(
                         Fill::NonZero,
@@ -131,7 +132,7 @@ impl CodeEditor {
 
             if let Some((col, p)) = &preedit {
                 let end = col + p.text.len();
-                for rect in range_rects(layout, *col..end) {
+                for rect in range_rects(layout, Range::from(*col..end)) {
                     let rect = Rect::new(rect.x0, rect.y1 - 2.0, rect.x1, rect.y1 - 1.0);
                     scene.fill(
                         Fill::NonZero,
@@ -193,8 +194,9 @@ impl CodeEditor {
         // Keep a screen's worth of layouts either side of the viewport for scrolling
         let last_visible = visible.last().map_or(first_visible, |v| v.0);
         let margin = last_visible - first_visible + 1;
-        self.cache
-            .evict_outside(first_visible.saturating_sub(margin)..last_visible + margin + 1);
+        self.cache.evict_outside(Range::from(
+            first_visible.saturating_sub(margin)..last_visible + margin + 1,
+        ));
     }
 }
 

@@ -10,8 +10,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::sync::Arc;
 
-use blitz_traits::net::Url;
+use blitz_traits::net::{Request, Url};
 use dioxus_native::{NodeHandle, WindowAttributes, prelude::*, use_back_button};
+use tokio::sync::mpsc;
 
 #[cfg(target_os = "macos")]
 use winit::platform::macos::WindowAttributesMacOS;
@@ -36,6 +37,7 @@ mod url_suggestions;
 
 use about_pages::AboutPage;
 use browser_history::{BrowsingHistory, HistoryService, HistoryStore, MAX_HISTORY_ENTRIES};
+use history::NewTabRequests;
 use status_bar::StatusBar;
 use tab::{Tab, TabId, TabStoreImplExt, TabWebView, active_tab, open_tab, tab_display_title};
 use tab_strip::TabStrip;
@@ -131,16 +133,26 @@ fn app() -> Element {
     let tabs: Store<Vec<Tab>> = use_store(Vec::new);
     let mut active_tab_id: Signal<TabId> = use_hook(|| {
         let first_tab_url = cli_initial_url.clone().unwrap_or_else(|| home_url.clone());
-        let tab = open_tab(tabs, first_tab_url, net_provider.clone());
+        let tab = open_tab(tabs, Request::get(first_tab_url), net_provider.clone());
         Signal::new(tab.tab_id())
     });
 
-    let open_new_tab = use_callback(move |url: Url| {
-        let new_id = open_tab(tabs, url, net_provider.clone());
+    let open_new_tab = use_callback(move |req: Request| {
+        let new_id = open_tab(tabs, req, net_provider.clone());
         active_tab_id.set(new_id.tab_id());
         if let Some(handle) = url_input_handle() {
             drop(handle.set_focus(true));
         }
+    });
+
+    use_context_provider(|| {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        spawn(async move {
+            while let Some(req) = rx.recv().await {
+                open_new_tab(req);
+            }
+        });
+        NewTabRequests(tx)
     });
 
     // Navigate back in the active tab's history when the (Android) hardware

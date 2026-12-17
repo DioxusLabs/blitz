@@ -121,7 +121,7 @@ async fn main() {
             paint_scene(
                 scene,
                 document.as_mut(),
-                scale,
+                1.0,
                 render_width,
                 render_height,
                 0,

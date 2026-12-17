@@ -13,6 +13,7 @@ mod application;
 mod convert_events;
 mod dnd;
 mod event;
+mod input;
 mod window;
 
 #[cfg(feature = "accessibility")]
@@ -22,6 +23,7 @@ mod devtools;
 
 pub use crate::application::BlitzApplication;
 pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
+pub use crate::input::ViewInputState;
 pub use crate::window::{View, WindowConfig};
 
 #[cfg(all(

@@ -1,5 +1,6 @@
 //! Types to represent UI and DOM events
 
+use std::range::Range;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -104,6 +105,8 @@ pub enum UiEventData {
     DragLeave(BlitzDragEvent),
     /// A drag has been dropped on the document
     Drop(BlitzDragEvent),
+    WindowFocus,
+    WindowBlur,
 }
 impl UiEventData {
     pub fn discriminant(&self) -> u8 {
@@ -219,6 +222,7 @@ pub enum DomEventKind {
     KeyPress,
     KeyDown,
     KeyUp,
+    BeforeInput,
     Input,
     Change,
     Ime,
@@ -246,8 +250,26 @@ pub enum DomEventKind {
     Submit,
 
     AppleStandardKeybinding,
+    Select,
+    WindowResize,
+    Copy,
+    Cut,
+    Paste,
+    Reset,
+    CompositionStart,
+    CompositionUpdate,
+    CompositionEnd,
+    SelectStart,
+    WindowFocus,
+    WindowBlur,
+    SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventKind {
+    /// Number of variants in [`DomEventKind`].
+    pub const COUNT: usize = Self::Error as usize + 1;
+
     pub fn discriminant(self) -> u8 {
         self as u8
     }
@@ -284,6 +306,7 @@ impl FromStr for DomEventKind {
             "scrollend" => Ok(Self::ScrollEnd),
             "wheel" => Ok(Self::Wheel),
             "resize" => Ok(Self::Resize),
+            "windowresize" => Ok(Self::WindowResize),
 
             "click" => Ok(Self::Click),
             "auxclick" => Ok(Self::AuxClick),
@@ -293,9 +316,21 @@ impl FromStr for DomEventKind {
             "keypress" => Ok(Self::KeyPress),
             "keydown" => Ok(Self::KeyDown),
             "keyup" => Ok(Self::KeyUp),
+            "beforeinput" => Ok(Self::BeforeInput),
+            "copy" => Ok(Self::Copy),
+            "cut" => Ok(Self::Cut),
+            "paste" => Ok(Self::Paste),
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
+            "select" => Ok(Self::Select),
+            "selectstart" => Ok(Self::SelectStart),
+            "windowfocus" => Ok(Self::WindowFocus),
+            "windowblur" => Ok(Self::WindowBlur),
+            "selectionchange" => Ok(Self::SelectionChange),
             "composition" => Ok(Self::Ime),
+            "compositionstart" => Ok(Self::CompositionStart),
+            "compositionupdate" => Ok(Self::CompositionUpdate),
+            "compositionend" => Ok(Self::CompositionEnd),
 
             "focus" => Ok(Self::Focus),
             "blur" => Ok(Self::Blur),
@@ -317,6 +352,9 @@ impl FromStr for DomEventKind {
             "transitioncancel" => Ok(Self::TransitionCancel),
 
             "submit" => Ok(Self::Submit),
+            "reset" => Ok(Self::Reset),
+            "load" => Ok(Self::Load),
+            "error" => Ok(Self::Error),
             _ => Err(()),
         }
     }
@@ -365,6 +403,7 @@ pub enum DomEventData {
     KeyPress(BlitzKeyEvent),
     KeyDown(BlitzKeyEvent),
     KeyUp(BlitzKeyEvent),
+    BeforeInput(BlitzBeforeInputEvent),
     Input(BlitzInputEvent),
     Change(BlitzInputEvent),
     Ime(BlitzImeEvent),
@@ -392,6 +431,21 @@ pub enum DomEventData {
     Submit(BlitzSubmitEvent),
 
     AppleStandardKeybinding(SmolStr),
+    Select(BlitzSelectEvent),
+    WindowResize(BlitzWindowResizeEvent),
+    Copy(BlitzClipboardEvent),
+    Cut(BlitzClipboardEvent),
+    Paste(BlitzClipboardEvent),
+    Reset(BlitzResetEvent),
+    CompositionStart(BlitzCompositionEvent),
+    CompositionUpdate(BlitzCompositionEvent),
+    CompositionEnd(BlitzCompositionEvent),
+    SelectStart,
+    WindowFocus,
+    WindowBlur,
+    SelectionChange,
+    Load,
+    Error,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -434,6 +488,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => "scrollend",
             Self::Wheel { .. } => "wheel",
             Self::Resize { .. } => "resize",
+            Self::WindowResize { .. } => "windowresize",
 
             Self::Click { .. } => "click",
             Self::AuxClick { .. } => "auxclick",
@@ -443,9 +498,21 @@ impl DomEventData {
             Self::KeyPress { .. } => "keypress",
             Self::KeyDown { .. } => "keydown",
             Self::KeyUp { .. } => "keyup",
+            Self::BeforeInput { .. } => "beforeinput",
+            Self::Copy { .. } => "copy",
+            Self::Cut { .. } => "cut",
+            Self::Paste { .. } => "paste",
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
+            Self::Select { .. } => "select",
+            Self::SelectStart => "selectstart",
+            Self::WindowFocus => "windowfocus",
+            Self::WindowBlur => "windowblur",
+            Self::SelectionChange => "selectionchange",
             Self::Ime { .. } => "composition",
+            Self::CompositionStart { .. } => "compositionstart",
+            Self::CompositionUpdate { .. } => "compositionupdate",
+            Self::CompositionEnd { .. } => "compositionend",
 
             Self::Focus { .. } => "focus",
             Self::Blur { .. } => "blur",
@@ -468,6 +535,9 @@ impl DomEventData {
             Self::TransitionCancel { .. } => "transitioncancel",
 
             Self::Submit { .. } => "submit",
+            Self::Reset { .. } => "reset",
+            Self::Load => "load",
+            Self::Error => "error",
 
             Self::AppleStandardKeybinding { .. } => "applekeybinding",
         }
@@ -503,6 +573,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => DomEventKind::ScrollEnd,
             Self::Wheel { .. } => DomEventKind::Wheel,
             Self::Resize { .. } => DomEventKind::Resize,
+            Self::WindowResize { .. } => DomEventKind::WindowResize,
 
             Self::Click { .. } => DomEventKind::Click,
             Self::AuxClick { .. } => DomEventKind::AuxClick,
@@ -512,9 +583,21 @@ impl DomEventData {
             Self::KeyPress { .. } => DomEventKind::KeyPress,
             Self::KeyDown { .. } => DomEventKind::KeyDown,
             Self::KeyUp { .. } => DomEventKind::KeyUp,
+            Self::BeforeInput { .. } => DomEventKind::BeforeInput,
+            Self::Copy { .. } => DomEventKind::Copy,
+            Self::Cut { .. } => DomEventKind::Cut,
+            Self::Paste { .. } => DomEventKind::Paste,
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
+            Self::Select { .. } => DomEventKind::Select,
+            Self::SelectStart => DomEventKind::SelectStart,
+            Self::WindowFocus => DomEventKind::WindowFocus,
+            Self::WindowBlur => DomEventKind::WindowBlur,
+            Self::SelectionChange => DomEventKind::SelectionChange,
             Self::Ime { .. } => DomEventKind::Ime,
+            Self::CompositionStart { .. } => DomEventKind::CompositionStart,
+            Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
+            Self::CompositionEnd { .. } => DomEventKind::CompositionEnd,
 
             Self::Focus { .. } => DomEventKind::Focus,
             Self::Blur { .. } => DomEventKind::Blur,
@@ -537,6 +620,9 @@ impl DomEventData {
             Self::TransitionCancel { .. } => DomEventKind::TransitionCancel,
 
             Self::Submit { .. } => DomEventKind::Submit,
+            Self::Reset { .. } => DomEventKind::Reset,
+            Self::Load => DomEventKind::Load,
+            Self::Error => DomEventKind::Error,
 
             Self::AppleStandardKeybinding { .. } => DomEventKind::AppleStandardKeybinding,
         }
@@ -572,6 +658,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -582,8 +669,15 @@ impl DomEventData {
             Self::KeyUp { .. } => true,
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
+            Self::BeforeInput(event) => !event.is_composing,
+            Self::CompositionStart { .. } => true,
+            Self::CompositionUpdate { .. } | Self::CompositionEnd { .. } => false,
+            Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => false,
             Self::Change { .. } => false,
+            Self::Select { .. } => false,
+            Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur | Self::SelectionChange => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -606,6 +700,8 @@ impl DomEventData {
             Self::TransitionCancel { .. } => false,
 
             Self::Submit { .. } => true,
+            Self::Reset { .. } => true,
+            Self::Load | Self::Error => false,
 
             Self::AppleStandardKeybinding { .. } => true,
         }
@@ -641,6 +737,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -651,8 +748,16 @@ impl DomEventData {
             Self::KeyUp { .. } => true,
             Self::KeyPress { .. } => true,
             Self::Ime { .. } => true,
+            Self::BeforeInput { .. } => true,
+            Self::CompositionStart { .. }
+            | Self::CompositionUpdate { .. }
+            | Self::CompositionEnd { .. } => true,
+            Self::Copy(_) | Self::Cut(_) | Self::Paste(_) => true,
             Self::Input { .. } => true,
             Self::Change { .. } => true,
+            Self::Select { .. } => true,
+            Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur | Self::SelectionChange => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -675,14 +780,52 @@ impl DomEventData {
             Self::TransitionCancel { .. } => true,
 
             Self::Submit { .. } => true,
+            Self::Reset { .. } => true,
+            Self::Load | Self::Error => false,
 
             Self::AppleStandardKeybinding { .. } => false,
         }
     }
 }
 
-/// The data transfer of a drag, shared by every event of that drag
+/// The shared store for drag-and-drop or clipboard data
 pub type BlitzDataTransferArc = Arc<AtomicRefCell<BlitzDataTransfer>>;
+
+#[derive(Clone, Debug)]
+pub struct BlitzClipboardEvent {
+    pub clipboard_data: BlitzDataTransferArc,
+}
+
+impl BlitzClipboardEvent {
+    /// An empty, writable data store for `copy` and `cut` handlers.
+    pub fn for_copy_or_cut() -> Self {
+        let mut clipboard_data = BlitzDataTransfer::new();
+        clipboard_data.set_mode(BlitzDragDataStoreMode::ReadWrite);
+        Self::new(clipboard_data)
+    }
+
+    /// A read-only data store containing the text being pasted.
+    pub fn for_paste(text: String) -> Self {
+        let mut clipboard_data = BlitzDataTransfer::new();
+        clipboard_data.set_data_unchecked("text/plain", text);
+        clipboard_data.set_mode(BlitzDragDataStoreMode::ReadOnly);
+        Self::new(clipboard_data)
+    }
+
+    fn new(clipboard_data: BlitzDataTransfer) -> Self {
+        Self {
+            clipboard_data: Arc::new(AtomicRefCell::new(clipboard_data)),
+        }
+    }
+
+    pub fn clipboard_data(&self) -> AtomicRef<'_, BlitzDataTransfer> {
+        self.clipboard_data.borrow()
+    }
+
+    pub fn clipboard_data_mut(&self) -> AtomicRefMut<'_, BlitzDataTransfer> {
+        self.clipboard_data.borrow_mut()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct BlitzDragEvent {
@@ -1087,6 +1230,13 @@ pub struct BlitzResizeEvent {
     pub content_box_height: f32,
 }
 
+/// The new inner viewport size in CSS pixels, including the effect of page zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlitzWindowResizeEvent {
+    pub width: f32,
+    pub height: f32,
+}
+
 // struct PointerInputState {
 //     id: BlitzPointerId,
 //     pointer_down_x: f32,
@@ -1261,15 +1411,89 @@ impl BlitzKeyEvent {
     }
 }
 
+/// The kind of edit about to be applied to a text input (the DOM `InputEvent.inputType` attribute).
+///
+/// See <https://w3c.github.io/input-events/#interface-InputEvent-Attributes>.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BlitzInputType {
+    InsertText,
+    InsertLineBreak,
+    InsertParagraph,
+    InsertFromPaste,
+    InsertCompositionText,
+    DeleteWordBackward,
+    DeleteWordForward,
+    DeleteSoftLineBackward,
+    DeleteSoftLineForward,
+    DeleteHardLineBackward,
+    DeleteHardLineForward,
+    DeleteByCut,
+    DeleteContentBackward,
+    DeleteContentForward,
+}
+
+impl BlitzInputType {
+    /// The canonical DOM `inputType` string for this edit kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InsertText => "insertText",
+            Self::InsertLineBreak => "insertLineBreak",
+            Self::InsertParagraph => "insertParagraph",
+            Self::InsertFromPaste => "insertFromPaste",
+            Self::InsertCompositionText => "insertCompositionText",
+            Self::DeleteWordBackward => "deleteWordBackward",
+            Self::DeleteWordForward => "deleteWordForward",
+            Self::DeleteSoftLineBackward => "deleteSoftLineBackward",
+            Self::DeleteSoftLineForward => "deleteSoftLineForward",
+            Self::DeleteHardLineBackward => "deleteHardLineBackward",
+            Self::DeleteHardLineForward => "deleteHardLineForward",
+            Self::DeleteByCut => "deleteByCut",
+            Self::DeleteContentBackward => "deleteContentBackward",
+            Self::DeleteContentForward => "deleteContentForward",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlitzBeforeInputEvent {
+    pub input_type: BlitzInputType,
+    pub data: Option<SmolStr>,
+    pub is_composing: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct BlitzInputEvent {
     pub value: String,
 }
 
 #[derive(Clone, Debug)]
+pub struct BlitzCompositionEvent {
+    pub data: SmolStr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlitzSelectEvent {
+    /// The selected range in UTF-8 bytes.
+    pub utf8_range: Range<usize>,
+    /// The selected range in UTF-16 code units.
+    pub utf16_range: Range<usize>,
+    pub direction: BlitzSelectionDirection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlitzSelectionDirection {
+    None,
+    Forward,
+    Backward,
+}
+
+#[derive(Clone, Debug)]
 pub struct BlitzSubmitEvent {
     pub submitter: Option<NodeId>,
 }
+
+#[derive(Clone, Debug)]
+pub struct BlitzResetEvent;
 
 #[derive(Clone, Debug)]
 pub struct BlitzFocusEvent;

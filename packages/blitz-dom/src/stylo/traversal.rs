@@ -39,9 +39,11 @@ impl crate::document::BaseDocument {
         style::thread_state::enter(ThreadState::LAYOUT);
 
         let guard = &self.guard;
+        let author = guard.read();
+        let ua_or_user = guard.read();
         let guards = StylesheetGuards {
-            author: &guard.read(),
-            ua_or_user: &guard.read(),
+            author: &author,
+            ua_or_user: &ua_or_user,
         };
 
         let root = BlitzNode(self.nodes[self.root_node_id].first_element_child().unwrap());
@@ -104,16 +106,23 @@ impl crate::document::BaseDocument {
             }
         }
         self.snapshots.clear();
+        drop(ua_or_user);
+        drop(author);
 
         for event in animation_driver.finish(self) {
-            self.pending_events.push(event);
+            self.queue_event(event);
         }
         let sets = self.animations.sets.read();
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
         drop(sets);
 
-        // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
-        self.stylist.rule_tree().maybe_gc();
+        // Garbage collect the rule tree if Stylo's free-count heuristic says it is worthwhile.
+        //
+        // SAFETY: `maybe_gc` must be called on the rule tree's root and only while no other
+        // thread is accessing the tree. `root()` returns the root node, the rule tree is owned
+        // by this document's `Stylist` (we hold `&mut self`), and `traverse_dom` has returned,
+        // so no style traversal threads still hold references into it.
+        unsafe { self.stylist.rule_tree().root().maybe_gc() };
 
         style::thread_state::exit(ThreadState::LAYOUT);
     }

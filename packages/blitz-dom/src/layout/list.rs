@@ -101,12 +101,13 @@ fn node_list_item_child(
                 CaseTransform::NONE,
                 String::new(),
             );
+            let marker_id = child_id.as_u64();
             match &marker {
                 Marker::Char(char) => {
                     let mut buf = [0u8; 4];
-                    builder.push_generated_text(child_id, char.encode_utf8(&mut buf));
+                    builder.push_generated_text(marker_id, char.encode_utf8(&mut buf));
                 }
-                Marker::String(str) => builder.push_generated_text(child_id, str),
+                Marker::String(str) => builder.push_generated_text(marker_id, str),
             };
 
             let mut layout = parley::Layout::new();

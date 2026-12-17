@@ -1,11 +1,11 @@
 [package]
 name = "parley_web"
-description = "CSS text-transform and white space collapsing for Parley, with a map between source and layout text offsets"
+description = "CSS text-transform, white space collapsing and form control text editing for Parley, with a map between source and layout text offsets"
 documentation = "https://docs.rs/parley_web"
 readme = "README.md"
 keywords = ["parley", "css", "text", "layout", "typography"]
 categories = ["gui", "text-processing", "internationalization"]
-version = "0.1.0"
+version = "0.2.0"
 license.workspace = true
 repository.workspace = true
 edition.workspace = true

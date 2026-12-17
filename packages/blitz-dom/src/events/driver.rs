@@ -1,7 +1,8 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation, BlitzPointerEvent, DomEvent,
-    DomEventData, EventDispatchSource, EventState, Point, PointerCoords, UiEvent, UiEventData,
+    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
+    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
+    PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
 use blitz_traits::time::Timestamp;
@@ -47,7 +48,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let mut doc = self.doc.inner_mut();
 
         let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_pointer_hover_to(event.id, event.page_x(), event.page_y());
+        let changed = doc.set_pointer_hover_to(event.id, event.client_x(), event.client_y());
         let hover_node_id = doc.hover_node_id;
 
         drop(doc);
@@ -172,7 +173,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             .drag_target_node_id
             .filter(|id| doc.get_node(*id).is_some());
         let target = doc
-            .hit(event.page_x(), event.page_y())
+            .hit(event.client_x(), event.client_y())
             .and_then(|hit| doc.nearest_non_anonymous_ancestor(hit.node_id))
             .or_else(|| doc.try_root_element().map(|el| el.id));
         doc.drag_target_node_id = target;
@@ -222,6 +223,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     }
 
     fn dispatch_ui_event(&mut self, event: UiEventData, timestamp: Timestamp) {
+        if matches!(event, UiEventData::WindowFocus | UiEventData::WindowBlur) {
+            self.doc
+                .inner_mut()
+                .set_window_focused(matches!(event, UiEventData::WindowFocus), timestamp);
+            self.flush_pending_events();
+            return;
+        }
+
         let doc = self.doc.inner();
 
         // A non-hovering pointer (finger) ends hover once it is lifted or cancelled
@@ -247,6 +256,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                if let Some(target) = hover_node_id
+                    && doc.focus_node_id == Some(target)
+                {
+                    doc.finish_pending_composition(target, timestamp);
+                }
             }
             UiEventData::PointerUp(event) => {
                 hover_node_id = self.handle_pointer_move(event, timestamp);
@@ -336,6 +350,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::DragOver(_) => drag_target,
             UiEventData::DragLeave(_) => drag_target,
             UiEventData::Drop(_) => drag_target,
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
         // Fall back to the root element. A document without a root element (e.g. an
         // empty iframe sub-document) has no event target, so there is nothing to do.
@@ -361,13 +376,19 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             ),
             // Out/leave events were dispatched by `handle_pointer_leave`
             UiEventData::PointerLeave(_) => {}
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
-            UiEventData::KeyUp(data) => {
+            UiEventData::KeyUp(mut data) => {
+                data.is_composing |= self.doc.inner().is_composing_node(target);
                 self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
             }
-            UiEventData::KeyDown(data) => {
+            UiEventData::KeyDown(mut data) => {
+                let mut doc = self.doc.inner_mut();
+                doc.finish_pending_composition(target, timestamp);
+                data.is_composing |= doc.is_composing_node(target);
+                drop(doc);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {
@@ -379,13 +400,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 if let Some(sub_doc) = doc.subdoc_mut(target) {
                     sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
                 } else {
-                    super::ime::handle_ime_event(
-                        &mut doc,
-                        blitz_traits::events::BlitzImeEvent::Commit(text),
+                    let target = focussed_node_id
+                        .or_else(|| doc.find_body_node().map(|body| body.id))
+                        .unwrap_or(target);
+                    drop(doc);
+                    self.dispatch_input_event(
+                        target,
+                        DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
                         timestamp,
                     );
-                    drop(doc);
-                    self.flush_pending_events();
                 }
             }
             UiEventData::AppleStandardKeybinding(data) => {
@@ -546,9 +569,18 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         // programmatic scroll) fire scrollend after their final scroll event
         self.doc.inner_mut().queue_scrollend_events();
 
-        for _ in 0..MAX_EVENTS_PER_FLUSH {
-            let Some(event) = self.doc.inner_mut().pop_pending_event() else {
-                return;
+        // Observe an empty queue even when the last event used the entire budget.
+        for dispatched in 0..=MAX_EVENTS_PER_FLUSH {
+            if dispatched == MAX_EVENTS_PER_FLUSH && self.doc.inner().has_pending_events() {
+                break;
+            }
+            let event = {
+                let mut doc = self.doc.inner_mut();
+                let Some(event) = doc.pop_pending_event() else {
+                    doc.on_event_queue_drained();
+                    return;
+                };
+                event
             };
             match event.source {
                 EventDispatchSource::Input => self.dispatch_input_pointer_event(event),

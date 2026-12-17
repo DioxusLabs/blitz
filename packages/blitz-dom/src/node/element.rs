@@ -30,9 +30,10 @@ use super::stylo_data::StyloData;
 #[cfg(feature = "svg")]
 use super::svg::SvgImageData;
 use super::{Attribute, Attributes};
-use crate::Document;
 use crate::layout::table::TableContext;
+use crate::mutator::is_data_url;
 use crate::node::{TextBrush, TextInputData, TextLayout};
+use crate::{Document, ExpandedName, nsname};
 
 #[cfg(feature = "custom-widget")]
 use super::custom_widget::CustomWidgetData;
@@ -423,12 +424,12 @@ impl ElementData {
     pub fn new(name: QualName, attrs: Vec<Attribute>) -> Self {
         let id_attr_atom = attrs
             .iter()
-            .find(|attr| attr.name.ns == markup5ever::ns!() && &attr.name.local == "id")
+            .find(|attr| attr.name.expanded() == nsname!("id"))
             .map(|attr| attr.value.as_ref())
             .map(|value: &str| Atom::from(value));
         let classes = attrs
             .iter()
-            .find(|attr| attr.name.ns == markup5ever::ns!() && &attr.name.local == "class")
+            .find(|attr| attr.name.expanded() == nsname!("class"))
             .map(|attr| parse_classes(&attr.value))
             .unwrap_or_default();
 
@@ -515,22 +516,20 @@ impl ElementData {
     /// The `href` of an SVG element such as `<image>` or `<use>`. As in SVG 2,
     /// an unprefixed `href` takes precedence over `xlink:href`.
     pub fn svg_href(&self) -> Option<&str> {
-        let href = |namespace| {
+        let href = |name: ExpandedName<'_>| {
             self.attrs
                 .iter()
-                .find(|attr| attr.name.local == local_name!("href") && attr.name.ns == namespace)
+                .find(|attr| attr.name.expanded() == name)
                 .map(|attr| &*attr.value)
         };
-        href(ns!()).or_else(|| href(ns!(xlink)))
+        href(nsname!("href")).or_else(|| href(nsname!(xlink:"href")))
     }
 
     pub(crate) fn flush_required_state(&mut self) {
-        if self.name.ns != ns!(html)
-            || !matches!(
-                self.name.local,
-                local_name!("input") | local_name!("select") | local_name!("textarea")
-            )
-        {
+        if !matches!(
+            self.name.expanded(),
+            nsname!(html:"input") | nsname!(html:"select") | nsname!(html:"textarea")
+        ) {
             return;
         }
 
@@ -666,6 +665,22 @@ impl ElementData {
 
     pub(crate) fn is_inline_box(&self) -> bool {
         crate::layout::replaced::is_inline_box_element(&self.name.local) || self.object_has_image()
+    }
+
+    pub fn is_html_img(&self) -> bool {
+        self.name.expanded() == nsname!(html:"img")
+    }
+
+    pub(crate) fn image_source_attr(&self) -> Option<&str> {
+        if self.is_image_embed() {
+            self.embedded_image_source()
+        } else if self.name.ns == ns!(svg) {
+            // usvg resolves `data:` URLs and `#fragment` references itself
+            self.svg_href()
+                .filter(|href| !href.starts_with('#') && !is_data_url(href))
+        } else {
+            self.attr(local_name!("src"))
+        }
     }
 
     pub fn image_data(&self) -> Option<&ImageData> {
@@ -830,9 +845,10 @@ impl ElementData {
     }
 
     pub fn flush_style_attribute(&mut self, guard: &SharedRwLock, url_extra_data: &UrlExtraData) {
-        let style = self.attrs.iter().find(|attr| {
-            attr.name.ns == markup5ever::ns!() && attr.name.local == local_name!("style")
-        });
+        let style = self
+            .attrs
+            .iter()
+            .find(|attr| attr.name.expanded() == nsname!("style"));
         self.style_attribute = style.map(|attr| {
             ServoArc::new(guard.wrap(parse_style_attribute(
                 &attr.value,
@@ -968,22 +984,33 @@ impl ElementData {
 
     pub(crate) fn is_button_input(&self) -> bool {
         self.name.local == local_name!("input")
-            && matches!(
-                self.attr(local_name!("type")),
-                Some("button" | "submit" | "reset")
-            )
+            && (matches!(self.attr(local_name!("type")), Some("button" | "submit"))
+                || self.is_reset_button())
     }
 
     pub fn is_submit_button(&self) -> bool {
-        if self.name.local != local_name!("button") {
-            return false;
+        match self.name.local {
+            local_name!("button") => match self.attr(local_name!("type")) {
+                Some(ty) => ty == "submit",
+                None => {
+                    !self.has_attr(LocalName::from("command"))
+                        && !self.has_attr(LocalName::from("commandfor"))
+                }
+            },
+            local_name!("input") => self.attr(local_name!("type")).is_some_and(|ty| {
+                ty.eq_ignore_ascii_case("submit") || ty.eq_ignore_ascii_case("image")
+            }),
+            _ => false,
         }
-        let type_attr = self.attr(local_name!("type"));
-        let is_submit = type_attr == Some("submit");
-        let is_auto_submit = type_attr.is_none()
-            && self.attr(LocalName::from("command")).is_none()
-            && self.attr(LocalName::from("commandfor")).is_none();
-        is_submit || is_auto_submit
+    }
+
+    pub fn is_reset_button(&self) -> bool {
+        matches!(
+            self.name.local,
+            local_name!("button") | local_name!("input")
+        ) && self
+            .attr(local_name!("type"))
+            .is_some_and(|ty| ty.eq_ignore_ascii_case("reset"))
     }
 }
 
@@ -1076,7 +1103,7 @@ pub struct ListItemLayout {
     pub position: ListItemLayoutPosition,
     /// Offset (in physical CSS px) of the unrounded content box origin from the rounded one in
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
-    /// position while box edges stay snapped. Set by the `writing-mode` layout pass; zero otherwise.
+    /// position while box edges stay snapped. Set by the layout rounding pass.
     pub content_box_subpixel_offset: taffy::Point<f32>,
 }
 

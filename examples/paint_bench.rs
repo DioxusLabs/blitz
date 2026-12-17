@@ -147,7 +147,7 @@ async fn main() {
                     paint_scene(
                         &mut painter,
                         document.as_mut(),
-                        scale,
+                        1.0,
                         render_width,
                         render_height,
                         0,
@@ -191,7 +191,7 @@ async fn main() {
                         paint_scene(
                             painter,
                             document.as_mut(),
-                            scale,
+                            1.0,
                             render_width,
                             render_height,
                             0,
@@ -271,7 +271,7 @@ async fn main() {
                 paint_scene(
                     &mut painter,
                     document.as_mut(),
-                    scale,
+                    1.0,
                     render_width,
                     render_height,
                     0,

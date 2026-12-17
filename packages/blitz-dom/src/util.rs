@@ -300,3 +300,31 @@ macro_rules! qual_name {
         }
     };
 }
+
+/// Creates an [`ExpandedName`](crate::ExpandedName) for use in expressions or patterns.
+///
+/// Use `nsname!(html:"img")` or `nsname!(svg:"a")` to specify a namespace,
+/// and `nsname!("src")` for the empty namespace.
+#[macro_export]
+macro_rules! nsname {
+    ($ns:ident : $local:tt) => {
+        $crate::ExpandedName {
+            ns: &$crate::ns!($ns),
+            local: &$crate::local_name!($local),
+        }
+    };
+    ($local:tt) => {
+        $crate::ExpandedName {
+            ns: &$crate::ns!(),
+            local: &$crate::local_name!($local),
+        }
+    };
+}
+
+/// Whether the referenced local name is one of the listed names.
+#[macro_export]
+macro_rules! matches_tag {
+    ($tag:expr, $($name:tt)|+) => {
+        ::core::matches!(*$tag, $($crate::local_name!($name))|+)
+    };
+}

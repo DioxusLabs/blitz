@@ -7,12 +7,17 @@
 use icu_casemap::options::{LeadingAdjustment, TitlecaseOptions, TrailingCase};
 #[cfg(feature = "text-transform-icu")]
 use icu_casemap::{CaseMapper, CaseMapperBorrowed, TitlecaseMapper, TitlecaseMapperBorrowed};
-use icu_locale_core::LanguageIdentifier;
+use icu_locale_core::{LanguageIdentifier, Locale};
+#[cfg(feature = "text-transform-icu")]
+use icu_properties::CodePointSetData;
+#[cfg(feature = "text-transform-icu")]
+use icu_properties::props::{CanonicalCombiningClass, SoftDotted};
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use icu_properties::{CodePointMapData, CodePointMapDataBorrowed};
 use icu_segmenter::{WordSegmenter, WordSegmenterBorrowed, options::WordBreakInvariantOptions};
 use parley::WhiteSpaceCollapse;
 use std::fmt;
+use std::range::Range;
 #[cfg(feature = "text-transform-icu")]
 use writeable::Writeable;
 
@@ -108,8 +113,8 @@ impl CaseTransform {
         }
         let lang = match text_transform.case {
             TextCase::None | TextCase::MathAuto => LanguageIdentifier::UNKNOWN,
-            _ => LanguageIdentifier::try_from_str(lang)
-                .map(casing_language)
+            _ => Locale::try_from_str(lang)
+                .map(|locale| casing_language(locale.id))
                 .unwrap_or(LanguageIdentifier::UNKNOWN),
         };
         Self {
@@ -475,6 +480,7 @@ impl<'a> OutputSink<'a> {
         } else {
             let mut out = cased.as_str();
             let mut start = 0;
+            let mut deleted_marks = Vec::new();
             'chunks: while start < text.len() {
                 let end = start + chunk_len(&text[start..]);
                 let chunk = &text[start..end];
@@ -488,13 +494,26 @@ impl<'a> OutputSink<'a> {
                     case(chunk, lang, &mut count);
                     count.0
                 };
-                // The character gets what its marks don't. A mark gets one character while any
-                // remain, so marks the mapping drops (Greek accents in uppercase) come last.
+                // The character gets what its marks don't.
                 let mut marks = mapped.saturating_sub(1).min(len - 1);
                 let own = mapped - marks;
-                for (index, c) in chunk.chars().enumerate() {
-                    let count = if index == 0 {
+                deleted_marks.clear();
+                let exact_marks = marks > 0
+                    && mapped < len
+                    && char_prefix_len(out, own)
+                        .zip(char_prefix_len(out, mapped))
+                        .is_some_and(|(first, end)| {
+                            match_retained_marks(chunk, &out[first..end], &mut deleted_marks)
+                        });
+                for (byte, c) in chunk.char_indices() {
+                    let count = if byte == 0 {
                         own
+                    } else if exact_marks {
+                        usize::from(
+                            deleted_marks
+                                .pop_if(|&mut deleted| deleted == byte)
+                                .is_none(),
+                        )
                     } else {
                         let count = marks.min(1);
                         marks -= count;
@@ -532,7 +551,10 @@ impl<'a> OutputSink<'a> {
         self.source_len = source.end;
         let text = start..self.len();
         if !(single && source.len() == text.len()) {
-            self.changes.push(TextChange { source, text });
+            self.changes.push(TextChange {
+                source: Range::from(source),
+                text: Range::from(text),
+            });
         }
     }
 
@@ -592,6 +614,20 @@ fn chunk_len(text: &str) -> usize {
             c.is_ascii() || !GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c))
         })
         .map_or(text.len(), |(index, _)| index)
+}
+
+/// Finds deleted marks if the retained marks form an unchanged subsequence. Match from the
+/// end since a dot-above deletion in Lithuanian or Turkic can only remove the first dot.
+fn match_retained_marks(chunk: &str, mapped_marks: &str, deleted_marks: &mut Vec<usize>) -> bool {
+    let mut input = chunk.char_indices();
+    input.next();
+    let mut retained = mapped_marks.chars().rev().peekable();
+    for (offset, mark) in input.rev() {
+        if retained.next_if_eq(&mark).is_none() {
+            deleted_marks.push(offset);
+        }
+    }
+    retained.next().is_none()
 }
 
 /// The length of the first `count` characters of `text`, if it has that many.
@@ -664,9 +700,37 @@ fn titlecase_segment(text: &str, lang: &LanguageIdentifier, output: &mut dyn fmt
     let mut options = TitlecaseOptions::default();
     options.leading_adjustment = Some(LeadingAdjustment::None);
     options.trailing_case = Some(TrailingCase::Unchanged);
-    let _ = TITLECASE_MAPPER
-        .titlecase_segment(text, lang, options)
-        .write_to(output);
+    if let Some(dot) = lithuanian_titlecase_dot(text, lang) {
+        let _ = TITLECASE_MAPPER
+            .titlecase_segment(&text[..dot], lang, options)
+            .write_to(output);
+        let _ = output.write_str(&text[dot + '\u{307}'.len_utf8()..]);
+    } else {
+        let _ = TITLECASE_MAPPER
+            .titlecase_segment(text, lang, options)
+            .write_to(output);
+    }
+}
+
+#[cfg(feature = "text-transform-icu")]
+fn lithuanian_titlecase_dot(text: &str, lang: &LanguageIdentifier) -> Option<usize> {
+    if lang.language.as_str() != "lt" {
+        return None;
+    }
+    let mut chars = text.char_indices();
+    let (_, base) = chars.next()?;
+    if !CodePointSetData::new::<SoftDotted>().contains(base) {
+        return None;
+    }
+    // After_Soft_Dotted ends at the first character with combining class 0 or 230.
+    let classes = CodePointMapData::<CanonicalCombiningClass>::new();
+    let (offset, mark) = chars.find(|&(_, c)| {
+        matches!(
+            classes.get(c),
+            CanonicalCombiningClass::NotReordered | CanonicalCombiningClass::Above
+        )
+    })?;
+    (mark == '\u{307}').then_some(offset)
 }
 
 #[cfg(not(feature = "text-transform-icu"))]
@@ -900,6 +964,21 @@ mod tests {
     #[cfg(feature = "text-transform-icu")]
     fn capitalize_language_sensitive() {
         assert_eq!(transform(CAPITALIZE, "nl", &["ijsland"]), ["IJsland"]);
+    }
+
+    #[test]
+    #[cfg(feature = "text-transform-icu")]
+    fn capitalize_lithuanian_soft_dotted_letters() {
+        assert_eq!(
+            transform(
+                CAPITALIZE,
+                "lt",
+                &[
+                    "i\u{307} i\u{307}\u{301}aBC j\u{323}\u{307}\u{301} į\u{307}\u{301} i\u{301}\u{307} x\u{307}"
+                ],
+            ),
+            ["I I\u{301}aBC J\u{323}\u{301} Į\u{301} I\u{301}\u{307} X\u{307}"]
+        );
     }
 
     #[test]
@@ -1163,5 +1242,16 @@ mod tests {
         assert_eq!(transform(LOWERCASE, "tr", &["I"]), ["ı"]);
         assert_eq!(transform(LOWERCASE, "tr-Latn", &["I"]), ["ı"]);
         assert_eq!(transform(LOWERCASE, "tr-Cyrl", &["I"]), ["i"]);
+    }
+
+    #[test]
+    fn parses_casing_language_with_locale_extensions() {
+        let language =
+            |lang| CaseTransform::new(UPPERCASE, WhiteSpaceCollapse::Collapse, lang).lang;
+        assert_eq!(language("lt-u-nu-latn"), language("lt"));
+        assert_eq!(language("lt").language.as_str(), "lt");
+        assert_eq!(language("lt-Cyrl-u-nu-latn"), LanguageIdentifier::UNKNOWN);
+        assert_eq!(language("lt-u"), LanguageIdentifier::UNKNOWN);
+        assert_eq!(language(""), LanguageIdentifier::UNKNOWN);
     }
 }
