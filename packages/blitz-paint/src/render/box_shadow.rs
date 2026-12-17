@@ -3,7 +3,8 @@ use super::background::get_cyclic;
 use crate::color::{Color, ToColorColor as _};
 use anyrender::{BoxShadowKind, NonUniformRoundedRect, PaintScene};
 use blitz_dom::CopyStyleGetters;
-use kurbo::Vec2;
+use kurbo::{Affine, Vec2};
+use style::color::AbsoluteColor;
 use style::properties::generated::longhands::background_clip::single_value::computed_value::T as StyloBackgroundClip;
 use style::values::computed::BoxShadow;
 
@@ -67,31 +68,68 @@ impl ElementCx<'_, '_> {
         box_shape: &NonUniformRoundedRect,
         kind: BoxShadowKind,
     ) {
-        let shadow_color = shadow
+        if let Some(shadow) =
+            ResolvedBoxShadow::resolve(shadow, &self.style.clone_color(), self.scale)
+        {
+            shadow.draw(scene, self.transform, box_shape, kind);
+        }
+    }
+}
+
+pub(crate) struct ResolvedBoxShadow {
+    color: Color,
+    offset: Vec2,
+    spread: f64,
+    std_dev: f64,
+    pub(crate) inset: bool,
+}
+
+impl ResolvedBoxShadow {
+    pub(crate) fn resolve(
+        shadow: &BoxShadow,
+        current_color: &AbsoluteColor,
+        scale: f64,
+    ) -> Option<Self> {
+        let color = shadow
             .base
             .color
-            .resolve_to_absolute(&self.style.clone_color())
+            .resolve_to_absolute(current_color)
             .as_srgb_color();
-        if shadow_color.components[3] == 0.0 {
-            return;
-        }
-        let shadow_color: Color = shadow_color;
-
-        let offset = Vec2::new(
-            shadow.base.horizontal.px() as f64,
-            shadow.base.vertical.px() as f64,
-        ) * self.scale;
-        let spread = shadow.spread.px() as f64 * self.scale;
         // The standard deviation of a CSS shadow's blur is half of its blur radius
-        let std_dev = shadow.base.blur.px() as f64 * self.scale / 2.0;
+        (color.components[3] != 0.0).then(|| Self {
+            color,
+            offset: Vec2::new(
+                shadow.base.horizontal.px() as f64,
+                shadow.base.vertical.px() as f64,
+            ) * scale,
+            spread: shadow.spread.px() as f64 * scale,
+            std_dev: shadow.base.blur.px() as f64 * scale / 2.0,
+            inset: shadow.inset,
+        })
+    }
 
+    pub(crate) fn outset_reach(&self) -> Vec2 {
+        let spread_and_blur = self.spread.max(0.0) + 3.0 * self.std_dev;
+        Vec2::new(
+            self.offset.x.abs() + spread_and_blur,
+            self.offset.y.abs() + spread_and_blur,
+        )
+    }
+
+    pub(crate) fn draw(
+        &self,
+        scene: &mut impl PaintScene,
+        transform: Affine,
+        box_shape: &NonUniformRoundedRect,
+        kind: BoxShadowKind,
+    ) {
         scene.draw_box_shadow(
-            self.transform,
+            transform,
             box_shape,
-            offset,
-            spread,
-            std_dev,
-            shadow_color,
+            self.offset,
+            self.spread,
+            self.std_dev,
+            self.color,
             kind,
         );
     }
