@@ -2003,11 +2003,12 @@ impl BaseDocument {
             viewport.window_size.0 as f32 / scale,
             viewport.window_size.1 as f32 / scale,
         );
-        if x < 0.0 || y < 0.0 || x > viewport_width || y > viewport_height {
+        if !(0.0..=viewport_width).contains(&x) || !(0.0..=viewport_height).contains(&y) {
             return None;
         }
 
-        let Some(hit) = self.hit(x, y) else {
+        let scroll = self.viewport_scroll();
+        let Some(hit) = self.hit(x + scroll.x as f32, y + scroll.y as f32) else {
             // The point is within the viewport but over no box: the root element
             // (which covers the viewport in an HTML document) is the hit target
             return self.try_root_element().map(|root| root.id);
