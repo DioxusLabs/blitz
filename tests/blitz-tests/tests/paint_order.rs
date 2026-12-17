@@ -93,3 +93,17 @@ fn abspos_hoisted_from_inline_block_in_span_paints_in_tree_order() {
         "later positioned inline-block must paint above the earlier hoisted abspos"
     );
 }
+
+#[test]
+fn inset_outline_paints_above_background_and_content() {
+    let px = center_pixel(
+        r#"<html><body style="margin:0">
+            <div style="position:relative; z-index:0; margin:5px 0 0 45px;
+                        width:50px; height:90px; background:blue;
+                        outline:10px dotted red; outline-offset:-10px;">
+                <div style="position:absolute; z-index:1; inset:0; background:green;"></div>
+            </div>
+        </body></html>"#,
+    );
+    assert_eq!(px, [255, 0, 0]);
+}
