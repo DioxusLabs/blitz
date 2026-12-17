@@ -28,10 +28,10 @@ fn adjust_coords_for_subdocument(
     offset: Point<f32>,
     viewport_scroll: Point<f64>,
 ) {
-    coords.page_x -= offset.x - viewport_scroll.x as f32;
-    coords.page_y -= offset.y - viewport_scroll.y as f32;
-    coords.client_x -= offset.x;
-    coords.client_y -= offset.y;
+    coords.client_x = coords.page_x - offset.x;
+    coords.client_y = coords.page_y - offset.y;
+    coords.page_x = coords.client_x + viewport_scroll.x as f32;
+    coords.page_y = coords.client_y + viewport_scroll.y as f32;
 }
 
 fn map_dom_event_to_ui_event(
