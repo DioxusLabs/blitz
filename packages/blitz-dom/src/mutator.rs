@@ -1485,13 +1485,22 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         };
         let is_html_img = element.is_html_img();
-        let Some(src) = element
-            .image_source_attr()
+        let raw_src = element.image_source_attr();
+        let has_src = raw_src.is_some();
+        let Some(src) = raw_src
             .filter(|src| !src.is_empty())
             .and_then(|src| self.doc.resolve_url(src))
         else {
             if is_html_img {
                 self.doc.nodes[target_id].clear_image_data();
+                if has_src {
+                    let timestamp = self.doc.frame_time();
+                    self.doc.queue_ua_event(
+                        target_id,
+                        blitz_traits::events::DomEventData::Error,
+                        timestamp,
+                    );
+                }
             }
             return;
         };
@@ -1505,6 +1514,14 @@ impl<'doc> DocumentMutator<'doc> {
                 SpecialElementData::Image(Box::new(cached_image.clone()));
             node.clear_layout_cache();
             node.insert_damage(ALL_DAMAGE);
+            if is_html_img {
+                let timestamp = self.doc.frame_time();
+                self.doc.queue_ua_event(
+                    target_id,
+                    blitz_traits::events::DomEventData::Load,
+                    timestamp,
+                );
+            }
             return;
         }
 
