@@ -1903,9 +1903,7 @@ impl BaseDocument {
                     if !self.node_matches_image_url(node_id, request_url) {
                         continue;
                     }
-                    let Some(node) = self.get_node_mut(node_id) else {
-                        continue;
-                    };
+                    let node = &mut self.nodes[node_id];
                     let element = node.element_data_mut().unwrap();
                     #[cfg(feature = "custom-widget")]
                     if element.custom_widget_data().is_some() {
@@ -1944,23 +1942,9 @@ impl BaseDocument {
     /// Clear stale image data for elements whose fetch or decode failed.
     fn handle_failed_image(&mut self, request_url: &str, waiting_nodes: Vec<(NodeId, ImageType)>) {
         for (node_id, image_type) in waiting_nodes {
-            if image_type != ImageType::Image {
-                continue;
+            if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
+                self.nodes[node_id].clear_image_data();
             }
-            if !self.node_matches_image_url(node_id, request_url) {
-                continue;
-            }
-            let Some(node) = self.get_node_mut(node_id) else {
-                continue;
-            };
-            #[cfg(feature = "custom-widget")]
-            if node
-                .element_data()
-                .is_some_and(|el| el.custom_widget_data().is_some())
-            {
-                continue;
-            }
-            node.clear_image_data();
         }
     }
 
