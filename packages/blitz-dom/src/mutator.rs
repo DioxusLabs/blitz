@@ -1286,7 +1286,10 @@ impl<'doc> DocumentMutator<'doc> {
                 }
                 _ if has_custom_widget => {}
                 "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
-                _ if element.is_html_img() || element.is_svg_image() => {
+                "img" if element.is_html_img() => {
+                    self.eager_op_queue.push(SpecialOp::LoadImage(node_id));
+                }
+                "image" | "feImage" if element.is_svg_image() => {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id));
                 }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),
@@ -1501,14 +1504,18 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         }
         let is_html_image = element.is_html_img();
-        let raw_src = element.image_source_attr();
-        let has_src = raw_src.is_some();
-        let Some(src) = raw_src
-            .filter(|src| !src.is_empty())
-            .and_then(|src| self.doc.resolve_url(src))
-        else {
+        let Some(raw_src) = element.image_source_attr() else {
             self.doc.nodes[target_id].clear_image_data();
-            if is_html_image && has_src {
+            return;
+        };
+        let resolved_src = if raw_src.is_empty() {
+            None
+        } else {
+            self.doc.resolve_url(raw_src)
+        };
+        let Some(src) = resolved_src else {
+            self.doc.nodes[target_id].clear_image_data();
+            if is_html_image {
                 self.doc
                     .queue_ua_event(target_id, DomEventData::Error, self.doc.frame_time());
             }
