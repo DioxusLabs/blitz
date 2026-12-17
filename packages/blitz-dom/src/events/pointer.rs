@@ -220,8 +220,7 @@ pub(crate) fn handle_pointermove(
     event: &BlitzPointerEvent,
     timestamp: Timestamp,
 ) -> bool {
-    let x = event.page_x();
-    let y = event.page_y();
+    let (x, y) = (event.client_x(), event.client_y());
     let buttons = event.buttons;
 
     let mut changed = doc.set_pointer_hover_to(event.id, x, y);
@@ -232,8 +231,8 @@ pub(crate) fn handle_pointermove(
         && doc.drag_mode == DragMode::None
         && doc.pointer_capture_target(event.id).is_none()
     {
-        let dx = x - doc.mousedown_position.x;
-        let dy = y - doc.mousedown_position.y;
+        let dx = event.page_x() - doc.mousedown_position.x;
+        let dy = event.page_y() - doc.mousedown_position.y;
         if dx.abs() > 2.0 || dy.abs() > 2.0 {
             match event.id.kind() {
                 PointerKind::Mouse | PointerKind::Pen => {
@@ -285,8 +284,8 @@ pub(crate) fn handle_pointermove(
     if let DragMode::ScrollbarDrag(state) = &mut doc.drag_mode {
         let ScrollbarRef { node_id, axis } = state.scrollbar;
         let pos = match axis {
-            AbsoluteAxis::Horizontal => x,
-            AbsoluteAxis::Vertical => y,
+            AbsoluteAxis::Horizontal => event.page_x(),
+            AbsoluteAxis::Vertical => event.page_y(),
         };
         let delta_px = (pos - state.last_pos) as f64;
         state.last_pos = pos;
@@ -421,7 +420,7 @@ pub(crate) fn handle_pointerdown(
     event: &BlitzPointerEvent,
     timestamp: Timestamp,
 ) {
-    let (x, y) = (event.page_x(), event.page_y());
+    let (x, y) = (event.client_x(), event.client_y());
     let (button, mods) = (event.button, event.mods);
 
     // A finger only moves focus once it is lifted without panning (see `handle_pointerup`)
@@ -446,8 +445,8 @@ pub(crate) fn handle_pointerdown(
             doc.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
                 scrollbar,
                 last_pos: match scrollbar.axis {
-                    AbsoluteAxis::Horizontal => x,
-                    AbsoluteAxis::Vertical => y,
+                    AbsoluteAxis::Horizontal => event.page_x(),
+                    AbsoluteAxis::Vertical => event.page_y(),
                 },
             });
             doc.shell_provider.request_redraw();

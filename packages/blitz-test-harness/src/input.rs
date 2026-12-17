@@ -98,7 +98,19 @@ pub fn key_event(key: Key, state: KeyState, modifiers: Modifiers) -> BlitzKeyEve
 }
 
 impl<D: Document> Harness<D> {
-    fn dispatch_data(&mut self, data: UiEventData) {
+    fn dispatch_data(&mut self, mut data: UiEventData) {
+        let coords = match &mut data {
+            UiEventData::PointerDown(event)
+            | UiEventData::PointerMove(event)
+            | UiEventData::PointerUp(event) => Some(&mut event.coords),
+            UiEventData::Wheel(event) => Some(&mut event.coords),
+            _ => None,
+        };
+        if let Some(coords) = coords {
+            let scroll = self.base().viewport_scroll();
+            coords.client_x = coords.page_x - scroll.x as f32;
+            coords.client_y = coords.page_y - scroll.y as f32;
+        }
         let timestamp = self.timestamp();
         self.dispatch(UiEvent::new(data, timestamp));
     }

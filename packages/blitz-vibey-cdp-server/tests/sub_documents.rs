@@ -151,6 +151,15 @@ fn sub_document_helpers() {
     // Points outside the host element (e.g. over a browser toolbar) are not
     // in the sub-document
     assert!(find_picking_document(&parent, 10.0, 10.0).is_none());
+
+    parent.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 80.0 });
+    with_document_in(&mut parent, sub_id, &mut |doc| {
+        doc.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 50.0 });
+    });
+    assert_eq!(
+        find_picking_document(&parent, 60.0, 30.0),
+        Some((sub_id, 10.0, 10.0))
+    );
 }
 
 /// A sub-document is enumerated as its own target and a session attached to

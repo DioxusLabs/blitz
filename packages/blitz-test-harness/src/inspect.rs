@@ -92,7 +92,7 @@ impl<D: Document> Harness<D> {
             .map(|a| a.value.clone())
     }
 
-    /// Hit-test page coordinates `(x, y)`
+    /// Hit-test viewport-relative coordinates `(x, y)` in CSS pixels
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
         self.base().hit(x, y)
     }

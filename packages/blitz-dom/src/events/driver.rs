@@ -48,7 +48,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let mut doc = self.doc.inner_mut();
 
         let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_pointer_hover_to(event.id, event.page_x(), event.page_y());
+        let changed = doc.set_pointer_hover_to(event.id, event.client_x(), event.client_y());
         let hover_node_id = doc.hover_node_id;
 
         drop(doc);
@@ -173,7 +173,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             .drag_target_node_id
             .filter(|id| doc.get_node(*id).is_some());
         let target = doc
-            .hit(event.page_x(), event.page_y())
+            .hit(event.client_x(), event.client_y())
             .and_then(|hit| doc.nearest_non_anonymous_ancestor(hit.node_id))
             .or_else(|| doc.try_root_element().map(|el| el.id));
         doc.drag_target_node_id = target;

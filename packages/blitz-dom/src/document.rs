@@ -1984,7 +1984,7 @@ impl BaseDocument {
         cb(&mut self.nodes[node_id]);
     }
 
-    // Takes (x, y) co-ordinates (relative to the )
+    /// Hit-test viewport-relative coordinates in CSS pixels.
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
         self.hit_with_scrollbar(x, y).0
     }
@@ -2007,8 +2007,7 @@ impl BaseDocument {
             return None;
         }
 
-        let scroll = self.viewport_scroll();
-        let Some(hit) = self.hit(x + scroll.x as f32, y + scroll.y as f32) else {
+        let Some(hit) = self.hit(x, y) else {
             // The point is within the viewport but over no box: the root element
             // (which covers the viewport in an HTML document) is the hit target
             return self.try_root_element().map(|root| root.id);
@@ -2400,21 +2399,21 @@ impl BaseDocument {
             tracing::warn!("No DOM - not resolving hit test");
             return (None, None);
         }
+        let scroll = self.viewport_scroll();
         let mut scrollbar = None;
-        let hit = self
-            .root_element()
-            .hit_inner(x, y, self.viewport().scale_f64(), &mut scrollbar);
+        let hit = self.root_element().hit_inner(
+            x + scroll.x as f32,
+            y + scroll.y as f32,
+            self.viewport().scale_f64(),
+            &mut scrollbar,
+        );
         (hit, scrollbar)
     }
 
+    /// Update hover at viewport-relative coordinates in CSS pixels.
+    /// Returns whether the hovered node or scrollbar changed.
     pub fn set_hover_to(&mut self, x: f32, y: f32) -> bool {
-        // Record the pointer position in client (unscrolled) coordinates so
-        // that `refresh_hover` can re-resolve hover state after layout or
-        // scroll changes.
-        self.last_client_pointer_position = Some(taffy::Point {
-            x: x - self.viewport_scroll().x as f32,
-            y: y - self.viewport_scroll().y as f32,
-        });
+        self.last_client_pointer_position = Some(taffy::Point { x, y });
 
         let (hit, hovered_scrollbar) = self.hit_with_scrollbar(x, y);
         // A faded-out thumb is not interactive: pointer moves never fade
@@ -2454,10 +2453,7 @@ impl BaseDocument {
             return self.set_hover_to(x, y);
         };
 
-        self.last_client_pointer_position = Some(taffy::Point {
-            x: x - self.viewport_scroll().x as f32,
-            y: y - self.viewport_scroll().y as f32,
-        });
+        self.last_client_pointer_position = Some(taffy::Point { x, y });
         self.set_hover_node(Some(target), false)
     }
 
@@ -2532,10 +2528,8 @@ impl BaseDocument {
         if !self.pointer_captures.is_empty() {
             return false;
         }
-        let x = pos.x + self.viewport_scroll().x as f32;
-        let y = pos.y + self.viewport_scroll().y as f32;
         let prev_hover = self.hover_state();
-        let changed = self.set_hover_to(x, y);
+        let changed = self.set_hover_to(pos.x, pos.y);
         if self.hover_state() != prev_hover {
             self.update_cursor();
         }
@@ -3291,9 +3285,8 @@ impl BaseDocument {
 
     // Text selection methods
 
-    /// Find the text position (inline_root_id, byte_offset) at a given point.
-    /// Uses hit() for proper coordinate transformation, then finds the inline root
-    /// and byte offset.
+    /// Find the text position (inline_root_id, byte_offset) at a viewport-relative
+    /// point in CSS pixels.
     pub fn find_text_position(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
         let hit = self.hit(x, y)?;
         let hit_node = self.get_node(hit.node_id)?;
@@ -3381,7 +3374,8 @@ impl BaseDocument {
         }
     }
 
-    /// Extend text selection to the given point. Returns true if selection was updated.
+    /// Extend text selection to a viewport-relative point in CSS pixels.
+    /// Returns true if selection was updated.
     /// This is a convenience method that combines find_text_position and update_selection_focus.
     pub fn extend_text_selection_to_point(&mut self, x: f32, y: f32) -> bool {
         if !self.text_selection.anchor.is_some() {
