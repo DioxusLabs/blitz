@@ -3,7 +3,7 @@ use crate::NodeId;
 use crate::events::{
     BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData, NativeClipboardData,
     NativeCompositionData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
-    NativeImageData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
+    NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
     NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
@@ -454,8 +454,8 @@ impl EventHandler for DioxusEventHandler<'_> {
                     event: event.clone(),
                 }))
             }
-            DomEventData::Load => Some(wrap_event_data(NativeImageData { load_error: false })),
-            DomEventData::Error => Some(wrap_event_data(NativeImageData { load_error: true })),
+            DomEventData::Load => Some(wrap_event_data(NativeLoadData { load_error: false })),
+            DomEventData::Error => Some(wrap_event_data(NativeLoadData { load_error: true })),
         };
 
         let Some(event_data) = event_data else {

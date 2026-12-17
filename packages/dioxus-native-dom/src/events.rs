@@ -115,7 +115,7 @@ impl HtmlEventConverter for NativeConverter {
     }
 
     fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
-        (*event.downcast::<NativeImageData>().unwrap()).into()
+        (*event.downcast::<NativeLoadData>().unwrap()).into()
     }
 
     fn convert_media_data(&self, _event: &PlatformEventData) -> MediaData {
@@ -678,11 +678,11 @@ impl HasCompositionData for NativeCompositionData {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct NativeImageData {
+pub struct NativeLoadData {
     pub load_error: bool,
 }
 
-impl HasImageData for NativeImageData {
+impl HasImageData for NativeLoadData {
     fn load_error(&self) -> bool {
         self.load_error
     }
