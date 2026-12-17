@@ -1741,11 +1741,16 @@ impl BaseDocument {
                 // means CSS `font-family: 'Avenir Book'` won't match a font
                 // file that internally identifies as `Avenir 45 Book`. fontique takes one
                 // weight and one style, so a range registers as its lowest.
+                let unicode_range = overrides
+                    .descriptors
+                    .unicode_range
+                    .map(parley::fontique::UnicodeRangeSet::new);
                 let info_override = parley::fontique::FontInfoOverride {
                     family_name: overrides.family_name.as_deref(),
                     weight: overrides.descriptors.weight.map(|(min, _)| min),
                     style: overrides.descriptors.style.map(|(min, _)| min),
                     width: overrides.descriptors.width.map(|(min, _)| min),
+                    unicode_range: unicode_range.as_ref(),
                     ..Default::default()
                 };
 
@@ -4406,6 +4411,7 @@ mod font_face_override_tests {
                         weight: Some((FontWeight::new(800.0), FontWeight::new(800.0))),
                         style: Some((FontStyle::Italic, FontStyle::Italic)),
                         width: None,
+                        unicode_range: None,
                     },
                 },
             )),
