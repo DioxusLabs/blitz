@@ -8,7 +8,7 @@ use blitz_traits::{
         BlitzInputEvent, BlitzPointerEvent, DomEventData, MouseEventButton, MouseEventButtons,
         PointerKind,
     },
-    navigation::NavigationOptions,
+    navigation::{NavigationOptions, NavigationTarget},
     time::Timestamp,
 };
 use markup5ever::{LocalName, local_name};
@@ -61,8 +61,12 @@ pub(crate) struct ScrollbarDragState {
 pub(crate) enum DragMode {
     /// We are not currently dragging
     None,
+    /// Waiting for selectstart's default action.
+    PendingSelection { x: f32, y: f32 },
     /// We are currently dragging a selection (probably mouse)
     Selecting,
+    /// Selectstart was canceled; this drag cannot select until release.
+    SelectionCancelled,
     /// We are currently panning the document with a drag (probably touch)
     Panning(PanState),
     /// We are currently dragging a scrollbar thumb
@@ -216,8 +220,7 @@ pub(crate) fn handle_pointermove(
     event: &BlitzPointerEvent,
     timestamp: Timestamp,
 ) -> bool {
-    let x = event.page_x();
-    let y = event.page_y();
+    let (x, y) = (event.client_x(), event.client_y());
     let buttons = event.buttons;
 
     let mut changed = doc.set_pointer_hover_to(event.id, x, y);
@@ -228,31 +231,27 @@ pub(crate) fn handle_pointermove(
         && doc.drag_mode == DragMode::None
         && doc.pointer_capture_target(event.id).is_none()
     {
-        let dx = x - doc.mousedown_position.x;
-        let dy = y - doc.mousedown_position.y;
+        let dx = event.page_x() - doc.mousedown_position.x;
+        let dy = event.page_y() - doc.mousedown_position.y;
         if dx.abs() > 2.0 || dy.abs() > 2.0 {
             match event.id.kind() {
                 PointerKind::Mouse | PointerKind::Pen => {
-                    if let Some(mousedown_node_id) = doc.mousedown_node_id {
-                        let node = &doc.nodes[mousedown_node_id];
-                        if let Some(style) = node.primary_styles() {
-                            let user_select = style.clone_user_select();
-                            if user_select == UserSelect::None {
-                                // Do nothing. Continue with rest of function
-                            } else if user_select == UserSelect::Auto {
-                                if let Some(parent) = node.parent {
-                                    let node = &doc.nodes[parent];
-                                    if let Some(style) = node.primary_styles() {
-                                        let user_select = style.clone_user_select();
-                                        if user_select == UserSelect::None {
-                                            // Do nothing. Continue with rest of function
-                                        } else {
-                                            doc.drag_mode = DragMode::Selecting;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let selection_target = doc.mousedown_node_id.filter(|&id| {
+                        let node = &doc.nodes[id];
+                        !node.element_data().is_some_and(|el| {
+                            matches!(el.special_data, SpecialElementData::TextInput(_))
+                        }) && node
+                            .primary_styles()
+                            .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
+                            && node.parent.is_some_and(|parent| {
+                                doc.nodes[parent].primary_styles().is_some_and(|style| {
+                                    style.clone_user_select() != UserSelect::None
+                                })
+                            })
+                    });
+                    if let Some(target) = selection_target {
+                        doc.drag_mode = DragMode::PendingSelection { x, y };
+                        doc.queue_ua_event_front(target, DomEventData::SelectStart, timestamp);
                     }
                 }
                 PointerKind::Finger => {
@@ -285,8 +284,8 @@ pub(crate) fn handle_pointermove(
     if let DragMode::ScrollbarDrag(state) = &mut doc.drag_mode {
         let ScrollbarRef { node_id, axis } = state.scrollbar;
         let pos = match axis {
-            AbsoluteAxis::Horizontal => x,
-            AbsoluteAxis::Vertical => y,
+            AbsoluteAxis::Horizontal => event.page_x(),
+            AbsoluteAxis::Vertical => event.page_y(),
         };
         let delta_px = (pos - state.last_pos) as f64;
         state.last_pos = pos;
@@ -373,7 +372,7 @@ pub(crate) fn handle_pointermove(
         }
 
         changed = true;
-    } else if event.is_mouse()
+    } else if (event.is_mouse() || event.is_pen())
         && buttons != MouseEventButtons::None
         && doc.drag_mode == DragMode::Selecting
         && doc.extend_text_selection_to_point(x, y)
@@ -421,7 +420,7 @@ pub(crate) fn handle_pointerdown(
     event: &BlitzPointerEvent,
     timestamp: Timestamp,
 ) {
-    let (x, y) = (event.page_x(), event.page_y());
+    let (x, y) = (event.client_x(), event.client_y());
     let (button, mods) = (event.button, event.mods);
 
     // A finger only moves focus once it is lifted without panning (see `handle_pointerup`)
@@ -446,8 +445,8 @@ pub(crate) fn handle_pointerdown(
             doc.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
                 scrollbar,
                 last_pos: match scrollbar.axis {
-                    AbsoluteAxis::Horizontal => x,
-                    AbsoluteAxis::Vertical => y,
+                    AbsoluteAxis::Horizontal => event.page_x(),
+                    AbsoluteAxis::Vertical => event.page_y(),
                 },
             });
             doc.shell_provider.request_redraw();
@@ -778,19 +777,24 @@ pub(crate) fn handle_click(
                 }
                 local_name!("a") => {
                     if let Some(href) = el.attr(local_name!("href")).map(str::to_string) {
+                        let target = el
+                            .attr(local_name!("target"))
+                            .map(NavigationTarget::from_attr)
+                            .unwrap_or_default();
                         if let Some(url) = doc.url.resolve_relative(&href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
                             // perform in-page fragment navigation (scrolling) instead of a
                             // full navigation.
-                            if url.fragment().is_some() && doc.url.is_same_document(&url) {
+                            if target == NavigationTarget::Self_
+                                && url.fragment().is_some()
+                                && doc.url.is_same_document(&url)
+                            {
                                 doc.scroll_to_fragment(url.fragment().unwrap_or_default());
                             } else {
-                                doc.navigation_provider.navigate_to(NavigationOptions::new(
-                                    url,
-                                    None,
-                                    doc.id(),
-                                ));
+                                doc.navigation_provider.navigate_to(
+                                    NavigationOptions::new(url, None, doc.id()).with_target(target),
+                                );
                             }
                         } else {
                             #[cfg(feature = "tracing")]

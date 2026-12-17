@@ -51,6 +51,7 @@ mod html;
 mod iframe;
 /// Integration of taffy and the DOM.
 mod layout;
+mod media;
 mod mutator;
 mod query_selector;
 mod resolve;
@@ -100,6 +101,7 @@ pub use markup5ever::{
     ExpandedName, LocalName, Namespace, NamespaceStaticSet, Prefix, PrefixStaticSet, QualName,
     local_name, namespace_prefix, namespace_url, ns,
 };
+pub use media::{ParsedMediaQuery, parse_media_query};
 pub use mutator::DocumentMutator;
 pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
 pub use parley::FontContext;

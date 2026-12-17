@@ -68,7 +68,7 @@ fn popover_order_survives_detach_and_attribute_removal() {
     doc.scroll_viewport_by(0., -300.);
     doc.resolve_at_frame_time();
     assert_eq!(doc.viewport_scroll().y, 300.);
-    assert_eq!(doc.hit(70., 360.).unwrap().node_id, a);
+    assert_eq!(doc.hit(70., 60.).unwrap().node_id, a);
     doc.scroll_viewport_by(0., 300.);
     doc.resolve_at_frame_time();
     click(&mut doc, "open-b");

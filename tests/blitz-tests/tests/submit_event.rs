@@ -93,7 +93,8 @@ fn submitter_overrides_reach_the_navigation_provider() {
         r#"<form id="f" action="/default" method="post">
             <input name="q" value="blitz">
             <button id="btn" formaction="/button" formmethod="get">Go</button>
-            <input id="send" type="submit" formaction="/input" formmethod="get">
+            <input id="send" type="submit" name="pick" value="send" formaction="/input" formmethod="get">
+            <input type="submit" name="pick" value="other">
         </form>"#,
         nav.clone(),
     );
@@ -106,7 +107,7 @@ fn submitter_overrides_reach_the_navigation_provider() {
         nav.take(),
         [
             "https://example.com/button?q=blitz",
-            "https://example.com/input?q=blitz",
+            "https://example.com/input?q=blitz&pick=send",
         ]
     );
 }

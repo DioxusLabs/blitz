@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use blitz_dom::{Document, DocumentConfig};
 use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
+use blitz_traits::shell::{ColorScheme, Viewport};
 use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use keyboard_types::Modifiers;
@@ -545,6 +546,33 @@ fn dom_content_loaded_and_window_load_fire() {
 }
 
 #[test]
+fn document_listener_receives_window_resize() {
+    let mut doc = doc_from_html(
+        r#"
+        <html><body>
+            <div id="out"></div>
+            <script>
+                document.addEventListener("windowresize", (event) => {
+                    document.getElementById("out").textContent = event.type;
+                });
+            </script>
+        </body></html>
+        "#,
+    );
+    doc.inner_mut()
+        .set_viewport(Viewport::new(800, 600, 1.0, ColorScheme::Light));
+    doc.inner_mut().resolve_at_time_origin();
+    doc.poll(None);
+    assert_eq!(text_of_selector(&doc, "#out"), "");
+
+    doc.inner_mut().viewport_mut().window_size = (900, 700);
+    doc.inner_mut().resolve_at_time_origin();
+    doc.poll(None);
+    assert_eq!(text_of_selector(&doc, "#out"), "windowresize");
+    assert!(doc.take_js_errors().is_empty());
+}
+
+#[test]
 fn on_event_idl_properties_are_dispatched() {
     let mut doc = doc_from_html(
         r#"
@@ -989,6 +1017,34 @@ fn uncaught_errors_fire_window_error_event() {
         out.starts_with("[error:") && out.contains(":true][onerror:") && out.ends_with("[after]"),
         "{out}"
     );
+}
+
+// The generated node can be replaced while the JS declaration is still live.
+#[test]
+fn computed_style_follows_recreated_pseudo() {
+    let doc = doc_from_html(
+        r#"
+        <style>
+            #box { width: 100px }
+            #box::before { content: ""; display: block; width: 50% }
+            #box.off::before { content: none }
+            #box::after { content: ""; display: block; width: 12px }
+        </style>
+        <div id="box"></div><div id="out"></div>
+        <script>
+            const box = document.getElementById("box");
+            const before = getComputedStyle(box, "::before");
+            const widths = [before.width, getComputedStyle(box, ":after").width];
+            box.className = "off";
+            getComputedStyle(box).width; // Flush layout with no generated ::before.
+            box.style.width = "160px";
+            box.className = "";
+            widths.push(before.getPropertyValue("width"));
+            document.getElementById("out").textContent = widths.join("|");
+        </script>
+        "#,
+    );
+    assert_eq!(text_of_selector(&doc, "#out"), "50px|12px|80px");
 }
 
 // Layout-dependent properties resolve to used values, including through their
