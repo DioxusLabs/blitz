@@ -1504,19 +1504,10 @@ impl<'doc> DocumentMutator<'doc> {
         } else {
             element.attr(local_name!("src"))
         };
-        let Some(raw_src) = raw_src else {
-            if is_html_img {
-                self.doc.nodes[target_id].clear_image_data();
-            }
-            return;
-        };
-        if raw_src.is_empty() {
-            if is_html_img {
-                self.doc.nodes[target_id].clear_image_data();
-            }
-            return;
-        }
-        let Some(src) = self.doc.resolve_url(raw_src) else {
+        let Some(src) = raw_src
+            .filter(|src| !src.is_empty())
+            .and_then(|src| self.doc.resolve_url(src))
+        else {
             if is_html_img {
                 self.doc.nodes[target_id].clear_image_data();
             }
