@@ -569,9 +569,18 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         // programmatic scroll) fire scrollend after their final scroll event
         self.doc.inner_mut().queue_scrollend_events();
 
-        for _ in 0..MAX_EVENTS_PER_FLUSH {
-            let Some(event) = self.doc.inner_mut().pop_pending_event() else {
-                return;
+        // Observe an empty queue even when the last event used the entire budget.
+        for dispatched in 0..=MAX_EVENTS_PER_FLUSH {
+            if dispatched == MAX_EVENTS_PER_FLUSH && self.doc.inner().has_pending_events() {
+                break;
+            }
+            let event = {
+                let mut doc = self.doc.inner_mut();
+                let Some(event) = doc.pop_pending_event() else {
+                    doc.on_event_queue_drained();
+                    return;
+                };
+                event
             };
             match event.source {
                 EventDispatchSource::Input => self.dispatch_input_pointer_event(event),

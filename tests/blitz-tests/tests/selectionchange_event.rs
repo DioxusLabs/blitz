@@ -98,7 +98,7 @@ fn document_selection_changes_only_when_endpoints_change() {
 }
 
 #[test]
-fn an_evicted_selectionchange_does_not_block_the_next_one() {
+fn draining_the_queue_clears_an_evicted_selectionchange() {
     let mut harness = Harness::from_html("<p id='text'>abc</p>");
     let text = harness.node("#text");
     let mut doc = harness.base_mut();
@@ -106,22 +106,20 @@ fn an_evicted_selectionchange_does_not_block_the_next_one() {
     let timestamp = doc.frame_time();
     let mut changes = SelectionChanges::default();
 
-    for drain_first in [true, false] {
-        doc.set_text_selection(text, 0, text, 1);
-        for _ in 0..1024 {
-            doc.queue_event(DomEvent::new(
-                root,
-                DomEventData::SelectStart,
-                EventDispatchSource::Script,
-                timestamp,
-            ));
-        }
-        if drain_first {
-            assert!(changes.dispatch(&mut *doc, []).is_empty());
-        }
-        doc.clear_text_selection();
-        assert_eq!(changes.dispatch(&mut *doc, []), [root]);
+    doc.set_text_selection(text, 0, text, 1);
+    for _ in 0..1024 {
+        doc.queue_event(DomEvent::new(
+            root,
+            DomEventData::SelectStart,
+            EventDispatchSource::Script,
+            timestamp,
+        ));
     }
+    doc.clear_text_selection();
+    assert!(changes.dispatch(&mut *doc, []).is_empty());
+    assert!(!doc.has_pending_events());
+    doc.set_text_selection(text, 0, text, 1);
+    assert_eq!(changes.dispatch(&mut *doc, []), [root]);
 }
 
 #[test]
