@@ -10,6 +10,8 @@ impl BaseDocument {
         let mut nodes = std::collections::HashMap::new();
         let mut window = AccessKitNode::new(Role::Window);
         let mut hidden_nodes = std::collections::HashSet::new();
+        let mut pruned_parents: std::collections::HashMap<BlitzDomNodeId, BlitzDomNodeId> =
+            std::collections::HashMap::new();
         let mut labelled_by_nodes = Vec::new();
         let mut described_by_nodes = Vec::new();
 
@@ -23,8 +25,19 @@ impl BaseDocument {
                 hidden_nodes.insert(node_id);
                 return;
             }
-            let parent = node
+            if matches!(node.data, NodeData::Comment { .. }) {
+                return;
+            }
+            let kept_parent_id = node
                 .parent
+                .map(|p| pruned_parents.get(&p).copied().unwrap_or(p));
+            if self.is_unsemantic_inline_generic(node) {
+                if let Some(kp) = kept_parent_id {
+                    pruned_parents.insert(node_id, kp);
+                }
+                return;
+            }
+            let parent = kept_parent_id
                 .and_then(|parent_id| nodes.get_mut(&parent_id))
                 .map(|(_, parent)| parent)
                 .unwrap_or(&mut window);
@@ -94,6 +107,32 @@ impl BaseDocument {
             tree: Some(tree),
             focus: NodeId(self.focus_node_id.map(|id| id.as_u64()).unwrap_or(u64::MAX)),
         }
+    }
+
+    fn is_unsemantic_inline_generic(&self, node: &BlitzDomNode) -> bool {
+        if self.focus_node_id == Some(node.id) || node.is_focussable() {
+            return false;
+        }
+        if !node.is_non_atomic_inline() {
+            return false;
+        }
+        let Some(element_data) = node.element_data() else {
+            return false;
+        };
+        if !matches!(
+            &*element_data.name.local,
+            "span" | "b" | "i" | "u" | "small"
+        ) {
+            return false;
+        }
+        !element_data.attrs().iter().any(|attr| {
+            let local = &*attr.name.local;
+            local == "id"
+                || local == "role"
+                || local == "tabindex"
+                || local.starts_with("aria-")
+                || (local == "contenteditable" && !attr.value.eq_ignore_ascii_case("false"))
+        })
     }
 
     fn referenced_dom_ids_to_node_ids<'a>(
@@ -399,6 +438,7 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
         "summary" => Some(Role::DisclosureTriangle),
 
         // Inline semantics
+        "span" | "b" | "i" | "u" | "small" => Some(Role::GenericContainer),
         "code" => Some(Role::Code),
         "em" => Some(Role::Emphasis),
         "strong" => Some(Role::Strong),
