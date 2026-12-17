@@ -586,7 +586,6 @@ impl DocumentMutator<'_> {
             return;
         }
 
-        let mut clear_img = false;
         if name.expanded() == nsname!("style") {
             element.flush_style_attribute(&self.doc.guard, &self.doc.url.url_extra_data());
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
@@ -600,9 +599,6 @@ impl DocumentMutator<'_> {
             // Fall back to loading from the `src` attribute (if any)
             self.load_iframe(node_id);
         } else if (tag, attr) == tag_and_attr!("img", "src") && node_is_in_document {
-            clear_img = true;
-        }
-        if clear_img {
             self.doc.remove_pending_image_waiter(node_id);
             self.doc.nodes[node_id].clear_image_data();
         }
