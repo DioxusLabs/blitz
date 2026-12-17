@@ -16,7 +16,7 @@ impl EventQueue {
     /// Queue an event.
     ///
     /// Coalesce adjacent scroll and resize notifications with the same kind, target, and source.
-    pub(crate) fn push(&mut self, event: DomEvent) -> Option<DomEvent> {
+    pub(crate) fn push(&mut self, event: DomEvent, on_evict: impl FnOnce(&DomEvent)) {
         if matches!(
             event.data,
             DomEventData::Scroll(_) | DomEventData::Resize(_) | DomEventData::ViewportResize(_)
@@ -26,26 +26,24 @@ impl EventQueue {
             && last.source == event.source
         {
             *last = event;
-            return None;
+            return;
         }
 
-        let evicted = if self.events.len() >= MAX_PENDING_EVENTS {
-            self.events.pop_front()
-        } else {
-            None
-        };
+        if self.events.len() >= MAX_PENDING_EVENTS
+            && let Some(evicted) = self.events.pop_front()
+        {
+            on_evict(&evicted);
+        }
         self.events.push_back(event);
-        evicted
     }
 
-    pub(crate) fn push_front(&mut self, event: DomEvent) -> Option<DomEvent> {
-        let evicted = if self.events.len() >= MAX_PENDING_EVENTS {
-            self.events.pop_back()
-        } else {
-            None
-        };
+    pub(crate) fn push_front(&mut self, event: DomEvent, on_evict: impl FnOnce(&DomEvent)) {
+        if self.events.len() >= MAX_PENDING_EVENTS
+            && let Some(evicted) = self.events.pop_back()
+        {
+            on_evict(&evicted);
+        }
         self.events.push_front(event);
-        evicted
     }
 
     pub(crate) fn pop(&mut self) -> Option<DomEvent> {
