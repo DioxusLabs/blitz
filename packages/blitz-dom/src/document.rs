@@ -805,13 +805,7 @@ impl BaseDocument {
     }
 
     pub(crate) fn remove_image_waiter(&mut self, node_id: NodeId) {
-        let previous_url = self
-            .get_node(node_id)
-            .and_then(|node| node.element_data())
-            .and_then(ElementData::image_source_attr)
-            .filter(|src| !src.is_empty())
-            .and_then(|src| self.resolve_url(src));
-        if let Some(url) = previous_url
+        if let Some(url) = self.resolve_url_for_image(node_id)
             && let Some(pending) = self.pending_images.get_mut(url.as_str())
         {
             // Keep the in-flight request so future waiters can reuse it.
@@ -1934,18 +1928,20 @@ impl BaseDocument {
         }
     }
 
-    fn is_current_html_image_src(&self, node_id: NodeId, url: &str) -> bool {
-        let Some(element) = self.get_node(node_id).and_then(|node| node.element_data()) else {
-            return false;
-        };
+    fn resolve_url_for_image(&self, node_id: NodeId) -> Option<url::Url> {
+        let element = self.get_node(node_id)?.element_data()?;
         #[cfg(feature = "custom-widget")]
         if element.custom_widget_data().is_some() {
-            return false;
+            return None;
         }
         element
             .image_source_attr()
             .filter(|src| !src.is_empty())
             .and_then(|src| self.resolve_url(src))
+    }
+
+    fn is_current_html_image_src(&self, node_id: NodeId, url: &str) -> bool {
+        self.resolve_url_for_image(node_id)
             .is_some_and(|src| src.as_str() == url)
     }
 
