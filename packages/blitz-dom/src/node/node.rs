@@ -255,6 +255,20 @@ impl Node {
         }
     }
 
+    /// Clear any loaded [`super::SpecialElementData::Image`] on this node and invalidate layout/paint.
+    pub fn clear_image_data(&mut self) {
+        let has_image = self
+            .element_data()
+            .is_some_and(|el| matches!(el.special_data, super::SpecialElementData::Image(_)));
+        if has_image {
+            if let Some(el) = self.element_data_mut() {
+                el.special_data = super::SpecialElementData::None;
+            }
+            self.clear_layout_cache();
+            self.insert_damage(crate::layout::damage::ALL_DAMAGE);
+        }
+    }
+
     /// Clear this node's taffy layout cache without allocating `LayoutData`
     /// for nodes that have never been laid out.
     #[inline]

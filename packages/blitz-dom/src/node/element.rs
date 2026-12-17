@@ -581,6 +581,18 @@ impl ElementData {
         self.element_state.set(ElementState::OPEN, is_open);
     }
 
+    pub fn is_html_img(&self) -> bool {
+        self.name.ns == markup5ever::ns!(html) && self.name.local == local_name!("img")
+    }
+
+    pub(crate) fn image_source_attr(&self) -> Option<&str> {
+        if self.name.ns == markup5ever::ns!(svg) {
+            self.svg_href()
+        } else {
+            self.attr(local_name!("src"))
+        }
+    }
+
     pub fn image_data(&self) -> Option<&ImageData> {
         match &self.special_data {
             SpecialElementData::Image(data) => Some(&**data),
