@@ -1,5 +1,7 @@
 //! The `@font-face` data a document hands its text backend to register web fonts by.
 
+use std::ops::RangeInclusive;
+
 use parlance::{FontStyle, FontWeight, FontWidth};
 
 /// Carries `@font-face` descriptors from CSS parsing through to font
@@ -28,6 +30,8 @@ pub struct FaceDescriptors {
     pub style: Option<(FontStyle, FontStyle)>,
     /// The `font-stretch` (`font-width`) descriptor, as its lowest and highest width.
     pub width: Option<(FontWidth, FontWidth)>,
+    /// The `unicode-range` descriptor, if specified.
+    pub unicode_range: Option<Vec<RangeInclusive<u32>>>,
 }
 
 impl FaceDescriptors {
@@ -68,6 +72,10 @@ impl FaceDescriptors {
                         FontWidth::from_percentage(range.1.0.to_float()),
                     )
                 }),
+            unicode_range: descriptors
+                .unicode_range
+                .as_ref()
+                .map(|ranges| ranges.iter().map(|range| range.start..=range.end).collect()),
         }
     }
 }
@@ -124,6 +132,16 @@ mod tests {
                 FontStyle::Oblique(Some(10.0)),
                 FontStyle::Oblique(Some(20.0))
             ))
+        );
+    }
+
+    #[test]
+    fn face_unicode_range_keeps_css_ranges() {
+        assert_eq!(face("").unicode_range, None);
+        assert_eq!(face("unicode-range: U+0042-0041").unicode_range, None);
+        assert_eq!(
+            face("unicode-range: U+0041, U+0061-007A, U+1F6??").unicode_range,
+            Some(vec![0x41..=0x41, 0x61..=0x7A, 0x1F600..=0x1F6FF]),
         );
     }
 }
