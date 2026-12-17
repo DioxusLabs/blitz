@@ -39,9 +39,11 @@ impl crate::document::BaseDocument {
         style::thread_state::enter(ThreadState::LAYOUT);
 
         let guard = &self.guard;
+        let author = guard.read();
+        let ua_or_user = guard.read();
         let guards = StylesheetGuards {
-            author: &guard.read(),
-            ua_or_user: &guard.read(),
+            author: &author,
+            ua_or_user: &ua_or_user,
         };
 
         let root = BlitzNode(self.nodes[self.root_node_id].first_element_child().unwrap());
@@ -104,9 +106,11 @@ impl crate::document::BaseDocument {
             }
         }
         self.snapshots.clear();
+        drop(ua_or_user);
+        drop(author);
 
         for event in animation_driver.finish(self) {
-            self.pending_events.push(event);
+            self.queue_event(event);
         }
         let sets = self.animations.sets.read();
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());

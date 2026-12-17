@@ -105,7 +105,13 @@ fn typing_dispatches_cancelable_beforeinput() {
     );
     assert_eq!(
         allowed.names,
-        ["keydown", "keypress", "beforeinput", "input"]
+        [
+            "keydown",
+            "keypress",
+            "beforeinput",
+            "input",
+            "selectionchange"
+        ]
     );
     assert_eq!(
         allowed.before_inputs,
@@ -208,7 +214,10 @@ fn delete_paste_and_cut_dispatch_beforeinput() {
         [UiEvent::untimed(UiEventData::Paste("XY".into()))],
         false,
     );
-    assert_eq!(allowed_paste.names, ["paste", "beforeinput", "input"]);
+    assert_eq!(
+        allowed_paste.names,
+        ["paste", "beforeinput", "input", "selectionchange"]
+    );
     assert_eq!(value(&harness), "abXY");
 
     let select_all = if cfg!(target_os = "macos") {

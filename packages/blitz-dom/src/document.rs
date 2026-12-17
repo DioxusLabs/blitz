@@ -374,7 +374,8 @@ pub struct BaseDocument {
     pub(crate) active_scroll_nodes: Vec<ScrollTarget>,
     /// Events which have been generated but not yet dispatched. Drained by the
     /// [`EventDriver`](crate::EventDriver).
-    pub(crate) pending_events: EventQueue,
+    pending_events: EventQueue,
+    pending_selectionchange: Vec<NodeId>,
     /// Nodes being observed for layout size changes, refcounted per node.
     pub(crate) resize_observers: HashMap<NodeId, ResizeObserverEntry>,
     /// The trackpad scroll gesture under way, locked to its main axis
@@ -629,6 +630,7 @@ impl BaseDocument {
             scroll_animation: ScrollAnimationState::None,
             active_scroll_nodes: Vec::new(),
             pending_events: EventQueue::default(),
+            pending_selectionchange: Vec::new(),
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
@@ -909,6 +911,22 @@ impl BaseDocument {
         ));
     }
 
+    pub(crate) fn queue_selectionchange(&mut self, target: NodeId, timestamp: Timestamp) {
+        if self.pending_selectionchange.contains(&target) || !self.nodes.contains_key(target) {
+            return;
+        }
+        self.pending_selectionchange.push(target);
+        let mut event = DomEvent::new(
+            target,
+            DomEventData::SelectionChange,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        );
+        // Bubbles from text controls, but not when fired at the document.
+        event.bubbles = target != self.root_node_id;
+        self.queue_event(event);
+    }
+
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding
     /// events whose target node has been dropped since they were queued.
     ///
@@ -917,10 +935,24 @@ impl BaseDocument {
     pub fn pop_pending_event(&mut self) -> Option<DomEvent> {
         loop {
             let event = self.pending_events.pop()?;
+            // A listener can schedule a new selectionchange as soon as this one is dispatched.
+            if matches!(event.data, DomEventData::SelectionChange)
+                && event.source == EventDispatchSource::UserAgent
+                && let Some(index) = self
+                    .pending_selectionchange
+                    .iter()
+                    .position(|&id| id == event.target)
+            {
+                self.pending_selectionchange.swap_remove(index);
+            }
             if self.nodes.contains_key(event.target) {
                 return Some(event);
             }
         }
+    }
+
+    pub(crate) fn on_event_queue_drained(&mut self) {
+        self.pending_selectionchange.clear();
     }
 
     /// Whether there are queued events waiting to be dispatched
@@ -1337,7 +1369,7 @@ impl BaseDocument {
         if self.text_selection.anchor.node_or_parent == Some(node_id)
             || self.text_selection.focus.node_or_parent == Some(node_id)
         {
-            self.text_selection.clear();
+            self.clear_text_selection();
         }
         if self
             .hovered_scrollbar
@@ -3248,10 +3280,17 @@ impl BaseDocument {
             .element_data_mut()
             .and_then(|el| el.text_input_data_mut())
         {
-            let mut font_ctx = self.font_ctx.lock().unwrap();
-            let layout_ctx = &mut self.layout_ctx;
-            let driver = text_input.editor.driver(&mut font_ctx, layout_ctx);
-            cb(driver)
+            let previous = text_input.selection_endpoints();
+            {
+                let mut font_ctx = self.font_ctx.lock().unwrap();
+                let driver = text_input
+                    .editor
+                    .driver(&mut font_ctx, &mut self.layout_ctx);
+                cb(driver);
+            }
+            if text_input.selection_endpoints() != previous {
+                self.queue_selectionchange(node_id, self.frame_time());
+            }
         }
     }
 
@@ -3303,19 +3342,19 @@ impl BaseDocument {
         focus_node: NodeId,
         focus_offset: usize,
     ) {
-        self.text_selection =
+        let mut selection =
             TextSelection::new(anchor_node, anchor_offset, focus_node, focus_offset);
 
         // For anonymous blocks, switch to storing parent+sibling_index (stable reference)
         if let (Some(parent), Some(idx)) = self.anonymous_block_location(anchor_node) {
-            self.text_selection
-                .anchor
-                .set_anonymous(parent, idx, anchor_offset);
+            selection.anchor.set_anonymous(parent, idx, anchor_offset);
         }
         if let (Some(parent), Some(idx)) = self.anonymous_block_location(focus_node) {
-            self.text_selection
-                .focus
-                .set_anonymous(parent, idx, focus_offset);
+            selection.focus.set_anonymous(parent, idx, focus_offset);
+        }
+        if selection != self.text_selection {
+            self.text_selection = selection;
+            self.queue_selectionchange(self.root_node_id, self.frame_time());
         }
     }
 
@@ -3359,11 +3398,15 @@ impl BaseDocument {
 
     /// Clear the text selection
     pub fn clear_text_selection(&mut self) {
-        self.text_selection.clear();
+        if self.text_selection != TextSelection::default() {
+            self.text_selection.clear();
+            self.queue_selectionchange(self.root_node_id, self.frame_time());
+        }
     }
 
     /// Update the selection focus point (used during mouse drag to extend selection).
     pub fn update_selection_focus(&mut self, focus_node: NodeId, focus_offset: usize) {
+        let previous = self.text_selection.focus.clone();
         // For anonymous blocks, store parent+sibling_index; otherwise store node directly
         if let (Some(parent), Some(idx)) = self.anonymous_block_location(focus_node) {
             self.text_selection
@@ -3371,6 +3414,9 @@ impl BaseDocument {
                 .set_anonymous(parent, idx, focus_offset);
         } else {
             self.text_selection.set_focus(focus_node, focus_offset);
+        }
+        if self.text_selection.focus != previous {
+            self.queue_selectionchange(self.root_node_id, self.frame_time());
         }
     }
 

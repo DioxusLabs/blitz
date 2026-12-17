@@ -107,6 +107,7 @@ fn map_dom_event_to_ui_event(
         DomEventData::Input(_)
         | DomEventData::Change(_)
         | DomEventData::Select(_)
+        | DomEventData::SelectionChange
         | DomEventData::SelectStart => None,
         DomEventData::CompositionStart(_)
         | DomEventData::CompositionUpdate(_)
@@ -350,6 +351,7 @@ pub(crate) fn handle_dom_event(
         DomEventData::Input(_)
         | DomEventData::Change(_)
         | DomEventData::Select(_)
+        | DomEventData::SelectionChange
         | DomEventData::CompositionStart(_)
         | DomEventData::CompositionUpdate(_)
         | DomEventData::CompositionEnd(_) => {

@@ -101,6 +101,7 @@ impl BaseDocument {
         else {
             return events;
         };
+        let previous = input.selection_endpoints();
         let composition = self
             .ime_composition
             .as_mut()
@@ -173,6 +174,9 @@ impl BaseDocument {
         }
         #[cfg(feature = "tracing")]
         tracing::debug!(node_id = ?target, "Sent ime event");
+        if input.selection_endpoints() != previous {
+            events.push(GeneratedTextInputEvent::SelectionChange);
+        }
         events
     }
 }

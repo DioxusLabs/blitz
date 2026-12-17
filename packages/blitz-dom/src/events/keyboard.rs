@@ -97,13 +97,18 @@ pub(crate) fn handle_key_or_input_event(
                     ),
             };
 
+            let (selection_changed, selection) = input_data.selection_change_events(
+                previous_selection,
+                matches!(generated_event, Some(GeneratedTextInputEvent::Select)),
+            );
+            if let Some(selection) = selection {
+                doc.queue_ua_event(node_id, DomEventData::Select(selection), timestamp);
+            }
             if let Some(generated_event) = generated_event {
-                if matches!(generated_event, GeneratedTextInputEvent::Select)
-                    && let Some(selection) = input_data.selection_change(previous_selection)
-                {
-                    doc.queue_ua_event(node_id, DomEventData::Select(selection), timestamp);
-                }
                 doc.apply_generated_text_input_event(node_id, generated_event, timestamp);
+            }
+            if selection_changed {
+                doc.queue_selectionchange(node_id, timestamp);
             }
         }
     }
@@ -132,17 +137,20 @@ pub(crate) fn handle_before_input_event(
         };
         let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
     }
-    let input = if default_prevented {
-        None
-    } else {
-        input_data.apply_before_input_event(
+    if !default_prevented {
+        let previous = input_data.selection_endpoints();
+        let input = input_data.apply_before_input_event(
             &mut doc.font_ctx.lock().unwrap(),
             &mut doc.layout_ctx,
             event,
-        )
-    };
-    if let Some(input) = input {
-        doc.apply_generated_text_input_event(target, input, timestamp);
+        );
+        let selection_changed = input_data.selection_endpoints() != previous;
+        if let Some(input) = input {
+            doc.apply_generated_text_input_event(target, input, timestamp);
+        }
+        if selection_changed {
+            doc.queue_selectionchange(target, timestamp);
+        }
     }
     doc.finish_ime_commit(target, event, timestamp);
 }
@@ -242,6 +250,9 @@ impl BaseDocument {
             ),
             GeneratedTextInputEvent::Select | GeneratedTextInputEvent::PreEditChange => {
                 self.shell_provider.request_redraw();
+            }
+            GeneratedTextInputEvent::SelectionChange => {
+                self.queue_selectionchange(node_id, timestamp);
             }
             GeneratedTextInputEvent::Submit => {
                 self.commit_focused_input_change(node_id, timestamp);

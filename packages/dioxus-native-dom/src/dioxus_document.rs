@@ -397,7 +397,18 @@ impl EventHandler for DioxusEventHandler<'_> {
                 }))
             }
 
-            DomEventData::Select(data) => Some(wrap_event_data(NativeSelectionData(data.clone()))),
+            DomEventData::Select(data) => {
+                Some(wrap_event_data(NativeSelectionData(Some(data.clone()))))
+            }
+            DomEventData::SelectionChange => {
+                let selection = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.selection_data());
+                Some(wrap_event_data(NativeSelectionData(selection)))
+            }
 
             DomEventData::Submit(_) | DomEventData::Reset(_) => {
                 let submitter = match &event.data {

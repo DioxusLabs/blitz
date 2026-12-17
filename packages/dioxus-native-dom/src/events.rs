@@ -685,16 +685,17 @@ impl HasFocusData for NativeFocusData {
 }
 
 #[derive(Clone)]
-pub(crate) struct NativeSelectionData(pub(crate) BlitzSelectEvent);
+pub(crate) struct NativeSelectionData(pub(crate) Option<BlitzSelectEvent>);
 
 impl HasSelectionData for NativeSelectionData {
     fn selection(&self) -> Option<TextSelection> {
-        let direction = match self.0.direction {
+        let event = self.0.as_ref()?;
+        let direction = match event.direction {
             BlitzSelectionDirection::None => SelectionDirection::None,
             BlitzSelectionDirection::Forward => SelectionDirection::Forward,
             BlitzSelectionDirection::Backward => SelectionDirection::Backward,
         };
-        Some(TextSelection::new(self.0.utf16_range.into(), direction))
+        Some(TextSelection::new(event.utf16_range.into(), direction))
     }
 
     fn as_any(&self) -> &dyn Any {

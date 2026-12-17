@@ -234,7 +234,7 @@ impl<R: RealDom> WriteMutations for StackWriter<'_, R> {
     }
 }
 
-const EVENT_KIND_COUNT: usize = DomEventKind::WindowBlur as usize + 1;
+const EVENT_KIND_COUNT: usize = DomEventKind::SelectionChange as usize + 1;
 
 /// The state of the Dioxus integration with the RealDom
 #[derive(Debug)]

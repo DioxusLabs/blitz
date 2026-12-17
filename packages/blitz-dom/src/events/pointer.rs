@@ -367,8 +367,13 @@ pub(crate) fn handle_pointermove(
                 y: hit.y - content_box_offset.y + scroll_y,
             },
         );
-        if let Some(selection) = text_input_data.selection_change(previous_selection) {
+        let (selection_changed, selection) =
+            text_input_data.selection_change_events(previous_selection, true);
+        if let Some(selection) = selection {
             doc.queue_ua_event(target, DomEventData::Select(selection), timestamp);
+        }
+        if selection_changed {
+            doc.queue_selectionchange(target, timestamp);
         }
 
         changed = true;
@@ -537,7 +542,7 @@ pub(crate) fn handle_pointerdown(
             let click_count = doc.click_count;
             let node = &mut doc.nodes[actual_target];
             let el = node.data.downcast_element_mut().unwrap();
-            let selection =
+            let (selection_changed, selection) =
                 if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
                     let previous_selection = text_input_data.selection_endpoints();
                     text_input_data.click_at_point(
@@ -547,14 +552,17 @@ pub(crate) fn handle_pointerdown(
                         click_count,
                         mods.shift(),
                     );
-                    text_input_data.selection_change(previous_selection)
+                    text_input_data.selection_change_events(previous_selection, true)
                 } else {
-                    None
+                    (false, None)
                 };
 
             doc.set_focus_to_at(hit.node_id, timestamp);
             if let Some(selection) = selection {
                 doc.queue_ua_event(actual_target, DomEventData::Select(selection), timestamp);
+            }
+            if selection_changed {
+                doc.queue_selectionchange(actual_target, timestamp);
             }
         }
     }
