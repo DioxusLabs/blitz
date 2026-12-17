@@ -9,6 +9,7 @@ use parley_web::{
     Affinity, CaseTransform, InlineBuilder, InlineBuilderScratch, TextCase, TextOffsetMap,
     TextTransform,
 };
+use std::range::Range;
 
 /// The computed styles of a text node that the collapser and transformer read.
 #[derive(Clone, Copy)]
@@ -59,22 +60,22 @@ enum BoxKind {
     Floated,
 }
 
-/// An inline formatting context's content, in tree order. Node ids are `u32`s.
+/// An inline formatting context's content, in tree order.
 enum Item {
-    Text(u32, &'static str, Style),
-    InlineBox(u32, BoxKind),
-    LineBreak(u32),
+    Text(u64, &'static str, Style),
+    InlineBox(u64, BoxKind),
+    LineBreak(u64),
 }
 
 struct Laid {
     text: String,
     layout: Layout<()>,
-    map: TextOffsetMap<u32>,
+    map: TextOffsetMap,
 }
 
 impl Laid {
     /// The layout offset of every byte offset of text node `node`.
-    fn layout_offsets(&self, node: u32, len: usize) -> Vec<usize> {
+    fn layout_offsets(&self, node: u64, len: usize) -> Vec<usize> {
         (0..=len)
             .map(|source| self.map.layout_offset(node, source).unwrap())
             .collect()
@@ -120,7 +121,7 @@ fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
                 builder.push_inline_box(
                     node,
                     InlineBox {
-                        id: node.into(),
+                        id: node,
                         index: 0,
                         width: 1.0,
                         height: 1.0,
@@ -130,13 +131,7 @@ fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
                 );
             }
             Item::InlineBox(node, BoxKind::Floated) => {
-                builder.push_floated_box(
-                    node,
-                    FloatedBox {
-                        id: node.into(),
-                        index: 0,
-                    },
-                );
+                builder.push_floated_box(node, FloatedBox { id: node, index: 0 });
             }
             Item::LineBreak(node) => builder.push_line_break(node),
         }
@@ -145,6 +140,21 @@ fn lay_out(items: &[Item], width: Option<f32>) -> Laid {
     let (text, map) = builder.build_into(&mut layout);
     layout.break_all_lines(width);
     Laid { text, layout, map }
+}
+
+#[test]
+fn maps_full_width_node_ids() {
+    let node = u64::MAX;
+    let laid = lay_out(&[Item::Text(node, "x", NORMAL)], None);
+    assert_eq!(laid.map.layout_offset(node, 0), Some(0));
+    assert_eq!(
+        laid.map.source_position(0, Affinity::Downstream),
+        Some((node, 0))
+    );
+    assert_eq!(laid.map.layout_offset(u64::from(u32::MAX), 0), None);
+
+    let empty = lay_out(&[], None);
+    assert_eq!(empty.map.source_position(0, Affinity::Downstream), None);
 }
 
 use Item::{InlineBox as Box, LineBreak, Text};
@@ -217,6 +227,49 @@ fn language_sensitive_text_transforms() {
     assert_eq!(laid.layout_offsets(1, 7), [0, 1, 2, 2, 2, 4, 4, 5]);
 }
 
+#[cfg(feature = "text-transform-icu")]
+#[test]
+fn maps_the_deleted_combining_mark() {
+    for (lang, casing, source, text, offsets) in [
+        (
+            "lt",
+            TextCase::Uppercase,
+            "i\u{307}\u{301}b",
+            "I\u{301}B",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+        (
+            "tr",
+            TextCase::Lowercase,
+            "I\u{307}\u{323}B",
+            "i\u{323}b",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+        (
+            "tr",
+            TextCase::Lowercase,
+            "I\u{323}\u{307}B",
+            "i\u{323}b",
+            [0, 1, 2, 3, 3, 3, 4],
+        ),
+        (
+            "lt",
+            TextCase::Uppercase,
+            "i\u{307}\u{307}b",
+            "I\u{307}B",
+            [0, 1, 1, 1, 2, 3, 4],
+        ),
+    ] {
+        let style = Style {
+            lang,
+            ..transformed(case(casing))
+        };
+        let laid = lay_out(&[Text(1, source, style)], None);
+        assert_eq!(laid.text, text, "{source:?}");
+        assert_eq!(laid.layout_offsets(1, source.len()), offsets, "{source:?}");
+    }
+}
+
 #[test]
 fn full_width_collapses_to_ideographic_space() {
     let laid = lay_out(&[Text(1, "a  b", transformed(FULL_WIDTH))], None);
@@ -245,7 +298,7 @@ fn breaks_and_inline_boxes() {
     assert_eq!(laid.layout_offsets(1, 5), [0, 1, 1, 2, 2, 3]);
     // " c" -> "c": its space collapsed into the one before the float.
     assert_eq!(laid.layout_offsets(5, 2), [7, 7, 8]);
-    assert_eq!(laid.map.layout_range(6), Some(8..9));
+    assert_eq!(laid.map.layout_range(6), Some(Range::from(8..9)));
 }
 
 #[test]
@@ -261,7 +314,7 @@ fn out_of_flow_boxes_follow_pending_space() {
         None,
     );
     assert_eq!(laid.text, "a b");
-    assert_eq!(laid.map.layout_range(2), Some(2..2));
+    assert_eq!(laid.map.layout_range(2), Some(Range::from(2..2)));
     let anchor = laid
         .layout
         .floated_boxes()

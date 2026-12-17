@@ -105,6 +105,7 @@ css/css-transitions/properties-value-implicit-001.html transition-events
 css/css-transitions/properties-value-inherit-001.html transition-events
 css/css-transitions/properties-value-inherit-002.html transition-events
 css/css-transitions/properties-value-inherit-003.html transition-events
+css/css-transitions/pseudo-elements-001.html transition-events
 css/css-transitions/transition-in-iframe-001.html dynamic-load-events
 css/css-transitions/transitioncancel-003.html transition-events
 css/css-ui/resize-015.html manual-interaction

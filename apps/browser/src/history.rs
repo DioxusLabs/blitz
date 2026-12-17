@@ -1,6 +1,7 @@
-use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::Request;
 use dioxus_native::prelude::*;
+use tokio::sync::mpsc;
 
 pub type SyncStore<T> = Store<T, CopyValue<T, SyncStorage>>;
 
@@ -94,12 +95,23 @@ impl HistoryNav for SyncStore<History> {
     }
 }
 
+#[derive(Clone)]
+pub struct NewTabRequests(pub mpsc::UnboundedSender<Request>);
+
 pub struct BrowserNavProvider {
     pub history: SyncStore<History>,
+    pub new_tab_requests: NewTabRequests,
 }
 
 impl NavigationProvider for BrowserNavProvider {
     fn navigate_to(&self, options: NavigationOptions) {
-        HistoryNav::navigate(&self.history, options.into_request());
+        match options.target {
+            NavigationTarget::Blank => {
+                let _ = self.new_tab_requests.0.send(options.into_request());
+            }
+            NavigationTarget::Self_ | NavigationTarget::Parent | NavigationTarget::Top => {
+                HistoryNav::navigate(&self.history, options.into_request());
+            }
+        }
     }
 }

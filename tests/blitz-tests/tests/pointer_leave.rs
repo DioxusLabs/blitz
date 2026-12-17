@@ -110,6 +110,33 @@ fn child_go(parent: &PlainDocument, host: NodeId) -> NodeId {
 }
 
 #[test]
+fn pointer_hover_is_forwarded_in_the_child_viewport_coordinates() {
+    let window = Arc::new(Window::default());
+    let (mut parent, host) = hosted_doc(&window);
+    let go = child_go(&parent, host);
+    parent.0.viewport_mut().window_size.1 = 250;
+    parent.0.resolve_at_time_origin();
+    parent.0.scroll_viewport_by(0.0, -30.0);
+    assert_eq!(parent.0.viewport_scroll().y, 30.0);
+
+    let mut event = mouse_event(10.0, 25.0);
+    event.coords.page_y = 55.0;
+    send(
+        &mut parent,
+        UiEvent::untimed(UiEventData::PointerMove(event)),
+    );
+    assert_ne!(child_hover(&parent, host), Some(go));
+
+    let mut event = mouse_event(10.0, 10.0);
+    event.coords.page_y = 40.0;
+    send(
+        &mut parent,
+        UiEvent::untimed(UiEventData::PointerMove(event)),
+    );
+    assert_eq!(child_hover(&parent, host), Some(go));
+}
+
+#[test]
 fn leaving_host_clears_sub_document_hover() {
     let window = Arc::new(Window::default());
     let (mut parent, host) = hosted_doc(&window);

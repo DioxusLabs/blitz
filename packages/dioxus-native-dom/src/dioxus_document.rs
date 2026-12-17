@@ -1,9 +1,10 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeAnimationData, NativeConverter, NativeDragData, NativeFocusData,
-    NativeFormData, NativePointerData, NativeResizeData, NativeScrollData, NativeTouchData,
-    NativeTransitionData, NativeWheelData, NodeHandle,
+    BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData, NativeClipboardData,
+    NativeCompositionData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
+    NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
+    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -359,6 +360,10 @@ impl EventHandler for DioxusEventHandler<'_> {
             }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
+            DomEventData::SelectStart
+            | DomEventData::WindowResize(_)
+            | DomEventData::WindowFocus
+            | DomEventData::WindowBlur => None,
 
             DomEventData::Focus(_) => Some(wrap_event_data(NativeFocusData)),
             DomEventData::Blur(_) => Some(wrap_event_data(NativeFocusData)),
@@ -371,6 +376,20 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
             }
 
+            DomEventData::BeforeInput(data) => {
+                let value = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.editor.raw_text().to_string())
+                    .unwrap_or_default();
+                Some(wrap_event_data(NativeBeforeInputData {
+                    event: data.clone(),
+                    value,
+                }))
+            }
+
             DomEventData::Input(data) | DomEventData::Change(data) => {
                 Some(wrap_event_data(NativeFormData {
                     value: data.value.clone(),
@@ -378,10 +397,27 @@ impl EventHandler for DioxusEventHandler<'_> {
                 }))
             }
 
-            DomEventData::Submit(data) => {
+            DomEventData::Select(data) => {
+                Some(wrap_event_data(NativeSelectionData(Some(data.clone()))))
+            }
+            DomEventData::SelectionChange => {
+                let selection = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.selection_data());
+                Some(wrap_event_data(NativeSelectionData(selection)))
+            }
+
+            DomEventData::Submit(_) | DomEventData::Reset(_) => {
+                let submitter = match &event.data {
+                    DomEventData::Submit(data) => data.submitter,
+                    _ => None,
+                };
                 let entries = doc
                     .inner()
-                    .construct_form_entry_list(event.target, data.submitter);
+                    .construct_form_entry_list(event.target, submitter);
                 let values = entries
                     .iter()
                     .map(|Entry { name, value }| {
@@ -398,7 +434,12 @@ impl EventHandler for DioxusEventHandler<'_> {
                 }))
             }
 
-            // TODO: Implement IME handling
+            DomEventData::CompositionStart(event)
+            | DomEventData::CompositionUpdate(event)
+            | DomEventData::CompositionEnd(event) => {
+                Some(wrap_event_data(NativeCompositionData(event.clone())))
+            }
+
             DomEventData::Ime(_) => None,
 
             // AppleStandardKeybinding events are not exposed to script
@@ -408,6 +449,13 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::DragOver(devent)
             | DomEventData::DragLeave(devent)
             | DomEventData::Drop(devent) => Some(wrap_event_data(NativeDragData(devent.clone()))),
+            DomEventData::Copy(event) | DomEventData::Cut(event) | DomEventData::Paste(event) => {
+                Some(wrap_event_data(NativeClipboardData {
+                    event: event.clone(),
+                }))
+            }
+            DomEventData::Load => Some(wrap_event_data(NativeLoadData { load_error: false })),
+            DomEventData::Error => Some(wrap_event_data(NativeLoadData { load_error: true })),
         };
 
         let Some(event_data) = event_data else {

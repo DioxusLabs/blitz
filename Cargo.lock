@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "blitz"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "anyrender_vello",
  "blitz-dom",
@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-dom"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-html"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "blitz-dom",
  "blitz-traits",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-net"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "blitz-traits",
  "data-url",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-paint"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-shell"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "accesskit",
  "accesskit_xplat",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-test-harness"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "blitz-dom",
  "blitz-html",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-tests"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-traits"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "atomic_refcell",
  "bitflags 2.13.2",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-vibey-cdp-server"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "blitz-chrome-devtools-frontend",
  "blitz-dom",
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "blitz-vibey-script"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "blitz-dom",
  "blitz-html",
@@ -6312,7 +6312,7 @@ dependencies = [
 
 [[package]]
 name = "parley_web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "icu_casemap",
  "icu_locale_core",
@@ -8220,7 +8220,7 @@ dependencies = [
 
 [[package]]
 name = "stylo_taffy"
-version = "0.3.0-beta.7"
+version = "0.3.0-beta.8"
 dependencies = [
  "bitflags 2.13.2",
  "stylo",
@@ -8390,9 +8390,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",

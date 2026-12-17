@@ -212,7 +212,7 @@ fn own_point(doc: &BaseDocument, point: Point) -> Option<Point> {
             _ => None,
         };
         if let Some(offset) =
-            source.and_then(|source| layout.offset_map.layout_offset(node.id, source))
+            source.and_then(|source| layout.offset_map.layout_offset(node.id.as_u64(), source))
         {
             return Some((root, offset));
         }

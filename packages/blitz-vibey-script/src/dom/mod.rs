@@ -33,6 +33,22 @@ pub(crate) struct NodeRef {
     pub node_id: NodeId,
 }
 
+/// Generated boxes may be replaced on restyle. Keep their owner instead.
+#[derive(Trace, Finalize, JsData)]
+pub(crate) struct ComputedStyleRef {
+    #[unsafe_ignore_trace]
+    pub owner: NodeId,
+    #[unsafe_ignore_trace]
+    pub target: StyleTarget,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StyleTarget {
+    Element,
+    Before,
+    After,
+}
+
 /// Fetch the [`DomCtx`] from the Boa context's host-defined data
 pub(crate) fn dom_ctx(context: &mut Context) -> JsResult<DomCtx> {
     context.get_data::<DomCtx>().cloned().ok_or_else(|| {
@@ -320,11 +336,13 @@ pub(crate) const ON_EVENT_TYPES: &[&str] = &[
     "keypress",
     "input",
     "change",
+    "select",
     "focus",
     "blur",
     "focusin",
     "focusout",
     "submit",
+    "reset",
     "scroll",
     "scrollend",
     "wheel",
