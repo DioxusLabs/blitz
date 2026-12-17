@@ -1373,6 +1373,15 @@ impl Node {
         out
     }
 
+    pub(crate) fn textarea_default_value(&self) -> String {
+        let text = self.text_content();
+        if !text.is_empty() {
+            text
+        } else {
+            self.attr(local_name!("value")).unwrap_or("").to_string()
+        }
+    }
+
     fn write_text_content(&self, out: &mut String) {
         match &self.data {
             NodeData::Text(data) => {
