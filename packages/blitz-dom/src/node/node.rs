@@ -1,4 +1,6 @@
+use super::SpecialElementData;
 use crate::Document;
+use crate::layout::damage::ALL_DAMAGE;
 use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 use bitflags::bitflags;
 use blitz_traits::events::{
@@ -252,6 +254,18 @@ impl Node {
             }
             NodeData::Document(data) => data.layout_data.as_deref_mut(),
             _ => None,
+        }
+    }
+
+    /// Clear any loaded image on this node and invalidate layout/paint.
+    pub fn clear_image_data(&mut self) {
+        let Some(el) = self.element_data_mut() else {
+            return;
+        };
+        if matches!(el.special_data, SpecialElementData::Image(_)) {
+            el.special_data = SpecialElementData::None;
+            self.clear_layout_cache();
+            self.insert_damage(ALL_DAMAGE);
         }
     }
 

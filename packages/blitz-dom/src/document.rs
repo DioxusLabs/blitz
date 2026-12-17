@@ -427,8 +427,7 @@ pub struct BaseDocument {
 
     /// Tracks in-flight image requests. When an image is being fetched, additional
     /// requests for the same URL are queued here instead of starting new fetches.
-    /// Value is a list of (node_id, image_type) pairs waiting for the image.
-    pub(crate) pending_images: HashMap<String, Vec<(NodeId, ImageType)>>,
+    pub(crate) pending_images: HashMap<String, PendingImage>,
 
     /// Nodes whose `background-image`/`mask-image` layers need flushing to
     /// dedicated storage on the node because their style changed (populated by
@@ -463,6 +462,12 @@ pub struct BaseDocument {
     pub(crate) devtools_title: Option<String>,
     /// Reusable buffers for document-wide passes.
     pub(crate) scratch: DocumentScratch,
+}
+
+/// An in-flight image fetch and the nodes waiting on it.
+pub(crate) struct PendingImage {
+    pub(crate) request_id: usize,
+    pub(crate) waiters: Vec<(NodeId, ImageType)>,
 }
 
 /// Buffers reused across runs of document-wide passes to avoid reallocating
@@ -765,36 +770,74 @@ impl BaseDocument {
     /// in which case `node_id` is queued for it. Callers check `image_cache` first.
     pub(crate) fn fetch_image(&mut self, url: url::Url, node_id: NodeId, image_type: ImageType) {
         let waiting = (node_id, image_type);
-        if let Some(waiting_list) = self.pending_images.get_mut(url.as_str()) {
+        if let Some(pending) = self.pending_images.get_mut(url.as_str()) {
             #[cfg(feature = "tracing")]
             tracing::info!("Image {url} already pending, queueing node {node_id}");
-            if !waiting_list.contains(&waiting) {
-                waiting_list.push(waiting);
+            if !pending.waiters.contains(&waiting) {
+                pending.waiters.push(waiting);
             }
             return;
         }
 
         #[cfg(feature = "tracing")]
         tracing::info!("Fetching image {url}");
-        self.pending_images
-            .insert(url.as_str().to_string(), vec![waiting]);
         let mut request = self.build_request(url.clone());
         request.headers.insert(
             http::header::ACCEPT,
             http::HeaderValue::from_static("image/*, */*;q=0.8"),
         );
-        self.net_provider.fetch(
+        let handler = ResourceHandler::new(
+            self.tx.clone(),
             self.id(),
-            request,
-            ResourceHandler::boxed(
-                self.tx.clone(),
-                self.id(),
-                None, // Don't pass node_id, we'll handle it via pending_images
-                url,
-                self.shell_provider.clone(),
-                ImageHandler::new(image_type, self.font_ctx.clone()),
-            ),
+            None, // Don't pass node_id, we'll handle it via pending_images
+            url.clone(),
+            self.shell_provider.clone(),
+            ImageHandler::new(image_type, self.font_ctx.clone()),
         );
+        self.pending_images.insert(
+            url.as_str().to_string(),
+            PendingImage {
+                request_id: handler.request_id(),
+                waiters: vec![waiting],
+            },
+        );
+        self.net_provider
+            .fetch(self.id(), request, Box::new(handler));
+    }
+
+    /// Remove `node_id` from all in-flight `ImageType::Image` waiter lists without
+    /// dropping the `pending_images` entry itself (preserving in-flight coalescing).
+    pub(crate) fn remove_pending_image_waiter(&mut self, node_id: NodeId) {
+        let target = (node_id, ImageType::Image);
+        for pending in self.pending_images.values_mut() {
+            pending.waiters.retain(|entry| *entry != target);
+        }
+    }
+
+    /// Remove and return the waiters for `request_url`, if `request_id` is its current request.
+    fn take_pending_image(
+        &mut self,
+        request_url: &str,
+        request_id: usize,
+    ) -> Vec<(NodeId, ImageType)> {
+        match self.pending_images.get(request_url) {
+            Some(pending) if pending.request_id == request_id => {
+                self.pending_images.remove(request_url).unwrap().waiters
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `node_id` is an in-document element whose current image source
+    /// resolves to `request_url`.
+    fn node_matches_image_url(&self, node_id: NodeId, request_url: &str) -> bool {
+        self.get_node(node_id)
+            .filter(|node| node.flags.is_in_document())
+            .and_then(|node| node.element_data())
+            .and_then(|el| el.image_source_attr())
+            .filter(|src| !src.is_empty())
+            .and_then(|src| self.resolve_url(src))
+            .is_some_and(|resolved| resolved.as_str() == request_url)
     }
 
     pub fn favicon_url(&self) -> Option<String> {
@@ -1717,10 +1760,7 @@ impl BaseDocument {
         let resource = match res.result {
             Ok(resource) => resource,
             Err(err) => {
-                let waiting_nodes = self
-                    .pending_images
-                    .remove(&res.request_url)
-                    .unwrap_or_default();
+                let waiting_nodes = self.take_pending_image(&res.request_url, res.request_id);
                 #[cfg(feature = "tracing")]
                 tracing::warn!(
                     url = res.request_url.as_str(),
@@ -1729,7 +1769,8 @@ impl BaseDocument {
                     "Resource load failed"
                 );
                 #[cfg(not(feature = "tracing"))]
-                let _ = (waiting_nodes, err);
+                let _ = err;
+                self.handle_failed_image(&res.request_url, waiting_nodes);
                 return;
             }
         };
@@ -1750,13 +1791,13 @@ impl BaseDocument {
             Resource::Image(_kind, width, height, image_data) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
-                self.apply_loaded_image(&res.request_url, image);
+                self.apply_loaded_image(&res.request_url, res.request_id, image);
             }
             #[cfg(feature = "svg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Svg(svg);
-                self.apply_loaded_image(&res.request_url, image);
+                self.apply_loaded_image(&res.request_url, res.request_id, image);
             }
             Resource::DocumentSrc(html) => {
                 let Some(node_id) = res.node_id else {
@@ -1820,9 +1861,8 @@ impl BaseDocument {
 
     /// Cache a loaded image and apply it to all nodes waiting on it
     /// (`<img>` elements, `background-image` layers and `mask-image` layers).
-    fn apply_loaded_image(&mut self, request_url: &str, image: ImageData) {
-        // Get all nodes waiting for this image
-        let waiting_nodes = self.pending_images.remove(request_url).unwrap_or_default();
+    fn apply_loaded_image(&mut self, request_url: &str, request_id: usize, image: ImageData) {
+        let waiting_nodes = self.take_pending_image(request_url, request_id);
 
         #[cfg(feature = "tracing")]
         tracing::info!(
@@ -1836,12 +1876,12 @@ impl BaseDocument {
 
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
-            let Some(node) = self.get_node_mut(node_id) else {
-                continue;
-            };
-
             match image_type {
                 ImageType::Image => {
+                    if !self.node_matches_image_url(node_id, request_url) {
+                        continue;
+                    }
+                    let node = &mut self.nodes[node_id];
                     let element = node.element_data_mut().unwrap();
                     #[cfg(feature = "custom-widget")]
                     if element.custom_widget_data().is_some() {
@@ -1854,6 +1894,9 @@ impl BaseDocument {
                     node.insert_damage(ALL_DAMAGE);
                 }
                 ImageType::Background(idx) | ImageType::Mask(idx) => {
+                    let Some(node) = self.get_node_mut(node_id) else {
+                        continue;
+                    };
                     let layer_image = node.element_data_mut().and_then(|el| {
                         let images = match image_type {
                             ImageType::Background(_) => &mut el.background_images,
@@ -1870,6 +1913,15 @@ impl BaseDocument {
                         layer_image.image = image.clone();
                     }
                 }
+            }
+        }
+    }
+
+    /// Clear stale image data for elements whose fetch or decode failed.
+    fn handle_failed_image(&mut self, request_url: &str, waiting_nodes: Vec<(NodeId, ImageType)>) {
+        for (node_id, image_type) in waiting_nodes {
+            if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
+                self.nodes[node_id].clear_image_data();
             }
         }
     }

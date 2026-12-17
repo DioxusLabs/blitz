@@ -598,6 +598,9 @@ impl DocumentMutator<'_> {
         } else if (tag, attr) == tag_and_attr!("iframe", "srcdoc") && node_is_in_document {
             // Fall back to loading from the `src` attribute (if any)
             self.load_iframe(node_id);
+        } else if (tag, attr) == tag_and_attr!("img", "src") && node_is_in_document {
+            self.doc.remove_pending_image_waiter(node_id);
+            self.doc.nodes[node_id].clear_image_data();
         }
         if selection_changed {
             self.doc
@@ -1476,21 +1479,20 @@ impl<'doc> DocumentMutator<'doc> {
     /// Load the image of an `<img>`, or the href of an SVG `<image>` or `<feImage>`,
     /// which usvg reads from the image cache when parsing the `<svg>`.
     fn load_image(&mut self, target_id: NodeId) {
+        self.doc.remove_pending_image_waiter(target_id);
+
         let Some(element) = self.doc.nodes[target_id].element_data() else {
             return;
         };
-        let raw_src = if element.name.ns == ns!(svg) {
-            // usvg resolves `data:` URLs and `#fragment` references itself
-            element
-                .svg_href()
-                .filter(|href| !href.starts_with('#') && !is_data_url(href))
-        } else {
-            element.attr(local_name!("src"))
-        };
-        let Some(raw_src) = raw_src.filter(|src| !src.is_empty()) else {
-            return;
-        };
-        let Some(src) = self.doc.resolve_url(raw_src) else {
+        let is_html_img = element.is_html_img();
+        let Some(src) = element
+            .image_source_attr()
+            .filter(|src| !src.is_empty())
+            .and_then(|src| self.doc.resolve_url(src))
+        else {
+            if is_html_img {
+                self.doc.nodes[target_id].clear_image_data();
+            }
             return;
         };
 
@@ -1612,7 +1614,7 @@ impl<'doc> DocumentMutator<'doc> {
 }
 
 /// Set 'checked' state on an input based on given attributevalue
-fn is_data_url(url: &str) -> bool {
+pub(crate) fn is_data_url(url: &str) -> bool {
     url.trim_start()
         .get(..5)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
