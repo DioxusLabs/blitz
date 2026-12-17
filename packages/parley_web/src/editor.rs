@@ -39,6 +39,12 @@ fn grapheme_boundaries(text: &str) -> Vec<usize> {
     boundaries
 }
 
+/// `offset`, clamped to `text`, if it is a character boundary.
+fn clamped_char_boundary(text: &str, offset: usize) -> Option<usize> {
+    let offset = offset.min(text.len());
+    text.is_char_boundary(offset).then_some(offset)
+}
+
 fn mask_chars(count: usize) -> String {
     std::iter::repeat_n(MASK_CHAR, count).collect()
 }
@@ -492,6 +498,78 @@ where
     forward! {
         /// Remove the IME preedit text.
         clear_compose();
+    }
+
+    /// Delete up to `before_bytes` of the value before the selection and up to `after_bytes`
+    /// after it, keeping the selection and any IME preedit text. A side that would end inside a
+    /// character is left alone. Returns whether anything was deleted.
+    pub fn delete_surrounding(&mut self, before_bytes: usize, after_bytes: usize) -> bool {
+        // Preedit text is not part of the value: the place it will be inserted acts as the caret.
+        let (anchor, focus) = match self.editor.editor.raw_compose() {
+            Some(compose) => {
+                let caret = self.editor.value_offset(compose.start);
+                (caret, caret)
+            }
+            None => (
+                self.editor.selection_anchor(),
+                self.editor.selection_focus(),
+            ),
+        };
+        let selection = Range::from(anchor.min(focus)..anchor.max(focus));
+
+        let value = self.editor.text();
+        let start = clamped_char_boundary(&value, selection.start.saturating_sub(before_bytes))
+            .unwrap_or(selection.start);
+        let end = clamped_char_boundary(&value, selection.end.saturating_add(after_bytes))
+            .unwrap_or(selection.end);
+        if start == selection.start && end == selection.end {
+            return false;
+        }
+
+        let mut value = value.into_owned();
+        value.replace_range(selection.end..end, "");
+        value.replace_range(start..selection.start, "");
+        let shift = selection.start - start;
+        self.set_value_keeping_preedit(value, anchor - shift, focus - shift);
+        true
+    }
+
+    /// Replace the value and select `anchor..focus` of it. Any IME preedit text is kept, with
+    /// its cursor, and inserted at `anchor`.
+    fn set_value_keeping_preedit(&mut self, value: String, anchor: usize, focus: usize) {
+        let plain = &self.editor.editor;
+        let preedit = plain.raw_compose().clone().map(|compose| {
+            let selection = plain.raw_selection();
+            let offset = |index: usize| index.clamp(compose.start, compose.end) - compose.start;
+            let cursor = (
+                offset(selection.anchor().index()),
+                offset(selection.focus().index()),
+            );
+            (plain.raw_text()[compose].to_string(), cursor)
+        });
+
+        let (mut displayed, anchor, focus) = if self.editor.is_masked() {
+            let mask = Mask::new(value);
+            let displayed = mask.displayed();
+            let (anchor, focus) = (mask.displayed_offset(anchor), mask.displayed_offset(focus));
+            self.editor.mask = Some(mask);
+            (displayed, anchor, focus)
+        } else {
+            (value, anchor, focus)
+        };
+
+        let Some((preedit, (cursor_anchor, cursor_focus))) = preedit else {
+            self.editor.editor.set_text(&displayed);
+            self.select_displayed(anchor, focus);
+            return;
+        };
+        displayed.insert_str(anchor, &preedit);
+        // Set the preedit range directly rather than with `set_compose`, so that it stays exact
+        // even if the edit joined two grapheme clusters, and the cursor stays hidden or shown.
+        let mut plain = self.plain();
+        plain.editor.set_text(&displayed);
+        plain.set_compose_byte_range(anchor, anchor + preedit.len());
+        plain.select_byte_range(anchor + cursor_anchor, anchor + cursor_focus);
     }
 
     // --- Moving the caret ---
