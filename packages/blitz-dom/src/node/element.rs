@@ -582,7 +582,7 @@ impl ElementData {
     }
 
     pub fn is_html_img(&self) -> bool {
-        self.name.ns == markup5ever::ns!(html) && self.name.local == local_name!("img")
+        self.name.expanded() == nsname!(html:"img")
     }
 
     pub(crate) fn image_source_attr(&self) -> Option<&str> {
