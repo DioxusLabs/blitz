@@ -1,0 +1,28 @@
+[package]
+name = "blitz-render-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96.0"
+description = "Python bindings for Blitz: render HTML/CSS to PNG or RGBA images"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/blitz"
+readme = "README.md"
+publish = false
+exclude = ["/dist"]
+
+[lib]
+name = "blitz_render_python"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+
+blitz-render = { path = "../../packages/blitz-render" }
+
+# Not used directly: loads fontconfig at runtime (Linux) so that wheels don't link against it
+fontique = { version = "0.14.0", features = ["fontconfig-dlopen"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

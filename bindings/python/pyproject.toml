@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "blitz-render"
+description = "Render HTML/CSS to PNG or RGBA images using the Blitz engine"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT OR Apache-2.0"
+keywords = ["html", "css", "render", "screenshot", "image", "blitz"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Text Processing :: Markup :: HTML",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://blitz.is"
+Repository = "https://github.com/DioxusLabs/blitz"
+
+[dependency-groups]
+dev = ["pytest>=8", "pillow>=10"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "blitz_render._native"
+locked = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

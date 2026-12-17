@@ -7,6 +7,7 @@ members = [
     "packages/blitz-html",
     "packages/blitz-net",
     "packages/blitz-paint",
+    "packages/blitz-render",
     "packages/blitz-vibey-script",
     "packages/blitz-shell",
     "packages/blitz-vibey-cdp-server",
@@ -29,7 +30,8 @@ members = [
     "examples/wgpu_texture",
     "examples/wasm_hello",
 ]
-exclude = ["sites"]
+# bindings/python is built with maturin, and links against Python
+exclude = ["sites", "bindings/python"]
 resolver = "2"
 
 [workspace.package]
