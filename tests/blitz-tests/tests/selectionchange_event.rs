@@ -19,7 +19,7 @@ impl EventHandler for &mut SelectionChanges {
         &mut self,
         chain: &[NodeId],
         event: &mut DomEvent,
-        _doc: &mut dyn Document,
+        doc: &mut dyn Document,
         state: &mut EventState,
     ) {
         match event.data {
@@ -27,8 +27,10 @@ impl EventHandler for &mut SelectionChanges {
                 assert_eq!(event.name(), "selectionchange");
                 assert_eq!(event.data.kind(), DomEventKind::SelectionChange);
                 assert_eq!(event.source, EventDispatchSource::UserAgent);
-                assert_eq!(chain, [event.target]);
-                assert!(!event.bubbles);
+                assert_eq!(chain[0], event.target);
+                let is_document = event.target == doc.inner().root_node().id;
+                assert_eq!(event.bubbles, !is_document);
+                assert_eq!(chain.len() == 1, is_document);
                 assert!(!event.cancelable);
                 self.targets.push(event.target);
             }

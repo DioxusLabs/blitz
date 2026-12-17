@@ -916,7 +916,15 @@ impl BaseDocument {
             return;
         }
         self.pending_selectionchange.push(target);
-        self.queue_ua_event(target, DomEventData::SelectionChange, timestamp);
+        let mut event = DomEvent::new(
+            target,
+            DomEventData::SelectionChange,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        );
+        // Bubbles from text controls, but not when fired at the document.
+        event.bubbles = target != self.root_node_id;
+        self.queue_event(event);
     }
 
     /// Take the next queued event (see [`queue_event`](Self::queue_event)), discarding

@@ -36,7 +36,7 @@ fn selectionchange_coalesces_per_target_and_requeues_during_dispatch() {
         const s = getSelection(), text = para.firstChild;
         const describe = (event, target) =>
             event.constructor === Event && event.target === target &&
-            event.isTrusted && !event.bubbles && !event.cancelable;
+            event.isTrusted && event.bubbles === (target !== document) && !event.cancelable;
         document.addEventListener("selectionchange", (event) => {
             __blitz_send_message("document:" + describe(event, document) + ":" + s);
             if (String(s) === "ab") s.removeAllRanges();
