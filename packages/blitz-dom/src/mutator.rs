@@ -4,7 +4,7 @@ use blitz_traits::devtools::{
 };
 use blitz_traits::events::DomEventData;
 use blitz_traits::node_id::NodeId;
-use markup5ever::LocalName;
+use markup5ever::{LocalName, ns};
 use std::collections::HashSet;
 use std::mem;
 use std::ops::{Deref, DerefMut};
@@ -336,10 +336,11 @@ impl DocumentMutator<'_> {
             }
         }
 
-        let image_source_changed = self.doc.nodes[node_id]
-            .element_data()
-            .is_some_and(|element| element.is_image_source_attr(&name));
-        if image_source_changed {
+        let html_image_src_changed = name.expanded() == nsname!("src")
+            && self.doc.nodes[node_id]
+                .element_data()
+                .is_some_and(ElementData::is_html_img);
+        if html_image_src_changed {
             self.doc.remove_image_waiter(node_id);
         }
 
@@ -451,7 +452,7 @@ impl DocumentMutator<'_> {
             {
                 set_input_checked_state(element, value.to_string());
             }
-            if image_source_changed {
+            if html_image_src_changed {
                 node.clear_image_data();
             }
             return;
@@ -465,7 +466,14 @@ impl DocumentMutator<'_> {
 
         if (tag, attr) == tag_and_attr!("input", "checked") {
             set_input_checked_state(element, value.to_string());
-        } else if image_source_changed {
+        } else if html_image_src_changed
+            || (cfg!(feature = "svg")
+                && matches!(
+                    element.name.expanded(),
+                    nsname!(svg:"image") | nsname!(svg:"feImage")
+                )
+                && *attr == local_name!("href"))
+        {
             self.load_image(node_id);
         } else if (tag, attr) == tag_and_attr!("canvas", "src") {
             self.load_custom_paint_src(node_id);
@@ -497,13 +505,13 @@ impl DocumentMutator<'_> {
             }
         }
 
-        let image_source_changed = self.doc.nodes[node_id]
-            .element_data()
-            .is_some_and(|element| {
-                element.is_image_source_attr(&name)
-                    && element.attrs.iter().any(|attr| attr.name == name)
-            });
-        if image_source_changed {
+        let html_image_src_changed = name.expanded() == nsname!("src")
+            && self.doc.nodes[node_id]
+                .element_data()
+                .is_some_and(|element| {
+                    element.is_html_img() && element.attrs.iter().any(|attr| attr.name == name)
+                });
+        if html_image_src_changed {
             self.doc.remove_image_waiter(node_id);
         }
 
@@ -603,12 +611,8 @@ impl DocumentMutator<'_> {
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         } else if (tag, attr) == tag_and_attr!("input", "checked") {
             element.set_checkbox_input_checked(false);
-        } else if image_source_changed {
-            let load_svg_fallback = node_is_in_document && element.is_svg_image();
+        } else if html_image_src_changed {
             node.clear_image_data();
-            if load_svg_fallback {
-                self.load_image(node_id);
-            }
         } else if (tag, attr) == tag_and_attr!("canvas", "src") {
             self.recompute_is_animating = true;
         } else if (tag, attr) == tag_and_attr!("link", "href") {
@@ -1289,8 +1293,8 @@ impl<'doc> DocumentMutator<'doc> {
                 "img" if element.is_html_img() => {
                     self.eager_op_queue.push(SpecialOp::LoadImage(node_id));
                 }
-                "image" | "feImage" if element.is_svg_image() => {
-                    self.eager_op_queue.push(SpecialOp::LoadImage(node_id));
+                "image" | "feImage" if cfg!(feature = "svg") && element.name.ns == ns!(svg) => {
+                    self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
                 }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),
                 "canvas" => self
@@ -1504,8 +1508,18 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         }
         let is_html_image = element.is_html_img();
-        let Some(raw_src) = element.image_source_attr() else {
-            self.doc.nodes[target_id].clear_image_data();
+        let raw_src = if element.name.ns == ns!(svg) {
+            // usvg resolves `data:` URLs and `#fragment` references itself
+            element
+                .svg_href()
+                .filter(|href| !href.starts_with('#') && !is_data_url(href))
+        } else {
+            element.image_source_attr()
+        };
+        let Some(raw_src) = raw_src else {
+            if is_html_image {
+                self.doc.nodes[target_id].clear_image_data();
+            }
             return;
         };
         let resolved_src = if raw_src.is_empty() {
@@ -1514,8 +1528,8 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.resolve_url(raw_src)
         };
         let Some(src) = resolved_src else {
-            self.doc.nodes[target_id].clear_image_data();
             if is_html_image {
+                self.doc.nodes[target_id].clear_image_data();
                 self.doc
                     .queue_ua_event(target_id, DomEventData::Error, self.doc.frame_time());
             }
@@ -1641,6 +1655,12 @@ impl<'doc> DocumentMutator<'doc> {
             self.append_children(button_id, &[button_text_id]);
         }
     }
+}
+
+fn is_data_url(url: &str) -> bool {
+    url.trim_start()
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
 /// Set 'checked' state on an input based on given attributevalue

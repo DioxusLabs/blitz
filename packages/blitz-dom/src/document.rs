@@ -1753,16 +1753,12 @@ impl BaseDocument {
                 let _ = err;
                 for (node_id, image_type) in waiting_nodes {
                     if image_type != ImageType::Image
-                        || !self.is_current_image_src(node_id, &res.request_url)
+                        || !self.is_current_html_image_src(node_id, &res.request_url)
                     {
                         continue;
                     }
-                    let node = &mut self.nodes[node_id];
-                    let is_html_img = node.element_data().is_some_and(ElementData::is_html_img);
-                    node.clear_image_data();
-                    if is_html_img {
-                        self.queue_ua_event(node_id, DomEventData::Error, self.frame_time());
-                    }
+                    self.nodes[node_id].clear_image_data();
+                    self.queue_ua_event(node_id, DomEventData::Error, self.frame_time());
                 }
                 return;
             }
@@ -1888,7 +1884,12 @@ impl BaseDocument {
 
         // Apply to all waiting nodes
         for (node_id, image_type) in waiting_nodes {
-            if image_type == ImageType::Image && !self.is_current_image_src(node_id, request_url) {
+            let is_html_image = image_type == ImageType::Image
+                && self
+                    .get_node(node_id)
+                    .and_then(|node| node.element_data())
+                    .is_some_and(ElementData::is_html_img);
+            if is_html_image && !self.is_current_html_image_src(node_id, request_url) {
                 continue;
             }
             let Some(node) = self.get_node_mut(node_id) else {
@@ -1898,7 +1899,10 @@ impl BaseDocument {
             match image_type {
                 ImageType::Image => {
                     let element = node.element_data_mut().unwrap();
-                    let is_html_image = element.is_html_img();
+                    #[cfg(feature = "custom-widget")]
+                    if element.custom_widget_data().is_some() {
+                        continue;
+                    }
                     element.special_data = SpecialElementData::Image(Box::new(image.clone()));
 
                     // Clear layout cache
@@ -1930,7 +1934,7 @@ impl BaseDocument {
         }
     }
 
-    fn is_current_image_src(&self, node_id: NodeId, url: &str) -> bool {
+    fn is_current_html_image_src(&self, node_id: NodeId, url: &str) -> bool {
         let Some(element) = self.get_node(node_id).and_then(|node| node.element_data()) else {
             return false;
         };

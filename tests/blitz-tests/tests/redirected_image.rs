@@ -431,36 +431,3 @@ fn stylesheet_failure_does_not_finish_image_request_for_same_url() {
     assert_image_events(&mut doc, &[(img, DomEventKind::Load)]);
     assert_eq!(raster_dimensions(&doc, img), Some((1, 1)));
 }
-
-#[test]
-fn svg_image_removal_falls_back_to_xlink_href() {
-    let net = Arc::new(ManualNetProvider::default());
-    let mut doc = HtmlDocument::from_html(
-        r#"<svg><image id="img" href="https://example.test/primary"
-              xlink:href="https://example.test/fallback"></image></svg>"#,
-        DocumentConfig {
-            net_provider: Some(net.clone()),
-            ..Default::default()
-        },
-    );
-    let img = doc.get_element_by_id("img").unwrap();
-    let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
-    assert!(url.ends_with("/primary"));
-    handler.bytes(url, Bytes::from_static(PNG_1X1));
-    doc.resolve_at_time_origin();
-    assert_eq!(raster_dimensions(&doc, img), Some((1, 1)));
-
-    doc.mutate()
-        .clear_attribute(img, QualName::new(None, ns!(), local_name!("href")));
-    assert_eq!(raster_dimensions(&doc, img), None);
-    let (url, handler) = net.requests.lock().unwrap().pop().unwrap();
-    assert!(url.ends_with("/fallback"));
-    doc.mutate().clear_attribute(
-        img,
-        QualName::new(Some("xlink".into()), ns!(xlink), local_name!("href")),
-    );
-    handler.bytes(url, Bytes::from_static(PNG_1X1));
-    doc.resolve_at_time_origin();
-    assert_eq!(raster_dimensions(&doc, img), None);
-    assert_image_events(&mut doc, &[]);
-}
