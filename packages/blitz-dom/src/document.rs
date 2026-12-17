@@ -26,7 +26,7 @@ use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::EventDispatchSource;
 use blitz_traits::events::{
     BlitzFocusEvent, BlitzInputEvent, BlitzPointerEvent, BlitzPointerId, BlitzResizeEvent,
-    BlitzViewportResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
+    BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
     UiEvent,
 };
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
@@ -60,6 +60,7 @@ use style::data::{ElementData as StyloElementData, ElementStyles};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
+use style::properties::generated::longhands::position::computed_value::T as Position;
 use style::properties::style_structs::Font;
 use style::selector_parser::{ServoElementSnapshot, SnapshotFlags};
 use style::servo_arc::Arc as ServoArc;
@@ -349,6 +350,7 @@ pub struct BaseDocument {
     pub(crate) last_client_pointer_position: Option<taffy::Point<f32>>,
     /// The node each captured pointer's events are sent to, instead of the node under it
     pub(crate) pointer_captures: SmallVec<[(BlitzPointerId, NodeId); 2]>,
+    pub(crate) window_focused: bool,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
     /// The last committed value of the currently focused text input (if any), used to
@@ -592,6 +594,7 @@ impl BaseDocument {
             hover_hit_node_id: None,
             hover_node_is_text: false,
             last_client_pointer_position: None,
+            window_focused: true,
             focus_node_id: None,
             focused_input_committed_value: None,
             ime_composition: None,
@@ -825,6 +828,32 @@ impl BaseDocument {
         self.nodes.get_mut(node_id)
     }
 
+    /// Returns whether the window containing this document has focus.
+    pub fn has_focus(&self) -> bool {
+        self.window_focused
+    }
+
+    pub(crate) fn set_window_focused(&mut self, focused: bool, timestamp: Timestamp) {
+        if self.window_focused == focused {
+            return;
+        }
+        self.window_focused = focused;
+
+        let data = if focused {
+            DomEventData::WindowFocus
+        } else {
+            self.unactive_node();
+            self.mousedown_node_id = None;
+            self.drag_mode = DragMode::None;
+            if let Some(id) = self.focus_node_id {
+                self.cancel_ime_composition(id, timestamp);
+            }
+            self.shell_provider.request_redraw();
+            DomEventData::WindowBlur
+        };
+        self.queue_ua_event(self.root_node().id, data, timestamp);
+    }
+
     pub fn get_focussed_node_id(&self) -> Option<NodeId> {
         self.focus_node_id
             .or(self.try_root_element().map(|el| el.id))
@@ -850,7 +879,7 @@ impl BaseDocument {
     /// [`set_focus_to`](Self::set_focus_to), embedder code) can generate them without
     /// access to a driver.
     ///
-    /// A `scroll`, `resize`, or `viewportresize` event replaces an event of the same
+    /// A `scroll`, `resize`, or `windowresize` event replaces an event of the same
     /// kind for the same target at the back of the queue, so several of them queued before
     /// the queue is drained dispatch one event with the latest data. Only the back of the
     /// queue is considered, which keeps these events in order relative to other events.
@@ -866,6 +895,21 @@ impl BaseDocument {
         timestamp: Timestamp,
     ) {
         self.queue_event(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::UserAgent,
+            timestamp,
+        ));
+    }
+
+    /// Queue an engine-generated event to be dispatched next.
+    pub(crate) fn queue_ua_event_front(
+        &mut self,
+        target: NodeId,
+        data: DomEventData,
+        timestamp: Timestamp,
+    ) {
+        self.pending_events.push_front(DomEvent::new(
             target,
             data,
             EventDispatchSource::UserAgent,
@@ -1312,7 +1356,10 @@ impl BaseDocument {
         let drag_references_node = match &self.drag_mode {
             DragMode::Panning(state) => state.target == node_id,
             DragMode::ScrollbarDrag(state) => state.scrollbar.node_id == node_id,
-            DragMode::Selecting | DragMode::None => false,
+            DragMode::PendingSelection { .. }
+            | DragMode::Selecting
+            | DragMode::SelectionCancelled
+            | DragMode::None => false,
         };
         if drag_references_node {
             self.drag_mode = DragMode::None;
@@ -1562,40 +1609,6 @@ impl BaseDocument {
         let raw_styles = self.nodes[node_id].text_content();
         let sheet = self.make_stylesheet(raw_styles, Origin::Author);
         self.add_stylesheet_for_node(sheet, node_id);
-    }
-
-    fn parse_media_list(&self, media: &str) -> MediaList {
-        use cssparser::Parser;
-        use style::stylesheets::CssRuleType;
-
-        let mut context = self.stylo_parser_context(CssRuleType::Media);
-        MediaList::parse(&mut context, &mut Parser::new(media))
-    }
-
-    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
-        let list = self.parse_media_list(media);
-        *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
-    }
-
-    /// Whether a `media` attribute value matches the current device
-    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
-        use style::stylesheets::CustomMediaEvaluator;
-
-        let list = self.parse_media_list(media);
-        let quirks_mode = self.stylist.quirks_mode();
-        list.evaluate(
-            self.stylist_device(),
-            quirks_mode,
-            &mut CustomMediaEvaluator::none(),
-        )
-    }
-
-    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
-        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
-            self.set_stylesheet_media(sheet, media);
-            self.stylist
-                .force_stylesheet_origins_dirty(Origin::Author.into());
-        }
     }
 
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
@@ -2039,7 +2052,7 @@ impl BaseDocument {
         (0..self.top_layer.len()).filter_map(|index| self.visible_layer_root(index))
     }
 
-    // Takes (x, y) co-ordinates (relative to the )
+    /// Hit-test viewport-relative coordinates in CSS pixels.
     pub fn hit(&self, x: f32, y: f32) -> Option<HitResult> {
         self.hit_with_scrollbar(x, y).0
     }
@@ -2058,7 +2071,7 @@ impl BaseDocument {
             viewport.window_size.0 as f32 / scale,
             viewport.window_size.1 as f32 / scale,
         );
-        if x < 0.0 || y < 0.0 || x > viewport_width || y > viewport_height {
+        if !(0.0..=viewport_width).contains(&x) || !(0.0..=viewport_height).contains(&y) {
             return None;
         }
 
@@ -2454,39 +2467,33 @@ impl BaseDocument {
             tracing::warn!("No DOM - not resolving hit test");
             return (None, None);
         }
+        let scroll = self.viewport_scroll();
+        let page_x = x + scroll.x as f32;
+        let page_y = y + scroll.y as f32;
+        let scale = self.viewport().scale_f64();
         let mut scrollbar = None;
         for id in self.visible_layer_roots().rev() {
             let node = &self.nodes[id];
-            let scroll = if node.position()
-                == style::properties::generated::longhands::position::computed_value::T::Fixed
-            {
-                self.viewport_scroll()
+            // Fixed top-layer roots are positioned directly in the viewport.
+            let (layer_x, layer_y) = if node.position() == Position::Fixed {
+                (x, y)
             } else {
-                crate::Point::ZERO
+                (page_x, page_y)
             };
-            if let Some(hit) = node.hit_inner(
-                x - scroll.x as f32,
-                y - scroll.y as f32,
-                self.viewport().scale_f64(),
-                &mut scrollbar,
-            ) {
+            if let Some(hit) = node.hit_inner(layer_x, layer_y, scale, &mut scrollbar) {
                 return (Some(hit), scrollbar);
             }
         }
         let hit = self
             .root_element()
-            .hit_inner(x, y, self.viewport().scale_f64(), &mut scrollbar);
+            .hit_inner(page_x, page_y, scale, &mut scrollbar);
         (hit, scrollbar)
     }
 
+    /// Update hover at viewport-relative coordinates in CSS pixels.
+    /// Returns whether the hovered node or scrollbar changed.
     pub fn set_hover_to(&mut self, x: f32, y: f32) -> bool {
-        // Record the pointer position in client (unscrolled) coordinates so
-        // that `refresh_hover` can re-resolve hover state after layout or
-        // scroll changes.
-        self.last_client_pointer_position = Some(taffy::Point {
-            x: x - self.viewport_scroll().x as f32,
-            y: y - self.viewport_scroll().y as f32,
-        });
+        self.last_client_pointer_position = Some(taffy::Point { x, y });
 
         let (hit, hovered_scrollbar) = self.hit_with_scrollbar(x, y);
         // A faded-out thumb is not interactive: pointer moves never fade
@@ -2526,10 +2533,7 @@ impl BaseDocument {
             return self.set_hover_to(x, y);
         };
 
-        self.last_client_pointer_position = Some(taffy::Point {
-            x: x - self.viewport_scroll().x as f32,
-            y: y - self.viewport_scroll().y as f32,
-        });
+        self.last_client_pointer_position = Some(taffy::Point { x, y });
         self.set_hover_node(Some(target), false)
     }
 
@@ -2604,10 +2608,8 @@ impl BaseDocument {
         if !self.pointer_captures.is_empty() {
             return false;
         }
-        let x = pos.x + self.viewport_scroll().x as f32;
-        let y = pos.y + self.viewport_scroll().y as f32;
         let prev_hover = self.hover_state();
-        let changed = self.set_hover_to(x, y);
+        let changed = self.set_hover_to(pos.x, pos.y);
         if self.hover_state() != prev_hover {
             self.update_cursor();
         }
@@ -2935,7 +2937,7 @@ impl BaseDocument {
         if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
             self.queue_ua_event(
                 self.root_node().id,
-                DomEventData::ViewportResize(BlitzViewportResizeEvent {
+                DomEventData::WindowResize(BlitzWindowResizeEvent {
                     width: new_css_size.width,
                     height: new_css_size.height,
                 }),
@@ -3363,9 +3365,8 @@ impl BaseDocument {
 
     // Text selection methods
 
-    /// Find the text position (inline_root_id, byte_offset) at a given point.
-    /// Uses hit() for proper coordinate transformation, then finds the inline root
-    /// and byte offset.
+    /// Find the text position (inline_root_id, byte_offset) at a viewport-relative
+    /// point in CSS pixels.
     pub fn find_text_position(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
         let hit = self.hit(x, y)?;
         let hit_node = self.get_node(hit.node_id)?;
@@ -3453,7 +3454,8 @@ impl BaseDocument {
         }
     }
 
-    /// Extend text selection to the given point. Returns true if selection was updated.
+    /// Extend text selection to a viewport-relative point in CSS pixels.
+    /// Returns true if selection was updated.
     /// This is a convenience method that combines find_text_position and update_selection_focus.
     pub fn extend_text_selection_to_point(&mut self, x: f32, y: f32) -> bool {
         if !self.text_selection.anchor.is_some() {

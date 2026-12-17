@@ -51,6 +51,7 @@ mod hit_test_dropped_nodes;
 mod hoisted_child_removal;
 mod hover_dom_ancestors;
 mod html_parsing;
+mod iframe_link_target;
 mod image_request_accept;
 mod ime_preedit_underline;
 mod incremental_oracle;
@@ -127,9 +128,10 @@ mod touch_events;
 mod transform_2d_subset;
 mod transform_viewport_scale;
 mod ua_stylesheet_order;
-mod viewport_resize;
 mod wheel_axis_lock;
 mod whitespace_modes;
+mod window_focus;
+mod window_resize;
 
 #[test]
 fn all_test_files_are_included() {

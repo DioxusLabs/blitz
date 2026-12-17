@@ -48,7 +48,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let mut doc = self.doc.inner_mut();
 
         let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_pointer_hover_to(event.id, event.page_x(), event.page_y());
+        let changed = doc.set_pointer_hover_to(event.id, event.client_x(), event.client_y());
         let hover_node_id = doc.hover_node_id;
 
         drop(doc);
@@ -173,7 +173,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             .drag_target_node_id
             .filter(|id| doc.get_node(*id).is_some());
         let target = doc
-            .hit(event.page_x(), event.page_y())
+            .hit(event.client_x(), event.client_y())
             .and_then(|hit| doc.nearest_non_anonymous_ancestor(hit.node_id))
             .or_else(|| doc.try_root_element().map(|el| el.id));
         doc.drag_target_node_id = target;
@@ -223,6 +223,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     }
 
     fn dispatch_ui_event(&mut self, event: UiEventData, timestamp: Timestamp) {
+        if matches!(event, UiEventData::WindowFocus | UiEventData::WindowBlur) {
+            self.doc
+                .inner_mut()
+                .set_window_focused(matches!(event, UiEventData::WindowFocus), timestamp);
+            self.flush_pending_events();
+            return;
+        }
+
         let doc = self.doc.inner();
 
         // A non-hovering pointer (finger) ends hover once it is lifted or cancelled
@@ -342,6 +350,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::DragOver(_) => drag_target,
             UiEventData::DragLeave(_) => drag_target,
             UiEventData::Drop(_) => drag_target,
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
         // Fall back to the root element. A document without a root element (e.g. an
         // empty iframe sub-document) has no event target, so there is nothing to do.
@@ -367,6 +376,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             ),
             // Out/leave events were dispatched by `handle_pointer_leave`
             UiEventData::PointerLeave(_) => {}
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
             UiEventData::Wheel(data) => {
                 self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }

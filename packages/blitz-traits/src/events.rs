@@ -105,6 +105,8 @@ pub enum UiEventData {
     DragLeave(BlitzDragEvent),
     /// A drag has been dropped on the document
     Drop(BlitzDragEvent),
+    WindowFocus,
+    WindowBlur,
 }
 impl UiEventData {
     pub fn discriminant(&self) -> u8 {
@@ -249,7 +251,7 @@ pub enum DomEventKind {
 
     AppleStandardKeybinding,
     Select,
-    ViewportResize,
+    WindowResize,
     Copy,
     Cut,
     Paste,
@@ -257,6 +259,9 @@ pub enum DomEventKind {
     CompositionStart,
     CompositionUpdate,
     CompositionEnd,
+    SelectStart,
+    WindowFocus,
+    WindowBlur,
 }
 impl DomEventKind {
     pub fn discriminant(self) -> u8 {
@@ -295,7 +300,7 @@ impl FromStr for DomEventKind {
             "scrollend" => Ok(Self::ScrollEnd),
             "wheel" => Ok(Self::Wheel),
             "resize" => Ok(Self::Resize),
-            "viewportresize" => Ok(Self::ViewportResize),
+            "windowresize" => Ok(Self::WindowResize),
 
             "click" => Ok(Self::Click),
             "auxclick" => Ok(Self::AuxClick),
@@ -312,6 +317,9 @@ impl FromStr for DomEventKind {
             "input" => Ok(Self::Input),
             "change" => Ok(Self::Change),
             "select" => Ok(Self::Select),
+            "selectstart" => Ok(Self::SelectStart),
+            "windowfocus" => Ok(Self::WindowFocus),
+            "windowblur" => Ok(Self::WindowBlur),
             "composition" => Ok(Self::Ime),
             "compositionstart" => Ok(Self::CompositionStart),
             "compositionupdate" => Ok(Self::CompositionUpdate),
@@ -415,7 +423,7 @@ pub enum DomEventData {
 
     AppleStandardKeybinding(SmolStr),
     Select(BlitzSelectEvent),
-    ViewportResize(BlitzViewportResizeEvent),
+    WindowResize(BlitzWindowResizeEvent),
     Copy(BlitzClipboardEvent),
     Cut(BlitzClipboardEvent),
     Paste(BlitzClipboardEvent),
@@ -423,6 +431,9 @@ pub enum DomEventData {
     CompositionStart(BlitzCompositionEvent),
     CompositionUpdate(BlitzCompositionEvent),
     CompositionEnd(BlitzCompositionEvent),
+    SelectStart,
+    WindowFocus,
+    WindowBlur,
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -465,7 +476,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => "scrollend",
             Self::Wheel { .. } => "wheel",
             Self::Resize { .. } => "resize",
-            Self::ViewportResize { .. } => "viewportresize",
+            Self::WindowResize { .. } => "windowresize",
 
             Self::Click { .. } => "click",
             Self::AuxClick { .. } => "auxclick",
@@ -482,6 +493,9 @@ impl DomEventData {
             Self::Input { .. } => "input",
             Self::Change { .. } => "change",
             Self::Select { .. } => "select",
+            Self::SelectStart => "selectstart",
+            Self::WindowFocus => "windowfocus",
+            Self::WindowBlur => "windowblur",
             Self::Ime { .. } => "composition",
             Self::CompositionStart { .. } => "compositionstart",
             Self::CompositionUpdate { .. } => "compositionupdate",
@@ -544,7 +558,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => DomEventKind::ScrollEnd,
             Self::Wheel { .. } => DomEventKind::Wheel,
             Self::Resize { .. } => DomEventKind::Resize,
-            Self::ViewportResize { .. } => DomEventKind::ViewportResize,
+            Self::WindowResize { .. } => DomEventKind::WindowResize,
 
             Self::Click { .. } => DomEventKind::Click,
             Self::AuxClick { .. } => DomEventKind::AuxClick,
@@ -561,6 +575,9 @@ impl DomEventData {
             Self::Input { .. } => DomEventKind::Input,
             Self::Change { .. } => DomEventKind::Change,
             Self::Select { .. } => DomEventKind::Select,
+            Self::SelectStart => DomEventKind::SelectStart,
+            Self::WindowFocus => DomEventKind::WindowFocus,
+            Self::WindowBlur => DomEventKind::WindowBlur,
             Self::Ime { .. } => DomEventKind::Ime,
             Self::CompositionStart { .. } => DomEventKind::CompositionStart,
             Self::CompositionUpdate { .. } => DomEventKind::CompositionUpdate,
@@ -623,7 +640,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
-            Self::ViewportResize { .. } => false,
+            Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -641,6 +658,8 @@ impl DomEventData {
             Self::Input { .. } => false,
             Self::Change { .. } => false,
             Self::Select { .. } => false,
+            Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -699,7 +718,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
-            Self::ViewportResize { .. } => false,
+            Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
             Self::AuxClick { .. } => true,
@@ -718,6 +737,8 @@ impl DomEventData {
             Self::Input { .. } => true,
             Self::Change { .. } => true,
             Self::Select { .. } => true,
+            Self::SelectStart => true,
+            Self::WindowFocus | Self::WindowBlur => false,
 
             Self::Focus { .. } => false,
             Self::Blur { .. } => false,
@@ -1191,7 +1212,7 @@ pub struct BlitzResizeEvent {
 
 /// The new inner viewport size in CSS pixels, including the effect of page zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BlitzViewportResizeEvent {
+pub struct BlitzWindowResizeEvent {
     pub width: f32,
     pub height: f32,
 }

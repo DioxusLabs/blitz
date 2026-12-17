@@ -3,7 +3,9 @@
 use boa_engine::object::JsObject;
 use boa_engine::{Context, JsNativeError, JsResult, JsValue, js_string};
 
-use crate::dom::{NodeRef, dom_ctx, node_id_of_value, to_rust_string, wrap_style_object};
+use crate::dom::{
+    ComputedStyleRef, StyleTarget, dom_ctx, node_id_of_value, to_rust_string, wrap_style_object,
+};
 
 pub(super) fn css_property_names(
     _: &JsValue,
@@ -143,6 +145,25 @@ pub(super) fn get_computed_style(
             .into());
     };
     let proto = ctx.state.borrow().protos().computed_style.clone();
-    let obj = JsObject::from_proto_and_data(Some(proto), NodeRef { node_id });
+    // Limit pseudo resolution to the two generated nodes exposed by blitz-dom.
+    let target = match args.get(1) {
+        Some(value) if !value.is_null_or_undefined() => {
+            let mut pseudo = to_rust_string(value, context)?;
+            pseudo.make_ascii_lowercase();
+            match pseudo.trim_end_matches([' ', '\t', '\n', '\r', '\x0C']) {
+                "::before" | ":before" => StyleTarget::Before,
+                "::after" | ":after" => StyleTarget::After,
+                _ => StyleTarget::Element,
+            }
+        }
+        _ => StyleTarget::Element,
+    };
+    let obj = JsObject::from_proto_and_data(
+        Some(proto),
+        ComputedStyleRef {
+            owner: node_id,
+            target,
+        },
+    );
     Ok(wrap_style_object(obj, context))
 }
