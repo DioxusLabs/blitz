@@ -295,6 +295,25 @@ impl BaseDocument {
     /// Returns Ordering::Greater if node_a comes after node_b.
     /// Returns Ordering::Equal if they are the same node.
     pub fn compare_document_order(&self, node_a: NodeId, node_b: NodeId) -> Ordering {
+        self.compare_document_order_by(node_a, node_b, |parent, a, b| {
+            for &child_id in &parent.children {
+                if child_id == a {
+                    return Ordering::Less;
+                }
+                if child_id == b {
+                    return Ordering::Greater;
+                }
+            }
+            Ordering::Equal
+        })
+    }
+
+    pub(crate) fn compare_document_order_by(
+        &self,
+        node_a: NodeId,
+        node_b: NodeId,
+        compare_siblings: impl FnOnce(&Node, NodeId, NodeId) -> Ordering,
+    ) -> Ordering {
         if node_a == node_b {
             return Ordering::Equal;
         }
@@ -344,17 +363,7 @@ impl BaseDocument {
             return Ordering::Greater;
         }
 
-        for &child_id in &parent.children {
-            if child_id == divergent_a {
-                return Ordering::Less;
-            }
-            if child_id == divergent_b {
-                return Ordering::Greater;
-            }
-        }
-
-        // Should not reach here if tree is well-formed
-        Ordering::Equal
+        compare_siblings(parent, divergent_a, divergent_b)
     }
 
     /// The index of a node and of each of its ancestors among their siblings, root first.
