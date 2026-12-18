@@ -24,6 +24,7 @@ pub(crate) mod stylo {
     pub(crate) use style::values::computed::WordBreak;
     pub(crate) use style::values::computed::font::FontFamilyList;
     pub(crate) use style::values::computed::font::FontFeatureSettings;
+    pub(crate) use style::values::computed::font::FontKerning;
     pub(crate) use style::values::computed::font::FontOpticalSizing;
     pub(crate) use style::values::computed::font::FontStyle;
     pub(crate) use style::values::computed::font::FontVariantEastAsian;
@@ -310,6 +311,34 @@ pub(crate) fn font_variant_east_asian(
 /// last. For each tag, the last setting wins.
 pub(crate) fn font_features(font_styles: &stylo::Font) -> Vec<parley::FontFeature> {
     let mut features = Vec::new();
+
+    // Parley currently shapes horizontally, including sideways text in vertical writing modes.
+    match font_styles.font_kerning {
+        stylo::FontKerning::Auto => {}
+        stylo::FontKerning::Normal => features.push(feature(b"kern", 1)),
+        stylo::FontKerning::None => features.push(feature(b"kern", 0)),
+    }
+
+    if font_styles.font_kerning == stylo::FontKerning::Normal
+        && font_styles
+            ._x_lang
+            .0
+            .split('-')
+            .next()
+            .is_some_and(|language| language.eq_ignore_ascii_case("ja"))
+    {
+        features.push(feature(b"palt", 1));
+        let palt_enabled = font_styles
+            .font_feature_settings
+            .0
+            .iter()
+            .rev()
+            .find(|setting| setting.tag.0.to_be_bytes() == *b"palt")
+            .is_none_or(|setting| setting.value as u16 != 0);
+        if palt_enabled {
+            features.push(feature(b"apkn", 1));
+        }
+    }
 
     self::font_variant_ligatures(font_styles.font_variant_ligatures, &mut features);
     self::font_variant_caps(font_styles.font_variant_caps, &mut features);
@@ -619,6 +648,7 @@ pub(crate) fn collapsed_space(text_transform: stylo::TextTransform) -> parley::C
 #[cfg(test)]
 mod tests {
     use super::*;
+    use style::values::computed::XLang;
     use style::values::generics::font::{FeatureTagValue, FontSettings, FontTag};
 
     /// Collect the (tag, value) pairs from a feature list for easy assertions.
@@ -752,5 +782,46 @@ mod tests {
         font.font_variant_numeric = stylo::FontVariantNumeric::TABULAR_NUMS;
         font.font_feature_settings = feature_settings(&[(b"tnum", 1), (b"smcp", 1), (b"tnum", 0)]);
         assert_eq!(pairs(&font_features(&font)), [(*b"smcp", 1), (*b"tnum", 0)]);
+    }
+
+    #[test]
+    fn kerning_features() {
+        let mut font = stylo::Font::initial_values();
+        font.font_kerning = stylo::FontKerning::Auto;
+        assert!(font_features(&font).is_empty());
+        font._x_lang = XLang(style::Atom::from("ja-JP"));
+        assert!(font_features(&font).is_empty());
+
+        font._x_lang = XLang(style::Atom::from("en"));
+        font.font_kerning = stylo::FontKerning::Normal;
+        assert_eq!(pairs(&font_features(&font)), [(*b"kern", 1)]);
+        font.font_kerning = stylo::FontKerning::None;
+        assert_eq!(pairs(&font_features(&font)), [(*b"kern", 0)]);
+    }
+
+    #[test]
+    fn explicit_font_features_override_kerning() {
+        let mut font = stylo::Font::initial_values();
+        font.font_kerning = stylo::FontKerning::None;
+        font.font_feature_settings = feature_settings(&[(b"kern", 1)]);
+        assert_eq!(pairs(&font_features(&font)), [(*b"kern", 1)]);
+    }
+
+    #[test]
+    fn japanese_alternate_kerning_requires_proportional_metrics() {
+        let mut font = stylo::Font::initial_values();
+        font._x_lang = XLang(style::Atom::from("ja"));
+        font.font_kerning = stylo::FontKerning::Normal;
+        let normal = [(*b"apkn", 1), (*b"kern", 1), (*b"palt", 1)];
+        assert_eq!(pairs(&font_features(&font)), normal);
+
+        font.font_feature_settings = feature_settings(&[(b"palt", 1), (b"palt", 0)]);
+        assert_eq!(pairs(&font_features(&font)), [(*b"kern", 1), (*b"palt", 0)]);
+
+        font.font_feature_settings = feature_settings(&[(b"palt", 0), (b"apkn", 1)]);
+        assert_eq!(
+            pairs(&font_features(&font)),
+            [(*b"apkn", 1), (*b"kern", 1), (*b"palt", 0)]
+        );
     }
 }
