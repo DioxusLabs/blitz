@@ -34,6 +34,10 @@ pub struct TextLayout {
     /// `final_layout`. Paint draws text from the unrounded origin so that it keeps its sub-pixel
     /// position while box edges stay snapped. Set by the layout rounding pass.
     pub content_box_subpixel_offset: taffy::Point<f32>,
+    /// The lines that `text-overflow` truncates and their marker. Set by each
+    /// `RunMode::PerformLayout` run of inline layout and resolved against the scroll offset
+    /// when painting.
+    pub text_overflow: Option<Box<parley_web::text_overflow::TextOverflowLayout<TextBrush>>>,
     /// Maps DOM offsets in the formatting context to byte offsets in `text`.
     pub offset_map: TextOffsetMap,
 }

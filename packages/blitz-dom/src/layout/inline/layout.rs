@@ -1031,6 +1031,14 @@ impl LayoutPassState<'_> {
             container_pb.top + float_height_contribution,
         );
 
+        // The lines are final, so find the ones that `text-overflow` truncates. This reads the
+        // style here rather than at construction, as a style change can relayout without
+        // reconstructing.
+        if perform_layout {
+            inline_layout.text_overflow =
+                self.compute_text_overflow(node_id, &inline_layout.layout, device_width, scale);
+        }
+
         // Parley lays out empty text as a single strut-height line (text-editor semantics),
         // but a line box containing no text, inline boxes or other in-flow content is a
         // zero-height line box in CSS (CSS2 §9.4.2).

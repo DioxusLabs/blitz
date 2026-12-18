@@ -1,6 +1,7 @@
 use anyrender::{AntiAliasing, GlyphPixelSnap, PaintScene};
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::{BaseDocument, NodeId, node::TextBrush};
+use blitz_dom::node::{TextBrush, TextOverflowCut, TextOverflowLayout};
+use blitz_dom::{BaseDocument, NodeId};
 use kurbo::{Affine, Rect};
 use parley::{Affinity, Cursor, GlyphRun, Layout, Line, PositionedLayoutItem, Selection};
 use peniko::Fill;
@@ -100,6 +101,15 @@ pub(crate) struct TextPaintOptions {
     pub hint: bool,
 }
 
+/// An inline root's `text-overflow` record and the cut of each line it truncates at the current
+/// scroll position, as `(line index, cut)` in line order.
+#[derive(Clone, Copy)]
+pub(crate) struct TextOverflowCuts<'a> {
+    pub layout: &'a TextOverflowLayout<TextBrush>,
+    pub cuts: &'a [(usize, TextOverflowCut)],
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stroke_text<'a>(
     scene: &mut impl PaintScene,
     lines: impl Iterator<Item = Line<'a, TextBrush>>,
@@ -108,6 +118,7 @@ pub(crate) fn stroke_text<'a>(
     options: TextPaintOptions,
     inline_root_id: NodeId,
     context: &mut DrawTextContext,
+    text_overflow: Option<TextOverflowCuts<'_>>,
 ) {
     let TextPaintOptions {
         scale,
@@ -133,7 +144,12 @@ pub(crate) fn stroke_text<'a>(
     // ancestor chain on every run, we cache each node's resolved values here and,
     // for each run, only resolve styles for the nodes newly descended into (popping
     // as we ascend). `path_scratch` is a reusable buffer for the run's node path.
-    for line in lines {
+    let mut remaining_cuts = text_overflow.map_or(&[][..], |t| t.cuts).iter().peekable();
+    for (line_index, line) in lines.enumerate() {
+        // Where `text-overflow` cuts this line, if it truncates it.
+        let cut = remaining_cuts
+            .next_if(|(index, _)| *index == line_index)
+            .map(|(_, cut)| *cut);
         // Decorations accumulated for this line, keyed by decorating box, so each box is
         // painted once (spanning all its runs) using its own font — matching Firefox, which
         // draws one decoration per box rather than one stepped segment per differently-sized
@@ -216,8 +232,15 @@ pub(crate) fn stroke_text<'a>(
                 css_font_size,
             };
             let run_node_id = style.brush.id;
-            let run_x0 = glyph_run.offset() as f64;
-            let run_x1 = run_x0 + glyph_run.advance() as f64;
+            let mut run_x0 = glyph_run.offset() as f64;
+            let mut run_x1 = run_x0 + glyph_run.advance() as f64;
+            // Decorations stop at the cut. The marker itself is not decorated, as in Chrome.
+            if let Some(cut) = cut {
+                let Some((x0, x1)) = cut.clamp(run_x0 as f32, run_x1 as f32) else {
+                    continue;
+                };
+                (run_x0, run_x1) = (x0 as f64, x1 as f64);
+            }
 
             for entry in stack.iter() {
                 if entry.decoration.is_none() {
@@ -277,12 +300,39 @@ pub(crate) fn stroke_text<'a>(
                 transform,
                 options,
                 inline_root_id,
+                cut,
             );
         }
 
         // Pass 3: the glyphs themselves.
         for (glyph_run, record) in glyph_runs(&line).zip(run_records.iter()) {
-            draw_glyph_run(scene, &glyph_run, record.fill_color, transform, hint);
+            draw_glyph_run(scene, &glyph_run, record.fill_color, transform, hint, cut);
+        }
+        if let (Some(cut), Some(text_overflow)) = (cut, text_overflow) {
+            // The marker is the block container's: its fonts, size and colour, on the line's
+            // baseline.
+            let marker = &text_overflow.layout.marker;
+            let color = brush_override.unwrap_or_else(|| {
+                resolve_decoration_entry(doc, marker.brush.id, None, scale).fill_color
+            });
+            let baseline = line.metrics().baseline;
+            for run in &marker.runs {
+                draw_glyphs(
+                    scene,
+                    &run.font,
+                    run.font_size,
+                    &run.normalized_coords,
+                    run.skew,
+                    color,
+                    transform,
+                    hint,
+                    run.glyphs.iter().map(|glyph| anyrender::Glyph {
+                        id: glyph.id as _,
+                        x: cut.marker_x + glyph.x,
+                        y: baseline + glyph.y,
+                    }),
+                );
+            }
         }
 
         // Pass 4: decorations, on top of the glyphs.
@@ -321,25 +371,64 @@ pub(crate) fn glyph_runs<'a, 'b>(
     })
 }
 
-/// Draw a glyph run's glyphs in a single colour.
+/// Draw a glyph run's glyphs in a single colour, leaving out those that `cut` hides.
 pub(crate) fn draw_glyph_run(
     scene: &mut impl PaintScene,
     glyph_run: &GlyphRun<'_, TextBrush>,
     color: Color,
     transform: Affine,
     hint: bool,
+    cut: Option<TextOverflowCut>,
 ) {
     let run = glyph_run.run();
-    let font_size = run.font_size();
+    // This compares the pen position rather than `glyph.x`, so that a glyph's own offset (e.g.
+    // that of a combining mark) cannot move it across the cut on its own.
+    let mut pen = glyph_run.offset();
+    let glyphs = glyph_run.positioned_glyphs().filter_map(move |glyph| {
+        let start = pen;
+        pen += glyph.advance;
+        if cut.is_some_and(|cut| cut.hides(start, pen)) {
+            return None;
+        }
+        Some(anyrender::Glyph {
+            id: glyph.id as _,
+            x: glyph.x,
+            y: glyph.y,
+        })
+    });
+    draw_glyphs(
+        scene,
+        run.font(),
+        run.font_size(),
+        bytemuck::cast_slice(run.normalized_coords()),
+        run.synthesis().skew(),
+        color,
+        transform,
+        hint,
+        glyphs,
+    );
+}
+
+/// Draw glyphs of one font instance in a single colour. `skew` is the angle of a synthetic
+/// oblique in degrees.
+#[allow(clippy::too_many_arguments)]
+fn draw_glyphs(
+    scene: &mut impl PaintScene,
+    font: &parley::FontData,
+    font_size: f32,
+    normalized_coords: &[i16],
+    skew: Option<f32>,
+    color: Color,
+    transform: Affine,
+    hint: bool,
+    glyphs: impl Iterator<Item = anyrender::Glyph> + Clone,
+) {
     // Zero-size text is invisible, but hinting can give its glyphs ink. Fully
     // transparent text is skipped too: backends draw color (emoji) glyphs opaque.
     if font_size <= 0.0 || color.components[3] <= 0.0 {
         return;
     }
-    let glyph_xform = run
-        .synthesis()
-        .skew()
-        .map(|angle| Affine::skew(-angle.to_radians().tan() as f64, 0.0));
+    let glyph_xform = skew.map(|angle| Affine::skew(-angle.to_radians().tan() as f64, 0.0));
 
     let embolden = if FONT_EMBOLDEN_ENABLED {
         font_embolden(font_size as f64, color, transform)
@@ -355,9 +444,8 @@ pub(crate) fn draw_glyph_run(
         GlyphPixelSnap::Hinted
     };
 
-    let normalized_coords: &[i16] = bytemuck::cast_slice(run.normalized_coords());
     scene.draw_glyphs(
-        run.font(),
+        font,
         font_size,
         pixel_snap,
         normalized_coords,
@@ -367,11 +455,7 @@ pub(crate) fn draw_glyph_run(
         1.0,
         transform,
         glyph_xform,
-        glyph_run.positioned_glyphs().map(|glyph| anyrender::Glyph {
-            id: glyph.id as _,
-            x: glyph.x,
-            y: glyph.y,
-        }),
+        glyphs,
         AntiAliasing::Enabled,
     );
 }
