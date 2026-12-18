@@ -511,7 +511,7 @@ fn collect_layout_children_with_wrap(
         collect_list_item_children(doc, &mut index, reversed, container_node_id);
     }
 
-    // Skip further construction if the node has no children, pseudo-children, or inside marker
+    // Skip further construction if the node has no children, pseudo-children, or inside image marker
     let has_inside_marker = {
         let node = &doc.nodes[container_node_id];
         let has_inside_marker = node
@@ -519,6 +519,7 @@ fn collect_layout_children_with_wrap(
             .and_then(|el| el.list_item_data.as_deref())
             .is_some_and(|item| {
                 matches!(item.position, crate::node::ListItemLayoutPosition::Inside)
+                    && matches!(item.marker, crate::node::Marker::Image(_))
             });
         if node.children.is_empty()
             && node.before().is_none()
