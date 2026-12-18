@@ -122,7 +122,7 @@ impl BaseDocument {
             // TODO: The roles of elements with strong native semantics cannot be overridden; see
             // https://www.w3.org/TR/wai-aria-1.2/#host_general_conflict.
             let role = role_attr
-                .and_then(role_from_name)
+                .and_then(|roles| roles.split_ascii_whitespace().find_map(role_from_name))
                 .or_else(|| role_from_element_data(element_data))
                 .unwrap_or(Role::Unknown);
 
