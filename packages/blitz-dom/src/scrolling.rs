@@ -457,6 +457,7 @@ impl BaseDocument {
                 }
 
                 self.nodes.bump_geometry_generation();
+                self.mark_visibility_scroll_changed();
                 self.queue_scroll_event(ScrollTarget::Node(node_id), timestamp);
 
                 self.show_scrollbars(node_id);
