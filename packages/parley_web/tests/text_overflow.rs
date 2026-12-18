@@ -1,7 +1,7 @@
 use parley::{
     FontContext, InlineBox, Layout, LayoutContext, PositionedLayoutItem, TextStyle, TextWrapMode,
 };
-use parley_web::{Marker, TextOverflowLayout, overflowing_lines};
+use parley_web::text_overflow::{Marker, TextOverflowLayout, overflowing_lines};
 
 fn layout(
     fonts: &mut FontContext,

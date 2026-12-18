@@ -17,9 +17,10 @@
 //! text and selection it reports are those of the field's value, which it can mask as a password
 //! field does.
 //!
-//! For `text-overflow`, use [`overflowing_lines`] after layout and [`Marker::shape`] to prepare an
-//! ellipsis or custom string. [`TextOverflowLayout::resolve`] gives the cut and marker position
-//! for an overflowing line at paint time, accounting for the current horizontal scroll offset.
+//! For `text-overflow`, the [`text_overflow`] module finds the lines that overflow after layout
+//! and shapes the ellipsis or custom string. [`text_overflow::TextOverflowLayout::resolve`] then
+//! gives the cut and marker position for an overflowing line at paint time, accounting for the
+//! current horizontal scroll offset.
 //!
 //! Callers identify text nodes by `u64` ids from their own document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
@@ -29,16 +30,13 @@ mod builder;
 mod collapse;
 mod editor;
 mod offset_map;
-mod text_overflow;
+pub mod text_overflow;
 mod text_transform;
 
 pub use builder::{InlineBuilder, InlineBuilderScratch};
 pub use collapse::TextChange;
 pub use editor::{TextEditor, TextEditorDriver};
 pub use offset_map::{Affinity, TextOffsetMap};
-pub use text_overflow::{
-    Cut, Marker, MarkerRun, OVERFLOW_SLACK, TextOverflowLayout, TruncatedLine, overflowing_lines,
-};
 pub use text_transform::{
     CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,
 };
