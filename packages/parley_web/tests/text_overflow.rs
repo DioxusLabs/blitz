@@ -1,7 +1,7 @@
 use parley::{
     FontContext, InlineBox, Layout, LayoutContext, PositionedLayoutItem, TextStyle, TextWrapMode,
 };
-use parley_web::{Marker, TextOverflowLayout, overflowing_lines, resolve};
+use parley_web::{Marker, TextOverflowLayout, overflowing_lines};
 
 fn layout(
     fonts: &mut FontContext,
@@ -70,7 +70,7 @@ fn ltr_cut_moves_with_scroll_until_the_end_is_visible() {
     let line = layout.get(0).unwrap();
     assert_eq!(truncated.baseline, line.metrics().baseline);
 
-    let cut = overflow.resolve(&layout, truncated, &line, 0.0).unwrap();
+    let cut = overflow.resolve(&layout, truncated, 0.0).unwrap();
     assert!(!cut.is_rtl);
     assert_eq!(cut.marker_x, cut.cut_x);
     assert!(cut.cut_x > 0.0 && cut.cut_x + overflow.marker.advance <= width);
@@ -80,11 +80,11 @@ fn ltr_cut_moves_with_scroll_until_the_end_is_visible() {
     assert_eq!(cut.clamp(cut.cut_x, width), None);
 
     let scroll_x = truncated.end - 2.0 * width;
-    let scrolled = resolve(&overflow, &layout, truncated, &line, scroll_x).unwrap();
+    let scrolled = overflow.resolve(&layout, truncated, scroll_x).unwrap();
     assert!(scrolled.cut_x > cut.cut_x);
     assert!(scrolled.cut_x + overflow.marker.advance <= scroll_x + width);
     assert_eq!(
-        overflow.resolve(&layout, truncated, &line, truncated.end + 1.0),
+        overflow.resolve(&layout, truncated, truncated.end + 1.0),
         None,
     );
 }
@@ -98,9 +98,8 @@ fn rtl_cut_is_on_the_left() {
     assert_eq!(overflow.lines.len(), 1);
     let truncated = overflow.line(0).unwrap();
     assert!(truncated.end < 0.0);
-    let line = layout.get(0).unwrap();
 
-    let cut = overflow.resolve(&layout, truncated, &line, 0.0).unwrap();
+    let cut = overflow.resolve(&layout, truncated, 0.0).unwrap();
     assert!(cut.is_rtl);
     assert_eq!(cut.marker_x, cut.cut_x - overflow.marker.advance);
     assert!(cut.marker_x >= 0.0 && cut.cut_x < width);
@@ -108,10 +107,7 @@ fn rtl_cut_is_on_the_left() {
     assert!(cut.hides(0.0, width));
     assert_eq!(cut.clamp(0.0, width), Some((cut.cut_x, width)));
     assert_eq!(cut.clamp(0.0, cut.cut_x), None);
-    assert_eq!(
-        overflow.resolve(&layout, truncated, &line, truncated.end),
-        None,
-    );
+    assert_eq!(overflow.resolve(&layout, truncated, truncated.end), None,);
 }
 
 #[test]
@@ -123,7 +119,7 @@ fn first_atom_is_kept_when_there_is_no_room_for_the_marker() {
     let first = line.runs().next().unwrap().clusters().next().unwrap();
     let overflow = overflow(&mut fonts, &layout, width);
     let cut = overflow
-        .resolve(&layout, overflow.line(0).unwrap(), &line, 0.0)
+        .resolve(&layout, overflow.line(0).unwrap(), 0.0)
         .unwrap();
     assert_eq!(cut.cut_x, first.advance());
     assert!(cut.cut_x + overflow.marker.advance > width);
@@ -157,7 +153,7 @@ fn cut_does_not_split_an_inline_box() {
         .unwrap();
     let overflow = overflow(&mut fonts, &layout, width);
     let cut = overflow
-        .resolve(&layout, overflow.line(0).unwrap(), &line, 0.0)
+        .resolve(&layout, overflow.line(0).unwrap(), 0.0)
         .unwrap();
     assert!(inline_box.x > 0.0 && inline_box.x < width);
     assert_eq!(cut.cut_x, inline_box.x);

@@ -38,7 +38,6 @@ pub use editor::{TextEditor, TextEditorDriver};
 pub use offset_map::{Affinity, TextOffsetMap};
 pub use text_overflow::{
     Cut, Marker, MarkerRun, OVERFLOW_SLACK, TextOverflowLayout, TruncatedLine, overflowing_lines,
-    resolve,
 };
 pub use text_transform::{
     CaseTransform, TextCase, TextTransform, TextTransformer, full_size_kana, full_width,

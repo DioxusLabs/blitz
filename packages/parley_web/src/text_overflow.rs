@@ -136,17 +136,6 @@ impl<B: Brush> TextOverflowLayout<B> {
             .ok()
             .map(|index| &self.lines[index])
     }
-
-    /// Resolves the paint cut for the matching line of the original layout; see [`resolve`].
-    pub fn resolve(
-        &self,
-        layout: &Layout<B>,
-        truncated: &TruncatedLine,
-        line: &Line<'_, B>,
-        scroll_x: f32,
-    ) -> Option<Cut> {
-        resolve(self, layout, truncated, line, scroll_x)
-    }
 }
 
 /// The position of the cut and marker, in unscrolled layout units.
@@ -224,68 +213,71 @@ pub fn overflowing_lines<B: Brush>(layout: &Layout<B>, max_width: f32) -> Vec<Tr
     lines
 }
 
-/// Resolves the cut for the given horizontal scroll offset, in layout units.
-///
-/// Pass the same layout used by [`overflowing_lines`] and the line at `truncated.line_index`.
-/// The view starts at `scroll_x` in layout coordinates (negative when scrolled left in RTL).
-/// Returns `None` if the inline-end of the content is already in view or no content is in view.
-///
-/// The cut keeps as many whole atoms (grapheme clusters, ligatures, and inline boxes) as fit
-/// before the marker. The first atom in view is kept even if it or the marker must be clipped.
-pub fn resolve<B: Brush>(
-    overflow: &TextOverflowLayout<B>,
-    layout: &Layout<B>,
-    truncated: &TruncatedLine,
-    line: &Line<'_, B>,
-    scroll_x: f32,
-) -> Option<Cut> {
-    let (line_min, line_max) = line_bounds(line, overflow.max_width);
-    let mut start = scroll_x;
-    let mut end = scroll_x + overflow.max_width;
-    if line_min > EPSILON || line_max < overflow.max_width - EPSILON {
-        start = start.max(line_min);
-        end = end.min(line_max);
-    }
-    if end <= start
-        || if overflow.is_rtl {
-            truncated.end >= start - OVERFLOW_SLACK
-        } else {
-            truncated.end <= end + OVERFLOW_SLACK
+impl<B: Brush> TextOverflowLayout<B> {
+    /// Resolves the cut for the given horizontal scroll offset, in layout units.
+    ///
+    /// Pass the same layout used by [`overflowing_lines`] and one of [`Self::lines`].
+    /// The view starts at `scroll_x` in layout coordinates (negative when scrolled left in RTL).
+    /// Returns `None` if the inline-end of the content is already in view or no content is in view.
+    ///
+    /// The cut keeps as many whole atoms (grapheme clusters, ligatures, and inline boxes) as fit
+    /// before the marker. The first atom in view is kept even if it or the marker must be clipped.
+    pub fn resolve(
+        &self,
+        layout: &Layout<B>,
+        truncated: &TruncatedLine,
+        scroll_x: f32,
+    ) -> Option<Cut> {
+        let overflow = self;
+        let line = &layout.get(truncated.line_index)?;
+        let (line_min, line_max) = line_bounds(line, overflow.max_width);
+        let mut start = scroll_x;
+        let mut end = scroll_x + overflow.max_width;
+        if line_min > EPSILON || line_max < overflow.max_width - EPSILON {
+            start = start.max(line_min);
+            end = end.min(line_max);
         }
-    {
-        return None;
-    }
+        if end <= start
+            || if overflow.is_rtl {
+                truncated.end >= start - OVERFLOW_SLACK
+            } else {
+                truncated.end <= end + OVERFLOW_SLACK
+            }
+        {
+            return None;
+        }
 
-    let advance = overflow.marker.advance;
-    let mut first = None;
-    let mut fitting = None;
-    if overflow.is_rtl {
-        let limit = start + advance;
-        for_each_atom_in_view(layout, line, start, end, |left, _| {
-            first = Some(first.map_or(left, |x: f32| x.max(left)));
-            if left >= limit - EPSILON {
-                fitting = Some(fitting.map_or(left, |x: f32| x.min(left)));
-            }
-        });
-    } else {
-        let limit = end - advance;
-        for_each_atom_in_view(layout, line, start, end, |_, right| {
-            first = Some(first.map_or(right, |x: f32| x.min(right)));
-            if right <= limit + EPSILON {
-                fitting = Some(fitting.map_or(right, |x: f32| x.max(right)));
-            }
-        });
-    }
-    let cut_x = fitting.or(first)?;
-    Some(Cut {
-        cut_x,
-        marker_x: if overflow.is_rtl {
-            cut_x - advance
+        let advance = overflow.marker.advance;
+        let mut first = None;
+        let mut fitting = None;
+        if overflow.is_rtl {
+            let limit = start + advance;
+            for_each_atom_in_view(layout, line, start, end, |left, _| {
+                first = Some(first.map_or(left, |x: f32| x.max(left)));
+                if left >= limit - EPSILON {
+                    fitting = Some(fitting.map_or(left, |x: f32| x.min(left)));
+                }
+            });
         } else {
-            cut_x
-        },
-        is_rtl: overflow.is_rtl,
-    })
+            let limit = end - advance;
+            for_each_atom_in_view(layout, line, start, end, |_, right| {
+                first = Some(first.map_or(right, |x: f32| x.min(right)));
+                if right <= limit + EPSILON {
+                    fitting = Some(fitting.map_or(right, |x: f32| x.max(right)));
+                }
+            });
+        }
+        let cut_x = fitting.or(first)?;
+        Some(Cut {
+            cut_x,
+            marker_x: if overflow.is_rtl {
+                cut_x - advance
+            } else {
+                cut_x
+            },
+            is_rtl: overflow.is_rtl,
+        })
+    }
 }
 
 fn for_each_atom_in_view<'a, B: Brush>(
