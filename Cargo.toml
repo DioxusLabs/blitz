@@ -101,7 +101,7 @@ dioxus-cli-config = { version = "0.8.0-alpha.4" }
 dioxus-vdom-macro = { version = "0.8.0-alpha.4" }
 
 # Taffy + Parley + Fontations
-taffy = { version = "0.17", default-features = false, features = [
+taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "53d5bd1cf7b51b78a97e5e4fc04f809ea1c999e6", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
@@ -113,8 +113,8 @@ taffy = { version = "0.17", default-features = false, features = [
     "detailed_layout_info",
 ] }
 # The font value types shared by the text backends, from Parley's release
-parlance = { version = "0.1.2", default-features = false, features = ["std"] }
-parley = { version = "0.14", default-features = false, features = ["std"] }
+parlance = { git = "https://github.com/DioxusLabs/parley", rev = "7021c981a04352740574bb8ecd25ef1ab1c94825", default-features = false, features = ["std"] }
+parley = { git = "https://github.com/DioxusLabs/parley", rev = "7021c981a04352740574bb8ecd25ef1ab1c94825", default-features = false, features = ["std"] }
 skrifa = { version = "0.50", default-features = false, features = [
     "std",
 ] } # Should match parley and vello versions
