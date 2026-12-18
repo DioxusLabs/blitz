@@ -4,7 +4,7 @@
 [![Docs](https://docs.rs/parley_web/badge.svg)](https://docs.rs/parley_web)
 [![License](https://img.shields.io/crates/l/parley_web)](#license)
 
-CSS text processing for [Parley](https://github.com/linebender/parley): `text-transform`, white space collapsing, and a bidirectional map between offsets in source text nodes and offsets in laid out text.
+CSS text processing for [Parley](https://github.com/linebender/parley): `text-transform`, `text-overflow`, white space collapsing, and a bidirectional map between offsets in source text nodes and offsets in laid out text.
 
 ## Overview
 
@@ -13,6 +13,7 @@ CSS text processing for [Parley](https://github.com/linebender/parley): `text-tr
 - **`TextOffsetMap`** maps UTF-8 byte offsets between source text nodes (identified by `u64` ids) and the collapsed, transformed layout text.
 - **`TextEditor`** wraps Parley's `PlainEditor` for form controls. The text and selection it reports are those of the field's value, and nothing else can reach the `PlainEditor` inside it. It can mask the value as a password field does, displaying one bullet per grapheme cluster.
 - **`TextTransformer`** can also be used standalone to apply `CaseTransform` (`uppercase`, `lowercase`, `capitalize`, `math-auto`, `full-width`, `full-size-kana`) while reporting length-changing `TextChange`s.
+- **`TextOverflowLayout`** combines the results of `overflowing_lines` with a shaped ellipsis or custom `Marker`. At paint time it resolves the cut and marker position on the inline-end edge for the current horizontal scroll offset, without changing the underlying layout.
 
 ## Example
 
