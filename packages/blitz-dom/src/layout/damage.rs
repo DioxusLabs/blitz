@@ -9,7 +9,11 @@ use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
 use crate::tree::NodeTree;
 use crate::{
-    BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,
+    BaseDocument,
+    net::ImageHandler,
+    node::ImageResourceData,
+    node::Status,
+    util::{ImageLayerKind, ImageType},
 };
 use style::matching::StyleChange;
 use style::properties::ComputedValues;
@@ -403,8 +407,7 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             let new_list = new.get_list();
             if old_list.list_style_position != new_list.list_style_position
                 || old_list.list_style_image != new_list.list_style_image
-                || (new_list.list_style_image == StyloImage::None
-                    && old_list.list_style_type != new_list.list_style_type)
+                || old_list.list_style_type != new_list.list_style_type
             {
                 return true;
             }
@@ -548,6 +551,67 @@ impl BaseDocument {
             }
             self.flush_image_layers_from_style(node_id, ImageLayerKind::Background);
             self.flush_image_layers_from_style(node_id, ImageLayerKind::Mask);
+            self.flush_list_style_image_from_style(node_id);
+        }
+    }
+
+    /// Flush `list-style-image` from style to dedicated storage on the node,
+    /// fetching the image if it is not yet cached or in-flight.
+    fn flush_list_style_image_from_style(&mut self, node_id: NodeId) {
+        let style = {
+            let node = &self.nodes[node_id];
+            let stylo_element_data = node.try_stylo_element_data().and_then(|s| s.get());
+            let Some(style) = stylo_element_data
+                .as_ref()
+                .and_then(|data| data.styles.get_primary())
+            else {
+                return;
+            };
+            style.clone()
+        };
+
+        if !style.get_box().display.is_list_item() {
+            if let Some(elem) = self.nodes[node_id].data.downcast_element_mut() {
+                elem.list_style_image = None;
+            }
+            return;
+        }
+
+        let mut fetch_url = None;
+        let Some(elem) = self.nodes[node_id].data.downcast_element_mut() else {
+            return;
+        };
+
+        let new_image = match &style.get_list().list_style_image {
+            StyloImage::Url(ComputedUrl::Valid(new_url)) => {
+                if elem
+                    .list_style_image
+                    .as_ref()
+                    .is_some_and(|old| **new_url == *old.url)
+                {
+                    return;
+                }
+                let url_str = new_url.as_str();
+                if let Some(cached_image) = self.image_cache.get(url_str) {
+                    #[cfg(feature = "tracing")]
+                    tracing::info!("Loading image {url_str} from cache");
+                    Some(ImageResourceData {
+                        url: new_url.clone(),
+                        status: Status::Ok,
+                        image: cached_image.clone(),
+                    })
+                } else {
+                    fetch_url = Some((**new_url).clone());
+                    Some(ImageResourceData::new(new_url.clone()))
+                }
+            }
+            _ => None,
+        };
+
+        elem.list_style_image = new_image;
+
+        if let Some(url) = fetch_url {
+            self.fetch_image(url, node_id, ImageType::ListStyle);
         }
     }
 

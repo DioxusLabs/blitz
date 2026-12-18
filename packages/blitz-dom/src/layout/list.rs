@@ -10,7 +10,7 @@ use stylo_taffy::CopyStyleGetters;
 
 use crate::{
     BaseDocument,
-    node::{ListItemLayout, ListItemLayoutPosition, Marker},
+    node::{ImageData, ListItemLayout, ListItemLayoutPosition, Marker, Status},
     text::parley::stylo_to_parley,
 };
 
@@ -75,11 +75,24 @@ fn node_list_item_child(
     let styles = node.primary_styles().unwrap();
     let list_style_type = styles.get_list_style_type();
     let list_style_position = styles.clone_list_style_position();
-    let marker = marker_for_style(list_style_type, index)?;
+    let marker = node
+        .element_data()
+        .and_then(|el| el.list_style_image.as_ref())
+        .filter(|img| img.status == Status::Ok)
+        .and_then(|img| {
+            marker_image_size(
+                &img.image,
+                styles.get_font().font_size.computed_size().px(),
+                styles.effective_zoom.value(),
+            )
+        })
+        .map(Marker::Image)
+        .or_else(|| marker_for_style(list_style_type, index))?;
 
-    let position = match list_style_position {
-        ListStylePosition::Inside => ListItemLayoutPosition::Inside,
-        ListStylePosition::Outside => {
+    let position = match (list_style_position, &marker) {
+        (ListStylePosition::Inside, _) => ListItemLayoutPosition::Inside,
+        (ListStylePosition::Outside, Marker::Image(_)) => ListItemLayoutPosition::OutsideImage,
+        (ListStylePosition::Outside, Marker::Char(_) | Marker::String(_)) => {
             let mut parley_style = stylo_to_parley::style(child_id, &styles);
             // The UA stylesheet gives `::marker` `white-space: pre` (CSS Lists 3
             // §3.1). Without it the builder collapses the trailing space of
@@ -108,6 +121,7 @@ fn node_list_item_child(
                     builder.push_generated_text(marker_id, char.encode_utf8(&mut buf));
                 }
                 Marker::String(str) => builder.push_generated_text(marker_id, str),
+                Marker::Image(_) => unreachable!(),
             };
 
             let mut layout = parley::Layout::new();
@@ -124,6 +138,55 @@ fn node_list_item_child(
         position,
         content_box_subpixel_offset: taffy::Point::ZERO,
     })
+}
+
+/// Resolve the concrete object size (in CSS px) of a `list-style-image` marker
+/// using the CSS Images 3 §5.3 Default Sizing Algorithm with a `1em` square
+/// default object size (CSS Lists 3 §3.2).
+fn marker_image_size(image: &ImageData, font_size: f32, zoom: f32) -> Option<taffy::Size<f32>> {
+    let default_size = font_size;
+    let (intrinsic_width, intrinsic_height, intrinsic_ratio) = match image {
+        ImageData::Raster(raster) => {
+            let width = raster.width as f32 * zoom;
+            let height = raster.height as f32 * zoom;
+            (
+                Some(width),
+                Some(height),
+                (height > 0.0).then(|| width / height),
+            )
+        }
+        #[cfg(feature = "svg")]
+        ImageData::Svg(svg) => {
+            let width = svg.intrinsic_width().map(|w| w * zoom);
+            let height = svg.intrinsic_height().map(|h| h * zoom);
+            let ratio = svg
+                .viewbox_aspect_ratio()
+                .or_else(|| match (width, height) {
+                    (Some(w), Some(h)) if h > 0.0 => Some(w / h),
+                    _ => None,
+                });
+            (width, height, ratio)
+        }
+        ImageData::None => return None,
+    };
+
+    let (width, height) = match (intrinsic_width, intrinsic_height, intrinsic_ratio) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, Some(r)) if r > 0.0 => (w, w / r),
+        (None, Some(h), Some(r)) if r > 0.0 => (h * r, h),
+        (Some(w), None, _) => (w, default_size),
+        (None, Some(h), _) => (default_size, h),
+        (None, None, Some(r)) if r > 0.0 => {
+            if r >= 1.0 {
+                (default_size, default_size / r)
+            } else {
+                (default_size * r, default_size)
+            }
+        }
+        (None, None, _) => (default_size, default_size),
+    };
+
+    Some(taffy::Size { width, height })
 }
 
 // Determine the marker to render for a given list style type

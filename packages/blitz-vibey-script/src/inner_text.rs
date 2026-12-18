@@ -275,6 +275,7 @@ fn inside_marker_len(root: &Node, text: &str) -> usize {
     let len = match &list_item.marker {
         Marker::Char(c) => c.len_utf8() + 1,
         Marker::String(s) => s.len(),
+        Marker::Image(_) => 0,
     };
     if text.is_char_boundary(len.min(text.len())) {
         len.min(text.len())

@@ -93,6 +93,17 @@ pub(crate) fn build_inline_layout_into(
                 builder.pop_span();
             }
             Marker::String(str) => builder.push_generated_text(marker_id, str),
+            Marker::Image(size) => {
+                let inline_box = InlineBox {
+                    id: marker_id,
+                    index: 0,
+                    width: size.width * scale,
+                    height: size.height * scale,
+                    baseline: None,
+                    vertical_align: parley::VerticalAlign::default(),
+                };
+                builder.push_inline_box(marker_id, inline_box);
+            }
         }
     };
     // The marker is a separate box, so words in the content don't continue from it.

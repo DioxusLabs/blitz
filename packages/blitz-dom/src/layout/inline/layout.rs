@@ -563,6 +563,11 @@ impl LayoutPassState<'_> {
             };
         for index in 0..inline_box_count {
             inline_layout.layout.edit_inline_box(index, |ibox| {
+                // Inside `list-style-image` marker boxes use the inline root's own
+                // node ID and already carry their resolved scaled dimensions.
+                if ibox.id == node_id.as_u64() {
+                    return;
+                }
                 let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
                 let margin = style
                     .margin()
@@ -1144,6 +1149,9 @@ impl LayoutPassState<'_> {
             for line in lines.into_iter().flatten() {
                 for item in line.items() {
                     if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
+                        if ibox.id == node_id.as_u64() {
+                            continue;
+                        }
                         let node = &self.nodes[NodeId::from_u64(ibox.id)];
                         let style = self.child_layout_style(node);
                         let padding = style
