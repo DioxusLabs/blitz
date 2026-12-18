@@ -305,13 +305,9 @@ pub(crate) fn font_variant_east_asian(
 /// Build the full list of OpenType font features for a computed font style.
 ///
 /// Per the CSS Fonts feature precedence rules
-/// (<https://drafts.csswg.org/css-fonts/#feature-precedence>), features implied by the
-/// high-level `font-variant-*` properties are applied first, and the low-level
-/// `font-feature-settings` property is applied last so that it takes precedence.
-///
-/// Parley stably sorts the feature list by tag and HarfBuzz applies the last of any
-/// duplicate tags, so appending `font-feature-settings` after the `font-variant-*`
-/// features gives it the higher precedence required by the spec.
+/// (<https://drafts.csswg.org/css-fonts/#feature-variation-precedence>), settings
+/// are collected from lowest to highest precedence, with `font-feature-settings`
+/// last. For each tag, the last setting wins.
 pub(crate) fn font_features(font_styles: &stylo::Font) -> Vec<parley::FontFeature> {
     let mut features = Vec::new();
 
@@ -323,6 +319,9 @@ pub(crate) fn font_features(font_styles: &stylo::Font) -> Vec<parley::FontFeatur
 
     self::font_feature_settings(&font_styles.font_feature_settings, &mut features);
 
+    // Reverse to put higher-priority settings first. A stable sort groups equal
+    // tags without reordering them, and dedup_by_key keeps the first of each group.
+    features.reverse();
     features.sort_by_key(|feature| feature.tag);
     features.dedup_by_key(|feature| feature.tag);
 
@@ -745,5 +744,13 @@ mod tests {
         assert_eq!(flat, vec![(*b"tnum", 1), (*b"tnum", 0)]);
         let last_tnum = flat.iter().rev().find(|(tag, _)| tag == b"tnum").unwrap();
         assert_eq!(last_tnum.1, 0);
+    }
+
+    #[test]
+    fn explicit_font_features_take_precedence() {
+        let mut font = stylo::Font::initial_values();
+        font.font_variant_numeric = stylo::FontVariantNumeric::TABULAR_NUMS;
+        font.font_feature_settings = feature_settings(&[(b"tnum", 1), (b"smcp", 1), (b"tnum", 0)]);
+        assert_eq!(pairs(&font_features(&font)), [(*b"smcp", 1), (*b"tnum", 0)]);
     }
 }
