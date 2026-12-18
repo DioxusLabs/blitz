@@ -6,7 +6,7 @@ mod form_controls;
 mod mask;
 
 use blitz_dom::CopyStyleGetters;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,16 +18,18 @@ use crate::filters::convert_filters;
 use crate::kurbo_css::NonUniformRoundedRectRadii;
 use crate::layers::LayerManager;
 use crate::sizing::compute_object_fit;
-use crate::text::{DrawTextContext, TextPaintOptions};
+use crate::text::{DrawTextContext, TextOverflowCuts, TextPaintOptions};
 use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
 use anyrender::{AntiAliasing, PaintScene, Scene};
 use blitz_dom::node::{
     ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
-    TextNodeData,
+    TextLayout, TextNodeData, TextOverflowCut,
 };
 use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::Point as BlitzPoint;
+use parley::PositionedLayoutItem;
+use smallvec::SmallVec;
 
 use style::values::computed::{BorderCornerRadius, ColorOrAuto};
 use style::{
@@ -425,6 +427,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     + layout.block_offset as f64;
                 let text_transform =
                     transform * Affine::translate((x * self.scale, y * self.scale));
+                let cuts = cx.text_overflow_cuts();
                 crate::text::stroke_text(
                     scene,
                     layout.layout.lines(),
@@ -437,6 +440,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     },
                     node.id,
                     &mut self.draw_text_context.borrow_mut(),
+                    text_overflow(layout, cuts),
                 );
             }
         }
@@ -843,6 +847,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             list_item: element.list_item_data.as_deref(),
             devtools: self.dom.devtools(),
             custom_widget_scene,
+            text_overflow_cuts: OnceCell::new(),
         }
     }
 }
@@ -897,6 +902,17 @@ struct ElementCx<'dom, 'a> {
     devtools: &'dom DevtoolSettings,
     #[cfg_attr(not(feature = "custom-widget"), expect(unused))]
     custom_widget_scene: Option<&'a Scene>,
+    /// See [`ElementCx::text_overflow_cuts`].
+    text_overflow_cuts: OnceCell<Vec<(usize, TextOverflowCut)>>,
+}
+
+/// The `text-overflow` record of an inline root together with its non-empty `cuts`.
+fn text_overflow<'a>(
+    text_layout: &'a TextLayout,
+    cuts: &'a [(usize, TextOverflowCut)],
+) -> Option<TextOverflowCuts<'a>> {
+    let layout = text_layout.text_overflow.as_deref()?;
+    (!cuts.is_empty()).then_some(TextOverflowCuts { layout, cuts })
 }
 
 /// Converts parley BoundingBox into peniko Rect
@@ -1033,6 +1049,77 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    /// Where `text-overflow` cuts each truncated line of this inline root at the current scroll
+    /// position, as `(line index, cut)` in line order. Resolved once per paint of the element.
+    fn text_overflow_cuts(&self) -> &[(usize, TextOverflowCut)] {
+        self.text_overflow_cuts
+            .get_or_init(|| self.resolve_text_overflow_cuts())
+    }
+
+    fn resolve_text_overflow_cuts(&self) -> Vec<(usize, TextOverflowCut)> {
+        let Some(text_layout) = self.element.inline_layout_data.as_ref() else {
+            return Vec::new();
+        };
+        let Some(overflow) = text_layout.text_overflow.as_deref() else {
+            return Vec::new();
+        };
+
+        // The box that clips the lines, whose horizontal scroll moves the cut: the parent of an
+        // anonymous inline root.
+        let block = if self.node.is_anonymous() {
+            self.node
+                .parent
+                .and_then(|id| self.context.dom.get_node(id))
+        } else {
+            Some(self.node)
+        };
+        // The text of a focused editing host is being edited, so it is clipped rather than
+        // ellipsed: the marker must not hide the text around the caret.
+        let editing = block.is_some_and(|block| {
+            self.context.dom.get_focussed_node_id() == Some(block.id)
+                && block
+                    .attr(local_name!("contenteditable"))
+                    .is_some_and(|value| !value.eq_ignore_ascii_case("false"))
+        });
+        if editing {
+            return Vec::new();
+        }
+        let scroll_x = block.map_or(0.0, |block| (block.scroll_offset().x * self.scale) as f32);
+
+        overflow
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let cut = overflow.resolve(&text_layout.layout, line, scroll_x)?;
+                Some((line.line_index, cut))
+            })
+            .collect()
+    }
+
+    /// The in-flow inline boxes of this inline root that `text-overflow` hides.
+    fn text_overflow_hidden_boxes(&self) -> SmallVec<[NodeId; 8]> {
+        let mut hidden = SmallVec::new();
+        let Some(text_layout) = self.element.inline_layout_data.as_ref() else {
+            return hidden;
+        };
+        if text_layout.layout.inline_boxes().len() == 0 {
+            return hidden;
+        }
+        for &(line_index, cut) in self.text_overflow_cuts() {
+            let Some(line) = text_layout.layout.get(line_index) else {
+                continue;
+            };
+            for item in line.items() {
+                if let PositionedLayoutItem::InlineBox(ibox) = item
+                    && cut.hides(ibox.x, ibox.x + ibox.width)
+                {
+                    hidden.push(NodeId::from_u64(ibox.id));
+                }
+            }
+        }
+        hidden
+    }
+
     fn draw_inline_layout(&self, scene: &mut impl PaintScene, pos: Point) {
         if self.node.flags.is_inline_root() {
             let text_layout = self.element
@@ -1086,6 +1173,7 @@ impl ElementCx<'_, '_> {
                 },
                 self.node.id,
                 &mut draw_text_context,
+                text_overflow(text_layout, self.text_overflow_cuts()),
             );
         }
     }
@@ -1161,6 +1249,7 @@ impl ElementCx<'_, '_> {
                 },
                 self.node.id,
                 &mut draw_text_context,
+                None,
             );
         }
     }
@@ -1221,6 +1310,7 @@ impl ElementCx<'_, '_> {
                 },
                 self.node.id,
                 &mut draw_text_context,
+                None,
             );
         }
     }
@@ -1251,7 +1341,15 @@ impl ElementCx<'_, '_> {
 
         // Regular children
         if let Some(children) = &*self.node.paint_children.borrow() {
+            let hidden_boxes = if self.node.flags.is_inline_root() {
+                self.text_overflow_hidden_boxes()
+            } else {
+                SmallVec::new()
+            };
             for child_id in children {
+                if hidden_boxes.contains(child_id) {
+                    continue;
+                }
                 // Fixed-position children of the root element are positioned against
                 // the viewport and do not scroll with it, so cancel out the viewport
                 // scroll (applied in `paint_scene`). A fixed box contained by a
