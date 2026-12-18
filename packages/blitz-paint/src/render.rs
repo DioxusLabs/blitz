@@ -22,8 +22,8 @@ use crate::text::{DrawTextContext, TextPaintOptions};
 use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
 use anyrender::{AntiAliasing, PaintScene, Scene};
 use blitz_dom::node::{
-    ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
-    TextNodeData,
+    ImageData as DomImageData, ListItemLayout, ListItemLayoutPosition, Marker, NodeData,
+    RasterImageData, Status, TextInputData, TextNodeData,
 };
 use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
@@ -1087,6 +1087,35 @@ impl ElementCx<'_, '_> {
                 self.node.id,
                 &mut draw_text_context,
             );
+            drop(draw_text_context);
+
+            // Render inside `list-style-image` marker at the InlineBox positioned by Parley.
+            if let Some(ListItemLayout {
+                marker: Marker::Image(_),
+                position: ListItemLayoutPosition::Inside,
+                ..
+            }) = self.list_item
+            {
+                let marker_id = self.node.id.as_u64();
+                'lines: for line in text_layout.layout.lines() {
+                    for item in line.items() {
+                        if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item
+                            && ibox.id == marker_id
+                        {
+                            let origin_x = pos.x * self.scale + ibox.x as f64;
+                            let origin_y = pos.y * self.scale + ibox.y as f64;
+                            let rect = Rect::new(
+                                origin_x,
+                                origin_y,
+                                origin_x + ibox.width as f64,
+                                origin_y + ibox.height as f64,
+                            );
+                            self.draw_marker_image(scene, rect);
+                            break 'lines;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1165,63 +1194,145 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    fn draw_marker_image(&self, scene: &mut impl PaintScene, rect: Rect) {
+        let Some(image_resource) = self.element.list_style_image.as_ref() else {
+            return;
+        };
+        if image_resource.status != Status::Ok || rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        match &image_resource.image {
+            DomImageData::Raster(image) => {
+                if image.width == 0 || image.height == 0 {
+                    return;
+                }
+                let quality = to_image_quality(self.style.clone_image_rendering());
+                let x_scale = rect.width() / image.width as f64;
+                let y_scale = rect.height() / image.height as f64;
+                let transform = self
+                    .transform
+                    .pre_translate(rect.origin().to_vec2())
+                    .pre_scale_non_uniform(x_scale, y_scale);
+                scene.draw_image(to_peniko_image(image, quality).as_ref(), transform);
+            }
+            #[cfg(feature = "svg")]
+            DomImageData::Svg(svg) => {
+                let viewport = svg_viewport_affine(svg, rect.width() as f32, rect.height() as f32);
+                let transform =
+                    self.transform * Affine::translate(rect.origin().to_vec2()) * viewport;
+                let viewport_rect = rect.expand();
+                self.context.layer_manager.maybe_with_layer(
+                    scene,
+                    true,
+                    BlendMode::default(),
+                    1.0,
+                    self.transform,
+                    &viewport_rect,
+                    None,
+                    None,
+                    |scene| {
+                        self.draw_svg_image(scene, &svg.tree, transform);
+                    },
+                );
+            }
+            DomImageData::None => {}
+        }
+    }
+
     fn draw_marker(&self, scene: &mut impl PaintScene, pos: Point) {
-        if let Some(ListItemLayout {
+        let Some(ListItemLayout {
             marker,
-            position: ListItemLayoutPosition::Outside(layout),
+            position,
             content_box_subpixel_offset,
         }) = self.list_item
-        {
-            let x_padding = match marker {
-                Marker::Char(_) => 8.0,
-                Marker::String(_) => 0.0,
-            };
-            // Place the marker outside the list item's inline-start border edge
-            // (`pos` is the origin of its content box)
-            let item_layout = self.node.final_layout();
-            let left_inset = item_layout.padding.left + item_layout.border.left;
-            let x_offset = match self.style.clone_direction() {
-                Direction::Ltr => -(left_inset + x_padding + layout.full_width() / layout.scale()),
-                Direction::Rtl => item_layout.size.width - left_inset + x_padding,
-            };
+        else {
+            return;
+        };
 
-            // Align the marker with the baseline of the first line of text in the list item
-            let y_offset = if let Some((text_layout, first_text_line)) = &self
-                .element
-                .inline_layout_data
-                .as_ref()
-                .and_then(|text_layout| Some((text_layout, text_layout.layout.lines().next()?)))
-            {
-                (first_text_line.metrics().baseline
-                    - layout.lines().next().unwrap().metrics().baseline)
-                    / layout.scale()
-                    + text_layout.block_offset
-            } else {
-                0.0
-            };
+        let x_padding = match marker {
+            Marker::Char(_) | Marker::Image(_) => 8.0,
+            Marker::String(_) => 0.0,
+        };
+        // Place the marker outside the list item's inline-start border edge
+        // (`pos` is the origin of its content box)
+        let item_layout = self.node.final_layout();
+        let left_inset = item_layout.padding.left + item_layout.border.left;
+        let first_text_line = self
+            .element
+            .inline_layout_data
+            .as_ref()
+            .and_then(|text_layout| Some((text_layout, text_layout.layout.lines().next()?)));
 
-            let pos = Point {
-                x: pos.x + (content_box_subpixel_offset.x + x_offset) as f64,
-                y: pos.y + (content_box_subpixel_offset.y + y_offset) as f64,
-            };
+        match (position, marker) {
+            (ListItemLayoutPosition::Outside(layout), _) => {
+                let x_offset = match self.style.clone_direction() {
+                    Direction::Ltr => {
+                        -(left_inset + x_padding + layout.full_width() / layout.scale())
+                    }
+                    Direction::Rtl => item_layout.size.width - left_inset + x_padding,
+                };
 
-            let transform =
-                self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
+                // Align the marker with the baseline of the first line of text in the list item
+                let y_offset = if let Some((text_layout, first_text_line)) = &first_text_line {
+                    (first_text_line.metrics().baseline
+                        - layout.lines().next().unwrap().metrics().baseline)
+                        / layout.scale()
+                        + text_layout.block_offset
+                } else {
+                    0.0
+                };
 
-            let mut draw_text_context = self.context.draw_text_context.borrow_mut();
-            crate::text::stroke_text(
-                scene,
-                layout.lines(),
-                self.context.dom,
-                transform,
-                TextPaintOptions {
-                    scale: self.scale,
-                    brush_override: None,
-                    hint: self.visual_zoom == 1.0,
-                },
-                self.node.id,
-                &mut draw_text_context,
-            );
+                let pos = Point {
+                    x: pos.x + (content_box_subpixel_offset.x + x_offset) as f64,
+                    y: pos.y + (content_box_subpixel_offset.y + y_offset) as f64,
+                };
+
+                let transform =
+                    self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
+
+                let mut draw_text_context = self.context.draw_text_context.borrow_mut();
+                crate::text::stroke_text(
+                    scene,
+                    layout.lines(),
+                    self.context.dom,
+                    transform,
+                    TextPaintOptions {
+                        scale: self.scale,
+                        brush_override: None,
+                        hint: self.visual_zoom == 1.0,
+                    },
+                    self.node.id,
+                    &mut draw_text_context,
+                );
+            }
+            (ListItemLayoutPosition::OutsideImage, Marker::Image(size)) => {
+                let x_offset = match self.style.clone_direction() {
+                    Direction::Ltr => -(left_inset + x_padding + size.width),
+                    Direction::Rtl => item_layout.size.width - left_inset + x_padding,
+                };
+
+                // An inline image sits on the baseline, so its bottom edge aligns
+                // with the baseline of the first line of text in the list item.
+                let y_offset = if let Some((text_layout, first_text_line)) = &first_text_line {
+                    (first_text_line.metrics().baseline / text_layout.layout.scale()) - size.height
+                        + text_layout.block_offset
+                } else {
+                    0.0
+                };
+
+                let origin_x =
+                    (pos.x + (content_box_subpixel_offset.x + x_offset) as f64) * self.scale;
+                let origin_y =
+                    (pos.y + (content_box_subpixel_offset.y + y_offset) as f64) * self.scale;
+                let rect = Rect::new(
+                    origin_x,
+                    origin_y,
+                    origin_x + size.width as f64 * self.scale,
+                    origin_y + size.height as f64 * self.scale,
+                );
+                self.draw_marker_image(scene, rect);
+            }
+            _ => {}
         }
     }
 

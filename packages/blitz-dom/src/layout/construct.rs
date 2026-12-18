@@ -511,13 +511,24 @@ fn collect_layout_children_with_wrap(
         collect_list_item_children(doc, &mut index, reversed, container_node_id);
     }
 
-    // Skip further construction if the node has no children or psuedo-children
-    {
+    // Skip further construction if the node has no children, pseudo-children, or inside marker
+    let has_inside_marker = {
         let node = &doc.nodes[container_node_id];
-        if node.children.is_empty() && node.before().is_none() && node.after().is_none() {
+        let has_inside_marker = node
+            .element_data()
+            .and_then(|el| el.list_item_data.as_deref())
+            .is_some_and(|item| {
+                matches!(item.position, crate::node::ListItemLayoutPosition::Inside)
+            });
+        if node.children.is_empty()
+            && node.before().is_none()
+            && node.after().is_none()
+            && !has_inside_marker
+        {
             return;
         }
-    }
+        has_inside_marker
+    };
 
     let container_display = doc.nodes[container_node_id].display_style().unwrap_or(
         match doc.nodes[container_node_id].data.kind() {
@@ -603,6 +614,9 @@ fn collect_layout_children_with_wrap(
         _ => {
             let mut classification = FlowClassification::default();
             classify_flow_children(doc, container_node_id, &mut classification);
+            if has_inside_marker {
+                classification.all_out_of_flow = false;
+            }
 
             // Inline box whose in-flow content is block-level only: it is laid out as block
             // boxes, so paint must not draw its own box over them.
