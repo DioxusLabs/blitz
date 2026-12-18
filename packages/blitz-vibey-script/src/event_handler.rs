@@ -19,6 +19,10 @@ impl EventHandler for ScriptEventHandler<'_> {
         _doc: &mut dyn Document,
         event_state: &mut EventState,
     ) {
+        // Listeners (and the timers they schedule) run at the time of the event
+        let ctx = &self.runtime.ctx;
+        let elapsed = event.timestamp - ctx.doc.borrow().time_origin();
+        ctx.state.borrow().clock.advance_to(elapsed);
         self.runtime.dispatch_dom_event(chain, event, event_state);
     }
 }

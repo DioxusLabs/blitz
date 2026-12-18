@@ -95,7 +95,7 @@ impl<Rend: WindowRenderer> BlitzApplication<Rend> {
             }
             BlitzShellEvent::Poll { window_id } => {
                 if let Some(window) = self.windows.get_mut(&window_id) {
-                    window.poll();
+                    window.poll(window.now());
                 };
             }
             BlitzShellEvent::CloseWindow { window_id } => {

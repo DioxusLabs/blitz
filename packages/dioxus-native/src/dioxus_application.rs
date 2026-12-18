@@ -150,7 +150,7 @@ impl DioxusNativeApplication {
                             }
                         }
 
-                        window.poll();
+                        window.poll(window.now());
                     }
                 }
                 dioxus_devtools::DevserverMsg::Shutdown => event_loop.exit(),
@@ -169,7 +169,7 @@ impl DioxusNativeApplication {
                 if let Some(window) = self.inner.windows.get_mut(window) {
                     let doc = window.downcast_doc_mut::<DioxusDocument>();
                     doc.create_head_element(name, attributes, contents);
-                    window.poll();
+                    window.poll(window.now());
                 }
             }
 
@@ -339,6 +339,6 @@ fn sync_color_scheme(window: &mut View<DioxusNativeWindowRenderer>) {
             context.update(scheme);
         }
     });
-    window.poll();
+    window.poll(window.now());
     window.request_redraw();
 }

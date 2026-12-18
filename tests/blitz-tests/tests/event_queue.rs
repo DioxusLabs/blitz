@@ -76,7 +76,7 @@ fn dioxus_poll_dispatches_queued_focus_events() {
     let input = harness.base().query_selector("#input").unwrap().unwrap();
     harness.base_mut().set_focus_to(input);
     assert!(harness.base().has_pending_events());
-    assert!(harness.doc.poll(None));
+    assert!(harness.doc.poll(harness.timestamp(), None));
     assert_eq!(harness.text_content("#seen"), "true");
 }
 
@@ -86,9 +86,9 @@ fn default_poll_dispatches_queued_events() {
     let a = node_id(&harness, "#a");
     harness.base_mut().set_focus_to(a);
     assert!(harness.base().has_pending_events());
-    assert!(harness.doc.poll(None));
+    assert!(harness.doc.poll(harness.timestamp(), None));
     assert!(!harness.base().has_pending_events());
-    assert!(!harness.doc.poll(None));
+    assert!(!harness.doc.poll(harness.timestamp(), None));
 }
 
 #[test]
