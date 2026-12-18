@@ -126,6 +126,19 @@ fn an_anchor_is_a_link_only_with_an_href() {
 }
 
 #[test]
+fn select_role_depends_on_display_size() {
+    let html = r#"<select id="many" size="  +2"></select>
+        <select id="one" size="1"></select>
+        <select id="invalid" size="bad"></select>
+        <select id="multiple" size="1" multiple></select>"#;
+
+    assert_role(html, "many", Role::ListBox);
+    assert_role(html, "one", Role::ComboBox);
+    assert_role(html, "invalid", Role::ComboBox);
+    assert_role(html, "multiple", Role::ListBox);
+}
+
+#[test]
 fn form_controls() {
     let html = r#"<html><body>
         <label id="label">Name</label>
