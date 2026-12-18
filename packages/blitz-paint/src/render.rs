@@ -1,6 +1,6 @@
 mod background;
 mod border;
-mod box_shadow;
+pub(crate) mod box_shadow;
 mod clip_path;
 mod form_controls;
 mod mask;
@@ -1051,14 +1051,13 @@ impl ElementCx<'_, '_> {
             let transform =
                 self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
 
-            // Render inline element backgrounds (e.g. `<span style="background: ...">`)
-            // behind the text and selection highlight.
-            crate::text::draw_inline_backgrounds(
+            crate::text::draw_inline_box_decorations(
                 scene,
-                text_layout.layout.lines(),
+                &text_layout.layout,
                 self.context.dom,
                 transform,
                 self.node.id,
+                self.scale,
             );
 
             // Render text selection highlight (if any) using cached selection ranges
