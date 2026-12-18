@@ -651,6 +651,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             cx.draw_outset_box_shadow(scene);
         }
 
+        if has_clip_path && clip_path_for_layer.bounding_box().is_zero_area() {
+            self.layer_manager
+                .maybe_pop_layer(scene, blend_layer_pushed);
+            self.layer_manager
+                .maybe_pop_layer(scene, css_clip_layer_pushed);
+            return;
+        }
+
         // clip-path clip ayer
         self.layer_manager.maybe_with_layer(
             scene,
