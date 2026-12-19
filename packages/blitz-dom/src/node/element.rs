@@ -683,6 +683,15 @@ impl ElementData {
         }
     }
 
+    /// The live mixed state is independent of checkedness.
+    pub fn checkbox_indeterminate(&self) -> bool {
+        self.element_state.contains(ElementState::INDETERMINATE)
+            && self.name.local == local_name!("input")
+            && self
+                .attr(local_name!("type"))
+                .is_some_and(|ty| ty.eq_ignore_ascii_case("checkbox"))
+    }
+
     pub fn checkbox_input_checked(&self) -> Option<bool> {
         match self.special_data {
             SpecialElementData::CheckboxInput(checked) => Some(checked),
