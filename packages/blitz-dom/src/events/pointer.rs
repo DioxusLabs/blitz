@@ -777,7 +777,7 @@ pub(crate) fn handle_click(
                             .attr(local_name!("target"))
                             .map(NavigationTarget::from_attr)
                             .unwrap_or_default();
-                        if let Some(url) = doc.url.resolve_relative(&href) {
+                        if let Some(url) = doc.resolve_url(&href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
                             // perform in-page fragment navigation (scrolling) instead of a
