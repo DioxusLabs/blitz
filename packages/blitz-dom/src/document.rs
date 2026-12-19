@@ -288,6 +288,10 @@ pub struct BaseDocument {
     pub(crate) time_origin: Timestamp,
     /// The time of the current frame, set by [`resolve_frame`](Self::resolve_frame)
     pub(crate) frame_time: Timestamp,
+    /// Whether inline `<svg>` subtrees are rendered natively from the live DOM
+    /// (`true`, `svg-native` feature) or serialized and re-parsed with usvg
+    /// (`false`, `svg-usvg` feature).
+    pub(crate) native_svg: bool,
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
@@ -531,7 +535,10 @@ impl BaseDocument {
         let device = make_device(&viewport, media_type.clone(), font_ctx.clone());
         let stylist = Stylist::new(device, QuirksMode::NoQuirks);
         let snapshots = SnapshotMap::new();
-        let nodes = Box::new(NodeTree::new());
+        // With one SVG backend compiled the flag is ignored.
+        let native_svg = cfg!(feature = "svg-native")
+            && (!cfg!(feature = "svg-usvg") || config.native_svg.unwrap_or(false));
+        let nodes = Box::new(NodeTree::new(native_svg));
         let guard = SharedRwLock::new();
         let nodes_to_id = HashMap::new();
 
@@ -576,6 +583,7 @@ impl BaseDocument {
             incremental_layout: config.incremental.unwrap_or(true),
             time_origin: config.time_origin,
             frame_time: config.time_origin,
+            native_svg,
             subdocument_depth: config.subdocument_depth,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
@@ -1793,7 +1801,7 @@ impl BaseDocument {
                 let image = ImageData::Raster(RasterImageData::new(width, height, image_data));
                 self.apply_loaded_image(&res.request_url, res.request_id, image);
             }
-            #[cfg(feature = "svg")]
+            #[cfg(feature = "svg-usvg")]
             Resource::Svg(_kind, svg) => {
                 // Create the ImageData and cache it
                 let image = ImageData::Svg(svg);
@@ -2815,6 +2823,13 @@ impl BaseDocument {
     /// start of each `resolve`, so everything is rebuilt each frame.
     pub fn incremental_layout(&self) -> bool {
         self.incremental_layout
+    }
+
+    /// Returns whether inline `<svg>` elements are rendered natively from the
+    /// live DOM rather than serialized and re-parsed with usvg.
+    /// See [`DocumentConfig::native_svg`](crate::DocumentConfig::native_svg).
+    pub fn native_svg(&self) -> bool {
+        self.native_svg
     }
 
     /// Enables or disables incremental layout for this document.
