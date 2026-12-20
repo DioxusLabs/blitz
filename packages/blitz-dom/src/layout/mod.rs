@@ -586,8 +586,10 @@ impl LayoutPassState<'_> {
 
                     let mut table_wrapper = TableTreeWrapper {
                         doc: self,
+                        style: context.style.clone(),
                         ctx: context,
                     };
+                    table_wrapper.size_columns(&mut inputs);
                     let mut output = compute_grid_layout(&mut table_wrapper, node_id, inputs);
 
                     // Absolutely positioned children take no part in the table grid. Their
