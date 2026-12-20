@@ -271,7 +271,7 @@ fn get_elements_by_tag_name(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 fn get_elements_by_class_name(
@@ -297,7 +297,7 @@ fn get_elements_by_class_name(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 // === Hit testing ===
@@ -391,5 +391,5 @@ fn query_selector_all(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }

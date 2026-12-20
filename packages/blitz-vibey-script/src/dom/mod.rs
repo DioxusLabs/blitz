@@ -290,6 +290,36 @@ pub(crate) fn define_accessor(
     .expect("failed to define DOM accessor");
 }
 
+/// A DOM list (`NodeList`, `HTMLCollection`) for script. Lists are plain arrays here; each also gets the lists'
+/// `item(index)`, which answers `null` past the end.
+pub(crate) fn dom_list(items: Vec<JsValue>, context: &mut Context) -> JsValue {
+    let list: JsObject = boa_engine::object::builtins::JsArray::from_iter(items, context).into();
+    define_method(&list, "item", 1, list_item, context);
+    list.into()
+}
+
+fn list_item(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let Some(list) = this.as_object() else {
+        return Ok(JsValue::null());
+    };
+    let index = match args.first() {
+        Some(value) => value.to_number(context)?,
+        None => 0.0,
+    };
+    let index = if index.is_finite() {
+        index.trunc()
+    } else {
+        0.0
+    };
+    let length = list
+        .get(PropertyKey::from(JsString::from("length")), context)?
+        .to_length(context)?;
+    if index < 0.0 || index >= length as f64 {
+        return Ok(JsValue::null());
+    }
+    list.get(index as u32, context)
+}
+
 /// Define a plain data property
 pub(crate) fn define_value(obj: &JsObject, name: &str, value: JsValue, context: &mut Context) {
     obj.define_property_or_throw(
