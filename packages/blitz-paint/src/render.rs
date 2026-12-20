@@ -58,62 +58,6 @@ use taffy::Layout;
 /// element's own content.
 pub(super) const ALMOST_OPAQUE: f32 = 1.0 - f32::EPSILON;
 
-/// A view of the track positions reported by taffy in physical (left-to-right /
-/// top-to-bottom) order. Taffy reports tracks in logical order, which for RTL grid
-/// containers is physically reversed.
-#[derive(Clone, Copy)]
-pub(crate) struct PhysicalTracks<'a> {
-    positions: &'a [taffy::Line<f32>],
-    reversed: bool,
-}
-
-impl<'a> PhysicalTracks<'a> {
-    pub(crate) fn from_tracks<S: taffy::CheapCloneStr>(
-        tracks: &'a taffy::DetailedGridTracksInfo<S>,
-    ) -> Self {
-        let positions = tracks.positions.as_slice();
-        let reversed = positions
-            .first()
-            .zip(positions.last())
-            .is_some_and(|(first, last)| first.start > last.start);
-        Self {
-            positions,
-            reversed,
-        }
-    }
-
-    fn get(self, index: usize) -> taffy::Line<f32> {
-        if self.reversed {
-            self.positions[self.positions.len() - 1 - index]
-        } else {
-            self.positions[index]
-        }
-    }
-
-    /// Iterate track positions in physical order
-    pub(crate) fn iter(self) -> impl ExactSizeIterator<Item = taffy::Line<f32>> + 'a {
-        (0..self.positions.len()).map(move |index| self.get(index))
-    }
-
-    /// The physical start position of the first track
-    pub(crate) fn origin(self) -> f32 {
-        if self.positions.is_empty() {
-            0.0
-        } else {
-            self.get(0).start
-        }
-    }
-
-    /// Total distance from the start of the first track to the end of the last track
-    pub(crate) fn span(self) -> f32 {
-        if self.positions.is_empty() {
-            0.0
-        } else {
-            self.get(self.positions.len() - 1).end - self.get(0).start
-        }
-    }
-}
-
 /// A short-lived struct which holds a bunch of parameters for rendering a scene so
 /// that we don't have to pass them down as parameters
 pub struct BlitzDomPainter<'dom, 'a> {
@@ -708,8 +652,13 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                             cx.draw_inset_box_shadow(scene);
                         }
                         cx.draw_table_row_backgrounds(scene);
-                        cx.draw_table_borders(scene);
-                        if paints_own_box {
+                        if paints_own_box
+                            && !(node.layout_data().collapsed_border.is_some()
+                                && matches!(
+                                    cx.style.clone_display().inside(),
+                                    DisplayInside::Table | DisplayInside::TableCell
+                                ))
+                        {
                             cx.draw_border(scene);
                         }
                         cx.stroke_devtools(scene);
@@ -1244,6 +1193,10 @@ impl ElementCx<'_, '_> {
             }
         }
 
+        // Paint the shared edges over the in-flow cell backgrounds and
+        // below any positioned descendants lifted into the table's layer.
+        let mut borders_pending =
+            self.node.flags.is_table_root() && self.node.layout_data().collapsed_border.is_some();
         // Regular children
         if let Some(children) = &*self.node.paint_children.borrow() {
             for child_id in children {
@@ -1252,6 +1205,12 @@ impl ElementCx<'_, '_> {
                 // scroll (applied in `paint_scene`). A fixed box contained by a
                 // transformed ancestor scrolls with it like any out-of-flow box.
                 let child = &self.context.dom.as_ref().tree()[*child_id];
+                if borders_pending
+                    && (child.layout_parent.get() != Some(self.node.id) || child.is_out_of_flow())
+                {
+                    self.draw_table_borders(scene);
+                    borders_pending = false;
+                }
                 let child_transform = if child.position() == Position::Fixed
                     && Some(self.node.id) == self.context.root_element_id
                 {
@@ -1270,6 +1229,10 @@ impl ElementCx<'_, '_> {
                 };
                 self.render_node(scene, *child_id, child_transform, clip_rect);
             }
+        }
+
+        if borders_pending {
+            self.draw_table_borders(scene);
         }
 
         // Positive z_index hoisted nodes

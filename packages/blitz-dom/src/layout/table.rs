@@ -6,12 +6,10 @@ use stylo_taffy::CopyStyleGetters;
 
 use atomic_refcell::AtomicRefCell;
 use markup5ever::local_name;
-use style::properties::style_structs::Border;
-use style::servo_arc::Arc as ServoArc;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::{
     Atom, computed_values::border_collapse::T as BorderCollapse,
-    computed_values::table_layout::T as TableLayout, values::computed::BorderStyle,
+    computed_values::table_layout::T as TableLayout,
 };
 use taffy::{
     CalcHandle, DetailedGridInfo, LayoutPartialTree as _, ResolveOrZero, TrackSizingFunction,
@@ -24,6 +22,7 @@ use crate::layout::LayoutPassState;
 use super::damage::{CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
 use super::resolve_calc_value;
 
+mod collapsed;
 mod servo_columns;
 
 pub struct TableTreeWrapper<'a, 'doc> {
@@ -43,7 +42,7 @@ pub struct TableContext {
     pub rows: Vec<TableRow>,
     pub columns: Vec<TableColumn>,
     pub computed_grid_info: AtomicRefCell<Option<DetailedGridInfo<Atom>>>,
-    pub border_style: Option<ServoArc<Border>>,
+    pub collapsed_borders: Option<collapsed::CollapsedBorders>,
     pub border_collapse: BorderCollapse,
     is_fixed: bool,
     column_count: usize,
@@ -67,7 +66,7 @@ pub struct TableCell {
     colspan: u16,
     // The original width is consumed by the column solver before Grid stretches the cell.
     width: taffy::Dimension,
-    collapsed_border: f32,
+    rowspan: u16,
     style: taffy::Style<Atom>,
 }
 
@@ -136,9 +135,6 @@ pub struct TableRow {
     pub is_constrained: bool,
 }
 
-/// The used width of one border side: border widths are not adjusted for
-/// border-style in computed styles, so a border with `none`/`hidden` style
-/// must be treated as zero-width.
 /// The writing mode the table's grid runs in (the table's own)
 #[cfg_attr(not(feature = "writing-mode"), allow(unused_variables))]
 fn table_wm(doc: &BaseDocument, table_root_node_id: NodeId) -> WritingMode {
@@ -159,14 +155,6 @@ fn table_wm(doc: &BaseDocument, table_root_node_id: NodeId) -> WritingMode {
 /// Convert a table part's style into the table's writing mode
 fn table_taffy_style(style: &ComputedValues, table_wm: WritingMode) -> taffy::Style<Atom> {
     stylo_taffy::to_taffy_style_in(style, table_wm)
-}
-
-fn side_width(width: app_units::Au, style: BorderStyle) -> f32 {
-    if style.none_or_hidden() {
-        0.0
-    } else {
-        width.to_f32_px()
-    }
 }
 
 pub(crate) fn build_table_context(
@@ -231,37 +219,33 @@ pub(crate) fn build_table_context(
     for child_id in children.iter().copied() {
         collect_columns(doc, child_id, wm, &mut columns);
     }
-    let mut first_cell_border: Option<ServoArc<Border>> = None;
-    // Header row groups are laid out before other rows, and footer row groups after
-    let row_group_order = |doc: &BaseDocument, child_id: NodeId| -> u8 {
-        let display = doc.nodes[child_id]
-            .primary_styles()
-            .map(|s| s.clone_display());
-        match display.map(|d| d.inside()) {
-            Some(DisplayInside::TableHeaderGroup) => 0,
-            Some(DisplayInside::TableFooterGroup) => 2,
-            _ => 1,
-        }
+    // Only the first header and footer groups move. The other groups
+    // participate in border conflicts in their normal document order.
+    let first_group = |kind| {
+        children.iter().copied().find(|&id| {
+            doc.nodes[id]
+                .display_style()
+                .is_some_and(|display| display.inside() == kind)
+        })
     };
-    for order in 0..3 {
-        for child_id in children.iter().copied() {
-            if row_group_order(doc, child_id) != order {
-                continue;
-            }
-            collect_table_cells(
-                doc,
-                child_id,
-                wm,
-                is_fixed,
-                border_collapse,
-                &mut row,
-                &mut cursor,
-                &mut cells,
-                &mut oof_children,
-                &mut rows,
-                &mut first_cell_border,
-            );
-        }
+    let header = first_group(DisplayInside::TableHeaderGroup);
+    let footer = first_group(DisplayInside::TableFooterGroup);
+    let body = children
+        .iter()
+        .copied()
+        .filter(|&id| Some(id) != header && Some(id) != footer);
+    for child_id in header.into_iter().chain(body).chain(footer) {
+        collect_table_cells(
+            doc,
+            child_id,
+            wm,
+            is_fixed,
+            &mut row,
+            &mut cursor,
+            &mut cells,
+            &mut oof_children,
+            &mut rows,
+        );
     }
     // In auto layout, trailing empty auto columns do not add border spacing.
     while !is_fixed
@@ -313,31 +297,11 @@ pub(crate) fn build_table_context(
                 height: style_helpers::length(spacing_y),
             }
         }
-        BorderCollapse::Collapse => first_cell_border
-            .as_ref()
-            .map(|border| {
-                let x = side_width(border.border_left_width.0, border.border_left_style).max(
-                    side_width(border.border_right_width.0, border.border_right_style),
-                );
-                let y = side_width(border.border_top_width.0, border.border_top_style).max(
-                    side_width(border.border_bottom_width.0, border.border_bottom_style),
-                );
-                taffy::Size {
-                    width: style_helpers::length(x),
-                    height: style_helpers::length(y),
-                }
-            })
-            .unwrap_or(taffy::Size::ZERO.map(style_helpers::length)),
+        BorderCollapse::Collapse => {
+            style.padding = taffy::Rect::ZERO.map(style_helpers::length);
+            taffy::Size::ZERO.map(style_helpers::length)
+        }
     };
-
-    if border_collapse == BorderCollapse::Collapse {
-        style.border = taffy::Rect {
-            left: style.gap.width,
-            right: style.gap.width,
-            top: style.gap.height,
-            bottom: style.gap.height,
-        };
-    }
 
     let layout_children = cells
         .iter()
@@ -347,22 +311,21 @@ pub(crate) fn build_table_context(
     let root_node = &mut doc.nodes[table_root_node_id];
     root_node.children = children;
 
-    (
-        TableContext {
-            style,
-            cells,
-            oof_children,
-            rows,
-            columns,
-            computed_grid_info: AtomicRefCell::new(None),
-            border_collapse,
-            border_style: first_cell_border,
-            column_count,
-            nested_in_cell,
-            is_fixed,
-        },
-        layout_children,
-    )
+    let mut table = TableContext {
+        style,
+        cells,
+        oof_children,
+        rows,
+        columns,
+        computed_grid_info: AtomicRefCell::new(None),
+        border_collapse,
+        collapsed_borders: None,
+        column_count,
+        nested_in_cell,
+        is_fixed,
+    };
+    table.resolve_borders(doc, table_root_node_id, wm);
+    (table, layout_children)
 }
 
 fn column_span(node: &crate::Node) -> u16 {
@@ -467,13 +430,11 @@ fn collect_table_cells(
     node_id: NodeId,
     wm: WritingMode,
     is_fixed: bool,
-    border_collapse: BorderCollapse,
     row: &mut u16,
     cursor: &mut ColumnCursor,
     cells: &mut Vec<TableCell>,
     oof_children: &mut Vec<(NodeId, taffy::Position)>,
     rows: &mut Vec<TableRow>,
-    first_cell_border: &mut Option<ServoArc<Border>>,
 ) {
     let node = &mut doc.nodes[node_id];
 
@@ -506,6 +467,7 @@ fn collect_table_cells(
         | DisplayInside::TableFooterGroup
         | DisplayInside::Contents => {
             let first_row = rows.len();
+            let first_cell = cells.len();
             let children = std::mem::take(&mut doc.nodes[node_id].children);
             for child_id in children.iter().copied() {
                 doc.nodes[child_id]
@@ -515,17 +477,22 @@ fn collect_table_cells(
                     child_id,
                     wm,
                     is_fixed,
-                    border_collapse,
                     row,
                     cursor,
                     cells,
                     oof_children,
                     rows,
-                    first_cell_border,
                 );
             }
             doc.nodes[node_id].children = children;
             if display.inside() != DisplayInside::Contents {
+                // Rowspans stop at the group boundary. Keep the Grid span,
+                // the border perimeter and the next group's cursor in sync.
+                for cell in &mut cells[first_cell..] {
+                    cell.rowspan = cell.rowspan.min((*row).saturating_sub(cell.row).max(1));
+                    cell.style.grid_row.end = style_helpers::span(cell.rowspan);
+                }
+                cursor.rowspans.clear();
                 for row in &mut rows[first_row..] {
                     row.group.get_or_insert(node_id);
                 }
@@ -554,13 +521,11 @@ fn collect_table_cells(
                     child_id,
                     wm,
                     is_fixed,
-                    border_collapse,
                     row,
                     cursor,
                     cells,
                     oof_children,
                     rows,
-                    first_cell_border,
                 );
             }
             doc.nodes[node_id].children = children;
@@ -570,7 +535,8 @@ fn collect_table_cells(
             let stylo_style = &node.primary_styles().unwrap();
             let colspan: u16 = node
                 .attr(local_name!("colspan"))
-                .and_then(|val| val.parse().ok())
+                .and_then(|val| val.parse::<u16>().ok())
+                .map(|v| v.clamp(1, 1000))
                 .unwrap_or(1);
             let rowspan: u16 = node
                 .attr(local_name!("rowspan"))
@@ -579,19 +545,6 @@ fn collect_table_cells(
                 .unwrap_or(1);
             let mut style = table_taffy_style(stylo_style, wm);
             let col = cursor.next_free();
-
-            // In the collapsed borders model the borders are laid out as gutters between
-            // the cells (see the table's `gap`) rather than as part of the cells
-            let mut collapsed_border = 0.;
-            if border_collapse == BorderCollapse::Collapse {
-                let b = style.border.resolve_or_zero(None, resolve_calc_value);
-                collapsed_border = b.left + b.right;
-                style.border = taffy::Rect::ZERO.map(style_helpers::length);
-            }
-
-            if first_cell_border.is_none() {
-                *first_cell_border = Some(stylo_style.clone_border());
-            }
 
             // In the fixed table layout algorithm the widths of columns are not
             // affected by cell contents, so cells must not impose a min-content
@@ -629,7 +582,7 @@ fn collect_table_cells(
                 row: row.saturating_sub(1),
                 column: col,
                 width,
-                collapsed_border,
+                rowspan,
                 colspan,
                 style,
             });

@@ -448,7 +448,9 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
                 | DisplayInside::TableCell
         ) && (old.get_position() != new.get_position()
             || old.get_padding() != new.get_padding()
-            || old.get_border() != new.get_border())
+            || old.get_border() != new.get_border()
+            || old.clone_border_collapse() != new.clone_border_collapse()
+            || old.clone_border_spacing() != new.clone_border_spacing())
     };
 
     #[allow(

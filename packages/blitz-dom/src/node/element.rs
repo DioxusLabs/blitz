@@ -144,6 +144,8 @@ pub struct ElementData {
 /// nodes on text-heavy pages never allocate one.
 #[derive(Debug, Clone)]
 pub struct LayoutData {
+    /// Physical half-widths from the enclosing collapsed table, if any.
+    pub collapsed_border: Option<taffy::Rect<f32>>,
     pub cache: Cache,
     pub unrounded_layout: Layout,
     pub final_layout: Layout,
@@ -158,6 +160,7 @@ pub struct LayoutData {
 impl LayoutData {
     pub const fn new() -> Self {
         Self {
+            collapsed_border: None,
             cache: Cache::new(),
             unrounded_layout: Layout::new(),
             final_layout: Layout::new(),

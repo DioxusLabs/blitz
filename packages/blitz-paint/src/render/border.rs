@@ -4,15 +4,12 @@ use blitz_dom::node::SpecialElementData;
 use kurbo::{BezPath, Cap, Circle, Insets, Join, PathEl, Point, Rect, Shape as _, Stroke, Vec2};
 use peniko::{Color, Fill};
 use smallvec::SmallVec;
-use style::{
-    computed_values::border_collapse::T as BorderCollapse,
-    values::computed::{BorderStyle, Color as StyloColor, OutlineStyle},
-};
+use style::values::computed::{BorderStyle, Color as StyloColor, OutlineStyle};
 
 use crate::{
     color::{ToColorColor as _, contrast_ratio},
     kurbo_css::{CssBox, Edge},
-    render::{ElementCx, PhysicalTracks},
+    render::ElementCx,
 };
 
 /// A darker version of a colour (mirrors WebKit/Blink's `Color::Dark`): the
@@ -546,84 +543,84 @@ impl ElementCx<'_, '_> {
         let SpecialElementData::TableRoot(table) = &self.element.special_data else {
             return;
         };
-        // Borders are only handled at the table level when BorderCollapse::Collapse
-        if table.border_collapse != BorderCollapse::Collapse {
-            return;
-        }
-
-        let Some(grid_info) = &mut *table.computed_grid_info.borrow_mut() else {
+        let Some(edges) = &table.collapsed_borders else {
             return;
         };
-        let Some(border_style) = table.border_style.as_deref() else {
+        let Some(grid) = &*table.computed_grid_info.borrow() else {
             return;
         };
-
-        let outer_border_style = self.style.get_border();
-
-        let cols = PhysicalTracks::from_tracks(&grid_info.columns);
-        let rows = PhysicalTracks::from_tracks(&grid_info.rows);
-
-        // TODO: support different colors for different borders
-        let current_color = self.style.clone_color();
-        let border_color = border_style
-            .border_top_color
-            .resolve_to_absolute(&current_color)
-            .as_srgb_color();
-
-        // No need to draw transparent borders (as they won't be visible anyway)
-        if border_color == Color::TRANSPARENT {
+        let (rows, cols) = edges.dimensions();
+        if grid.rows.positions.len() < rows || grid.columns.positions.len() < cols {
             return;
         }
 
-        // Border widths are not adjusted for border-style in computed styles,
-        // so a border with `none`/`hidden` style must be treated as zero-width.
-        if border_style.border_top_style.none_or_hidden() {
-            return;
-        }
-
-        // The borders are laid out as the gutters between the tracks, and as the border
-        // of the table around them. Track positions are relative to the table's border box.
-        let border_width = table.style.gap.map(|gap| gap.into_raw().value() as f64);
-        let left = cols.origin() as f64 - border_width.width;
-        let right = (cols.origin() + cols.span()) as f64 + border_width.width;
-        let top = rows.origin() as f64 - border_width.height;
-        let bottom = (rows.origin() + rows.span()) as f64 + border_width.height;
-
-        let mut fill = |x0: f64, y0: f64, x1: f64, y1: f64| {
-            let shape = Rect::new(x0, y0, x1, y1).scale_from_origin(self.scale);
-            scene.fill(
-                Fill::NonZero,
-                self.transform,
-                border_color,
-                None,
-                &shape,
-                AntiAliasing::Enabled,
-            );
-        };
-
-        // Horizontal borders: the outer edges, then the gutters between adjacent row tracks.
-        // The vertical borders are drawn between them so that no corner is painted twice.
-        if outer_border_style.border_top_style != BorderStyle::Hidden {
-            fill(left, top, right, top + border_width.height);
-        }
-        if outer_border_style.border_bottom_style != BorderStyle::Hidden {
-            fill(left, bottom - border_width.height, right, bottom);
-        }
-        for (prev, next) in rows.iter().zip(rows.iter().skip(1)) {
-            fill(left, prev.end as f64, right, next.start as f64);
-        }
-
-        // Vertical borders, one segment per row
-        for row in rows.iter() {
-            let (y0, y1) = (row.start as f64, row.end as f64);
-            if outer_border_style.border_left_style != BorderStyle::Hidden {
-                fill(left, y0, left + border_width.width, y1);
-            }
-            if outer_border_style.border_right_style != BorderStyle::Hidden {
-                fill(right - border_width.width, y0, right, y1);
-            }
-            for (prev, next) in cols.iter().zip(cols.iter().skip(1)) {
-                fill(prev.end as f64, y0, next.start as f64, y1);
+        // Servo's display list builds one frame per slot. Each interior
+        // border belongs to the slot above or to its physical left.
+        // https://github.com/servo/servo/blob/eeea6a92549526fd70a8550caf68e0695ec1256f/components/layout/display_list/mod.rs
+        let vertical = edges.wm.is_vertical();
+        let reverse_block = vertical && !edges.wm.is_vertical_lr();
+        let width = self.node.final_layout().size.width;
+        for (r, row) in grid.rows.positions.iter().take(rows).enumerate() {
+            let first_block = if reverse_block { r + 1 == rows } else { r == 0 };
+            let (v0, v1) = if reverse_block {
+                (width - row.end, width - row.start)
+            } else {
+                (row.start, row.end)
+            };
+            for (c, col) in grid.columns.positions.iter().take(cols).enumerate() {
+                let first_inline = if edges.rtl { c + 1 == cols } else { c == 0 };
+                let (x0, y0, x1, y1, left, top) = if vertical {
+                    (v0, col.start, v1, col.end, first_block, first_inline)
+                } else {
+                    (col.start, v0, col.end, v1, first_inline, first_block)
+                };
+                let b = edges.slot(r, c);
+                let widths = b.map(|edge| edge.width.to_f32_px());
+                let w = Insets::new(
+                    if left { widths.left as f64 } else { 0. },
+                    if top { widths.top as f64 } else { 0. },
+                    widths.right as f64,
+                    widths.bottom as f64,
+                ) * self.scale;
+                if w == Insets::ZERO {
+                    continue;
+                }
+                let rect = Rect::new(
+                    (x0 + if left { -0.5 } else { 0.5 } * widths.left) as f64,
+                    (y0 + if top { -0.5 } else { 0.5 } * widths.top) as f64,
+                    (x1 + widths.right * 0.5) as f64,
+                    (y1 + widths.bottom * 0.5) as f64,
+                )
+                .scale_from_origin(self.scale);
+                // Zero-width sides are owned by another slot. In particular
+                // dashed/dotted edge rendering requires a nonzero stroke.
+                let sides = [
+                    (b.top, w.y0),
+                    (b.right, w.x1),
+                    (b.bottom, w.y1),
+                    (b.left, w.x0),
+                ]
+                .map(|(border, width)| {
+                    if width == 0. {
+                        BorderSide {
+                            style: BorderStyle::None,
+                            color: Color::TRANSPARENT,
+                        }
+                    } else {
+                        BorderSide {
+                            style: match border.style {
+                                BorderStyle::Inset => BorderStyle::Ridge,
+                                BorderStyle::Outset => BorderStyle::Groove,
+                                s => s,
+                            },
+                            color: border
+                                .color(self.context.dom.as_ref())
+                                .map_or(Color::TRANSPARENT, |color| color.as_srgb_color()),
+                        }
+                    }
+                });
+                let frame = CssBox::new(rect, w, Insets::ZERO, Default::default());
+                self.draw_border_frame(scene, &frame, sides);
             }
         }
     }

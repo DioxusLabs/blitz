@@ -342,7 +342,11 @@ impl BaseDocument {
                     let paint_order = node_to_paint_order(child, is_flex_or_grid);
                     if is_sc_root && z_index != 0 {
                         entries.push(HoistedPaintChild::new(child_id, z_index))
-                    } else if !is_layer_root && child.is_in_flow_positioned() {
+                    } else if !is_layer_root && child.is_in_flow_positioned()
+                        // Keep the cell background underneath its shared edges.
+                        && !(self.nodes[node_id].flags.is_table_root()
+                            && child.layout_data().collapsed_border.is_some())
+                    {
                         // Positioned boxes paint above all in-flow content of
                         // the nearest positioned (or clipping) ancestor, not just
                         // of their parent: lift them out of this static box.

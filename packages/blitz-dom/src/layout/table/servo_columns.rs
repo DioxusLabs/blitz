@@ -526,10 +526,9 @@ fn measure_auto_cell(
                 ..LayoutInput::HIDDEN
             },
         );
-        // Intrinsic measurements include the DOM cell borders. Collapsed
-        // borders are already represented by the table gaps. Round up so
-        // converting a text width to app units cannot force a line break.
-        let measured = (result.size.width - cell.collapsed_border).max(0.);
+        // The cell already includes its share of the collapsed borders.
+        // Round up so conversion to app units cannot force a line break.
+        let measured = result.size.width.max(0.);
         if cell.colspan == 1 && width == AvailableSpace::MaxContent {
             *natural_width = natural_width.max(measured);
         }

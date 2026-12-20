@@ -1272,15 +1272,20 @@ impl Node {
         }
 
         #[cfg(feature = "writing-mode")]
-        {
+        let mut style = {
             // Own-layout_wm by default: the node's own algorithm reads its style in its own axes
             let layout_wm = styles.writing_mode;
             stylo_taffy::TaffyStyloStyle::new_in(styles, flags, layout_wm)
-        }
+        };
         #[cfg(not(feature = "writing-mode"))]
-        {
-            stylo_taffy::TaffyStyloStyle::new(styles, flags)
+        let mut style = stylo_taffy::TaffyStyloStyle::new(styles, flags);
+        if matches!(
+            style.effective_display().inside(),
+            DisplayInside::Table | DisplayInside::TableCell
+        ) {
+            style.collapsed_border = self.layout_data().collapsed_border;
         }
+        style
     }
 
     /// The node's style for Taffy, expressed in the axes of the writing mode `layout_wm` (the writing
@@ -2043,6 +2048,10 @@ impl Node {
     /// borders and scrollbar)
     pub fn client_width(&self) -> f32 {
         let layout = self.final_layout();
+        // Collapsed borders belong to the grid inside the table wrapper.
+        if self.flags.is_table_root() && self.layout_data().collapsed_border.is_some() {
+            return layout.size.width;
+        }
         layout.size.width - layout.border.left - layout.border.right - layout.scrollbar_size.width
     }
 
@@ -2050,6 +2059,10 @@ impl Node {
     /// borders and scrollbar)
     pub fn client_height(&self) -> f32 {
         let layout = self.final_layout();
+        // Collapsed borders belong to the grid inside the table wrapper.
+        if self.flags.is_table_root() && self.layout_data().collapsed_border.is_some() {
+            return layout.size.height;
+        }
         layout.size.height - layout.border.top - layout.border.bottom - layout.scrollbar_size.height
     }
 
