@@ -165,6 +165,29 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
         context,
     );
     define_accessor(proto, "content", Some(markup::get_content), None, context);
+    // `HTMLScriptElement.text` (also `HTMLAnchorElement`'s and `HTMLTitleElement`'s): the element's text content,
+    // which a script copying another script reads and writes
+    define_accessor(
+        proto,
+        "text",
+        Some(super::node::text_content),
+        Some(super::node::set_text_content),
+        context,
+    );
+    define_accessor(
+        proto,
+        "async",
+        Some(attributes::get_async),
+        Some(attributes::set_async),
+        context,
+    );
+    define_accessor(
+        proto,
+        "defer",
+        Some(attributes::get_defer),
+        Some(attributes::set_defer),
+        context,
+    );
     define_accessor(proto, "children", Some(children), None, context);
     define_accessor(
         proto,

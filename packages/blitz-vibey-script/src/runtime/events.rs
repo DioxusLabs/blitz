@@ -16,7 +16,7 @@ use crate::state::{DomCtx, Listener};
 /// then fire an `error` event at the window (the HTML "report an exception"
 /// steps) so that `window.onerror` / `addEventListener("error")` handlers
 /// observe it.
-pub(super) fn report_js_error(ctx: &DomCtx, context: &mut Context, what: &str, error: &JsError) {
+pub(crate) fn report_js_error(ctx: &DomCtx, context: &mut Context, what: &str, error: &JsError) {
     #[cfg(feature = "tracing")]
     tracing::error!("Uncaught JS error in {what}: {error}");
     let already_dispatching = {
