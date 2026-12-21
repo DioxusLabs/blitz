@@ -18,7 +18,7 @@ use crate::filters::convert_filters;
 use crate::kurbo_css::NonUniformRoundedRectRadii;
 use crate::layers::LayerManager;
 use crate::sizing::compute_object_fit;
-use crate::text::{DrawTextContext, TextOverflowCuts, TextPaintOptions};
+use crate::text::{DrawTextContext, TextPaintOptions};
 use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
 use anyrender::{AntiAliasing, PaintScene, Scene};
 use blitz_dom::node::{
@@ -427,20 +427,28 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     + layout.block_offset as f64;
                 let text_transform =
                     transform * Affine::translate((x * self.scale, y * self.scale));
-                let cuts = cx.text_overflow_cuts();
+                let options = TextPaintOptions {
+                    scale: self.scale,
+                    brush_override: Some(Color::BLACK),
+                    hint: self.visual_zoom == 1.0,
+                };
+                let mut draw_text_context = self.draw_text_context.borrow_mut();
                 crate::text::stroke_text(
                     scene,
                     layout.layout.lines(),
                     self.dom,
                     text_transform,
-                    TextPaintOptions {
-                        scale: self.scale,
-                        brush_override: Some(Color::BLACK),
-                        hint: self.visual_zoom == 1.0,
-                    },
+                    options,
                     node.id,
-                    &mut self.draw_text_context.borrow_mut(),
-                    text_overflow(layout, cuts),
+                    &mut draw_text_context,
+                    cx.text_overflow_cuts(),
+                );
+                cx.draw_text_overflow_markers(
+                    scene,
+                    layout,
+                    text_transform,
+                    options,
+                    &mut draw_text_context,
                 );
             }
         }
@@ -906,15 +914,6 @@ struct ElementCx<'dom, 'a> {
     text_overflow_cuts: OnceCell<Vec<(usize, TextOverflowCut)>>,
 }
 
-/// The `text-overflow` record of an inline root together with its non-empty `cuts`.
-fn text_overflow<'a>(
-    text_layout: &'a TextLayout,
-    cuts: &'a [(usize, TextOverflowCut)],
-) -> Option<TextOverflowCuts<'a>> {
-    let layout = text_layout.text_overflow.as_deref()?;
-    (!cuts.is_empty()).then_some(TextOverflowCuts { layout, cuts })
-}
-
 /// Converts parley BoundingBox into peniko Rect
 fn convert_rect(rect: &parley::BoundingBox) -> kurbo::Rect {
     peniko::kurbo::Rect::new(rect.x0, rect.y0, rect.x1, rect.y1)
@@ -1049,6 +1048,63 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    /// The block container that `text-overflow` applies to: the box that clips the lines of this
+    /// inline root, which is the parent of an anonymous inline root.
+    fn text_overflow_block(&self) -> Option<&Node> {
+        if self.node.is_anonymous() {
+            self.node
+                .parent
+                .and_then(|id| self.context.dom.get_node(id))
+        } else {
+            Some(self.node)
+        }
+    }
+
+    /// Paints the `text-overflow` marker of each truncated line at its cut, on the line's
+    /// baseline. The marker is the block container's text, so it is painted like its text.
+    fn draw_text_overflow_markers(
+        &self,
+        scene: &mut impl PaintScene,
+        text_layout: &TextLayout,
+        transform: Affine,
+        options: TextPaintOptions,
+        draw_text_context: &mut DrawTextContext,
+    ) {
+        let cuts = self.text_overflow_cuts();
+        if cuts.is_empty() {
+            return;
+        }
+        let (Some(overflow), Some(block)) = (
+            text_layout.text_overflow.as_deref(),
+            self.text_overflow_block(),
+        ) else {
+            return;
+        };
+        let Some(marker_line) = overflow.marker.get(0) else {
+            return;
+        };
+        let marker_baseline = marker_line.metrics().baseline;
+        for &(line_index, cut) in cuts {
+            let Some(line) = text_layout.layout.get(line_index) else {
+                continue;
+            };
+            let offset = Vec2::new(
+                cut.marker_x as f64,
+                (line.metrics().baseline - marker_baseline) as f64,
+            );
+            crate::text::stroke_text(
+                scene,
+                overflow.marker.lines(),
+                self.context.dom,
+                transform * Affine::translate(offset),
+                options,
+                block.id,
+                draw_text_context,
+                &[],
+            );
+        }
+    }
+
     /// Where `text-overflow` cuts each truncated line of this inline root at the current scroll
     /// position, as `(line index, cut)` in line order. Resolved once per paint of the element.
     fn text_overflow_cuts(&self) -> &[(usize, TextOverflowCut)] {
@@ -1064,15 +1120,7 @@ impl ElementCx<'_, '_> {
             return Vec::new();
         };
 
-        // The box that clips the lines, whose horizontal scroll moves the cut: the parent of an
-        // anonymous inline root.
-        let block = if self.node.is_anonymous() {
-            self.node
-                .parent
-                .and_then(|id| self.context.dom.get_node(id))
-        } else {
-            Some(self.node)
-        };
+        let block = self.text_overflow_block();
         // The text of a focused editing host is being edited, so it is clipped rather than
         // ellipsed: the marker must not hide the text around the caret.
         let editing = block.is_some_and(|block| {
@@ -1160,20 +1208,28 @@ impl ElementCx<'_, '_> {
             }
 
             // Render text
+            let options = TextPaintOptions {
+                scale: self.scale,
+                brush_override: None,
+                hint: self.visual_zoom == 1.0,
+            };
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
                 text_layout.layout.lines(),
                 self.context.dom,
                 transform,
-                TextPaintOptions {
-                    scale: self.scale,
-                    brush_override: None,
-                    hint: self.visual_zoom == 1.0,
-                },
+                options,
                 self.node.id,
                 &mut draw_text_context,
-                text_overflow(text_layout, self.text_overflow_cuts()),
+                self.text_overflow_cuts(),
+            );
+            self.draw_text_overflow_markers(
+                scene,
+                text_layout,
+                transform,
+                options,
+                &mut draw_text_context,
             );
         }
     }
@@ -1249,7 +1305,7 @@ impl ElementCx<'_, '_> {
                 },
                 self.node.id,
                 &mut draw_text_context,
-                None,
+                &[],
             );
         }
     }
@@ -1310,7 +1366,7 @@ impl ElementCx<'_, '_> {
                 },
                 self.node.id,
                 &mut draw_text_context,
-                None,
+                &[],
             );
         }
     }

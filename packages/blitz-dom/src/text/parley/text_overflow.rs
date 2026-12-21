@@ -1,7 +1,7 @@
 //! `text-overflow`: which lines of an inline formatting context get a marker.
 
 use blitz_traits::node_id::NodeId;
-use parley_web::text_overflow::{Marker, TextOverflowLayout, overflowing_lines};
+use parley_web::text_overflow::{TextOverflowLayout, overflowing_lines, shape_marker};
 use style::values::computed::Overflow;
 use style::values::specified::box_::DisplayInside;
 use style::values::specified::text::TextOverflowSide;
@@ -67,14 +67,14 @@ impl BaseDocument {
         let parley_style = stylo_to_parley::style(owner_id, &styles);
         let marker = {
             let mut font_ctx = self.font_ctx.lock().unwrap();
-            Marker::shape(
+            shape_marker(
                 &mut font_ctx,
                 &mut self.layout_ctx,
                 &parley_style,
                 scale,
                 true,
                 marker_text,
-            )?
+            )
         };
 
         Some(Box::new(TextOverflowLayout {
