@@ -241,11 +241,12 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 [[package]]
 name = "android-view"
 version = "0.1.0"
-source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797868387-winit-android-view#5d315289a03728b95657b6ecce7abc73ede9e76c"
+source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797868387-winit-android-view#5b9cb19cdf0808b2cafc5fd95c60f3cf3295eaa3"
 dependencies = [
  "dpi",
  "jni 0.21.1",
  "ndk",
+ "ndk-context",
  "num_enum",
  "send_wrapper",
  "smallvec",
@@ -1526,7 +1527,6 @@ dependencies = [
  "linebender_resource_handle",
  "log",
  "mimalloc",
- "ndk-context",
  "nucleo",
  "peniko",
  "png 0.18.1",
@@ -10576,7 +10576,7 @@ dependencies = [
 [[package]]
 name = "winit-android-view"
 version = "0.1.0"
-source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797868387-winit-android-view#5d315289a03728b95657b6ecce7abc73ede9e76c"
+source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797868387-winit-android-view#5b9cb19cdf0808b2cafc5fd95c60f3cf3295eaa3"
 dependencies = [
  "android-view",
  "dpi",

@@ -64,32 +64,6 @@ mod android_view {
         view: View<'local>,
         context: Context<'local>,
     ) -> jlong {
-        // Crates like `dioxus-asset-resolver` and `rustls-platform-verifier` find the JVM and
-        // the application context through `ndk-context`, which `android-activity` would
-        // otherwise have initialized.
-        static NDK_CONTEXT: std::sync::Once = std::sync::Once::new();
-        NDK_CONTEXT.call_once(|| {
-            let app_context = env
-                .call_method(
-                    &context.0,
-                    "getApplicationContext",
-                    "()Landroid/content/Context;",
-                    &[],
-                )
-                .unwrap()
-                .l()
-                .unwrap();
-            let app_context = env.new_global_ref(app_context).unwrap();
-            let vm = env.get_java_vm().unwrap();
-            unsafe {
-                ndk_context::initialize_android_context(
-                    vm.get_java_vm_pointer().cast(),
-                    app_context.as_obj().as_raw().cast(),
-                );
-            }
-            std::mem::forget(app_context);
-        });
-
         EventLoop::with_current(&mut env, &view, &context, super::main)
     }
 

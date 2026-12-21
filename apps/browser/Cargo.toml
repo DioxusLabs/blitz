@@ -22,7 +22,7 @@ android-defaults = ["android-activity", "skia", "cookies"]
 # required on Android.
 android-activity = ["dioxus-native/winit", "dep:android-activity"]
 # Android only: run inside an Android `View` (https://github.com/nicoburns/rustview)
-android-view = ["dioxus-native/android-view", "dep:ndk-context", "dep:android_logger", "dep:log"]
+android-view = ["dioxus-native/android-view", "dep:android_logger", "dep:log"]
 
 screenshot = ["dep:anyrender_vello_cpu", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
 capture = ["dep:anyrender_serialize", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
@@ -96,6 +96,5 @@ dioxus-native = { workspace = true, features = ["winit"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.0", features = ["native-activity"], optional = true }
-ndk-context = { version = "0.1.1", optional = true }
 android_logger = { version = "0.15", optional = true }
 log = { version = "0.4", optional = true }
