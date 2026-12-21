@@ -3,7 +3,7 @@ package dev.dioxus.main
 import android.app.Activity
 import android.os.Bundle
 import android.widget.FrameLayout
-import org.linebender.android.rustview.WinitView
+import dev.dioxus.windo.WinitView
 
 class MainActivity : Activity() {
     companion object {

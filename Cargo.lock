@@ -241,7 +241,7 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 [[package]]
 name = "android-view"
 version = "0.1.0"
-source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797871364-winit-view-entry#9e0b0a54a99bf9b9c089d7a53cd0a6c1793671c1"
+source = "git+https://github.com/nicoburns/rustview#301f8c40e2b99439ab943e1f7171a9e11f3fb792"
 dependencies = [
  "dpi",
  "jni 0.21.1",
@@ -10575,15 +10575,15 @@ dependencies = [
 
 [[package]]
 name = "winit-android-view"
-version = "0.1.0"
-source = "git+https://github.com/nicoburns/rustview?branch=devin%2F1797871364-winit-view-entry#9e0b0a54a99bf9b9c089d7a53cd0a6c1793671c1"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/DioxusLabs/windo?rev=9df36e77e31a751a30908c3c7c0f786c132687b9#9df36e77e31a751a30908c3c7c0f786c132687b9"
 dependencies = [
  "android-view",
  "dpi",
  "libc",
- "log",
  "raw-window-handle",
  "smol_str",
+ "tracing",
  "winit-core",
 ]
 
