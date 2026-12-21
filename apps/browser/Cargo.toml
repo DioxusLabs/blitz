@@ -9,11 +9,20 @@ publish = false
 name = "blitz"
 path = "src/main.rs"
 
+# The library target is the same program built as a shared library, for Android
+[lib]
+name = "blitz_browser"
+path = "src/main.rs"
+crate-type = ["cdylib", "rlib"]
+
 [features]
 default = ["android-activity", "skia", "cookies", "cache", "screenshot", "apple-font-embolden", "scrollbars", "mimalloc", "devtools", "embedded-devtools-frontend"]
 android-defaults = ["android-activity", "skia", "cookies"]
-# Android only: run in a `NativeActivity`. Currently required on Android.
+# Android only: run in a `NativeActivity`. One of `android-activity` and `android-view` is
+# required on Android.
 android-activity = ["dioxus-native/winit", "dep:android-activity"]
+# Android only: run inside an Android `View` (https://github.com/nicoburns/rustview)
+android-view = ["dioxus-native/android-view", "dep:ndk-context", "dep:android_logger", "dep:log"]
 
 screenshot = ["dep:anyrender_vello_cpu", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
 capture = ["dep:anyrender_serialize", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
@@ -87,3 +96,6 @@ dioxus-native = { workspace = true, features = ["winit"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.0", features = ["native-activity"], optional = true }
+ndk-context = { version = "0.1.1", optional = true }
+android_logger = { version = "0.15", optional = true }
+log = { version = "0.4", optional = true }

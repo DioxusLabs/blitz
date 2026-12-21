@@ -49,6 +49,70 @@ use url_suggestions::provide_url_suggester;
 static BROWSER_UI_STYLES: Asset = asset!("../assets/browser.css");
 pub(crate) const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
+/// Entry points for running inside an Android `View`: the Java `BrowserView` class creates the
+/// application when the view is created, and the view's callbacks then drive it.
+#[cfg(all(target_os = "android", feature = "android-view"))]
+mod android_view {
+    use dioxus_native::winit_android_view::EventLoop;
+    use dioxus_native::winit_android_view::android_view::jni::sys::{JNI_VERSION_1_6, jint, jlong};
+    use dioxus_native::winit_android_view::android_view::jni::{self, JNIEnv};
+    use dioxus_native::winit_android_view::android_view::{Context, View, register_view_class};
+    use std::ffi::c_void;
+
+    extern "system" fn new_view_peer<'local>(
+        mut env: JNIEnv<'local>,
+        view: View<'local>,
+        context: Context<'local>,
+    ) -> jlong {
+        // Crates like `dioxus-asset-resolver` and `rustls-platform-verifier` find the JVM and
+        // the application context through `ndk-context`, which `android-activity` would
+        // otherwise have initialized.
+        static NDK_CONTEXT: std::sync::Once = std::sync::Once::new();
+        NDK_CONTEXT.call_once(|| {
+            let app_context = env
+                .call_method(
+                    &context.0,
+                    "getApplicationContext",
+                    "()Landroid/content/Context;",
+                    &[],
+                )
+                .unwrap()
+                .l()
+                .unwrap();
+            let app_context = env.new_global_ref(app_context).unwrap();
+            let vm = env.get_java_vm().unwrap();
+            unsafe {
+                ndk_context::initialize_android_context(
+                    vm.get_java_vm_pointer().cast(),
+                    app_context.as_obj().as_raw().cast(),
+                );
+            }
+            std::mem::forget(app_context);
+        });
+
+        EventLoop::with_current(&mut env, &view, &context, super::main)
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_void) -> jint {
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Info)
+                .with_tag("blitz"),
+        );
+        std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+        // When not built by `dx`, `asset!()`s are not bundled: like with `cargo run`, they are
+        // referred to by their source path (under which the Gradle project packages them).
+        if option_env!("DX_PRODUCT_NAME").is_none() {
+            unsafe { std::env::set_var("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR")) };
+        }
+        let vm = unsafe { jni::JavaVM::from_raw(vm) }.unwrap();
+        let mut env = vm.get_env().unwrap();
+        register_view_class(&mut env, "dev/dioxus/main/BrowserView", new_view_peer);
+        JNI_VERSION_1_6
+    }
+}
+
 #[unsafe(no_mangle)]
 #[cfg(all(target_os = "android", feature = "android-activity"))]
 pub fn android_main(android_app: dioxus_native::AndroidApp) {
@@ -71,6 +135,9 @@ fn parse_cli_url(s: &str) -> Option<Url> {
     None
 }
 
+// In the library target (for Android), `main` is called by `android_view` rather than being the
+// entry point
+#[allow(dead_code)]
 fn main() {
     #[cfg(feature = "tracing")]
     tracing_subscriber::fmt::init();
@@ -164,16 +231,10 @@ fn app() -> Element {
 
     // HACK: Winit doesn't support "safe area" on Android yet.
     // So we just hardcode a fallback safe area.
-    const TOP_PAD: &str = if cfg!(target_os = "android") {
-        "30px"
-    } else {
-        "0px"
-    };
-    const BOTTOM_PAD: &str = if cfg!(target_os = "android") {
-        "44px"
-    } else {
-        "0px"
-    };
+    // An Android `View` is laid out inside the system bars, so it doesn't need one.
+    const NEEDS_PAD: bool = cfg!(all(target_os = "android", not(feature = "android-view")));
+    const TOP_PAD: &str = if NEEDS_PAD { "30px" } else { "0px" };
+    const BOTTOM_PAD: &str = if NEEDS_PAD { "44px" } else { "0px" };
 
     let show_fps: Signal<bool> = use_signal(|| false);
 

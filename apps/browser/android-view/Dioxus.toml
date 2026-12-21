@@ -1,0 +1,12 @@
+[application]
+android_main_activity = "MainActivity.kt"
+
+[bundle]
+publisher = "DioxusLabs"
+identifier = "com.dioxuslabs.blitz"
+icon = ["../assets/blitz-logo.png", "../assets/blitz-logo.ico"]
+
+[android]
+compile_sdk = 36
+min_sdk = 25
+gradle_dependencies = ["com.github.nicoburns:rustview:6741696"]

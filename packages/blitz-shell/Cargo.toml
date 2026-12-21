@@ -19,6 +19,9 @@ accessibility = [
     "dep:android-activity",
     "blitz-dom/accessibility",
 ]
+# Android only: run inside an Android `View` (https://github.com/nicoburns/rustview) on the UI
+# thread, instead of in a `NativeActivity`/`GameActivity` with `android-activity`
+android-view = ["dep:winit-android-view"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 file-dialog = ["dep:rfd"]
 # Enables the Chrome DevTools Protocol server (started via the BLITZ_CDP_PORT env var
@@ -64,6 +67,7 @@ wasm-bindgen = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.0", optional = true }
+winit-android-view = { git = "https://github.com/nicoburns/rustview", branch = "devin/1797868387-winit-android-view", optional = true }
 
 [target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }
