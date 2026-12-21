@@ -1,6 +1,6 @@
     // CSSOM stylesheet API (`document.styleSheets`, `element.sheet`,
     // `CSSStyleSheet`, `CSSRuleList`, `CSSRule` subclasses), backed by the
-    // `__blitz_sheet_*` natives. Stylesheets are keyed by their owner node and
+    // `__blitz_sheet_*` natives. Stylesheets are identified by a native handle and
     // rules by a path of indices through nested rule lists.
     {
         const illegal = () => {
@@ -99,17 +99,18 @@
                 return "text/css";
             }
             get ownerNode() {
-                return data(this).owner;
+                return __blitz_sheet_owner(data(this).handle);
             }
             get href() {
-                const owner = data(this).owner;
-                return owner.localName === "link" ? owner.getAttribute("href") : null;
+                return data(this).href;
             }
             get title() {
-                return data(this).owner.getAttribute("title");
+                const owner = this.ownerNode;
+                return owner ? owner.getAttribute("title") : data(this).title;
             }
             get media() {
-                return makeMediaList(data(this).owner.getAttribute("media") || "");
+                const owner = this.ownerNode;
+                return makeMediaList(owner ? owner.getAttribute("media") || "" : data(this).media);
             }
             get parentStyleSheet() {
                 return null;
@@ -118,10 +119,10 @@
                 return null;
             }
             get disabled() {
-                return __blitz_sheet_disabled(data(this).owner);
+                return __blitz_sheet_disabled(data(this).handle);
             }
             set disabled(value) {
-                __blitz_sheet_set_disabled(data(this).owner, !!value);
+                __blitz_sheet_set_disabled(data(this).handle, !!value);
             }
         }
 
@@ -132,39 +133,39 @@
             }
             get cssText() {
                 const d = data(this);
-                return __blitz_sheet_style_css_text(d.owner, d.path);
+                return __blitz_sheet_style_css_text(d.handle, d.path);
             }
             set cssText(value) {
                 const d = data(this);
-                __blitz_sheet_style_set_css_text(d.owner, d.path, String(value));
+                __blitz_sheet_style_set_css_text(d.handle, d.path, String(value));
                 touchSheet(data(d.rule).sheet);
             }
             get length() {
                 const d = data(this);
-                return __blitz_sheet_style_property_names(d.owner, d.path).length;
+                return __blitz_sheet_style_property_names(d.handle, d.path).length;
             }
             item(index) {
                 const d = data(this);
-                return __blitz_sheet_style_property_names(d.owner, d.path)[index] ?? "";
+                return __blitz_sheet_style_property_names(d.handle, d.path)[index] ?? "";
             }
             getPropertyValue(name) {
                 const d = data(this);
-                return __blitz_sheet_style_get(d.owner, d.path, String(name))[0];
+                return __blitz_sheet_style_get(d.handle, d.path, String(name))[0];
             }
             getPropertyPriority(name) {
                 const d = data(this);
-                return __blitz_sheet_style_get(d.owner, d.path, String(name))[1] ? "important" : "";
+                return __blitz_sheet_style_get(d.handle, d.path, String(name))[1] ? "important" : "";
             }
             setProperty(name, value, priority) {
                 const d = data(this);
                 value = value === null || value === undefined ? "" : String(value);
                 const important = String(priority ?? "").toLowerCase() === "important";
-                __blitz_sheet_style_set(d.owner, d.path, String(name), value, important);
+                __blitz_sheet_style_set(d.handle, d.path, String(name), value, important);
                 touchSheet(data(d.rule).sheet);
             }
             removeProperty(name) {
                 const d = data(this);
-                const removed = __blitz_sheet_style_remove(d.owner, d.path, String(name));
+                const removed = __blitz_sheet_style_remove(d.handle, d.path, String(name));
                 touchSheet(data(d.rule).sheet);
                 return removed;
             }
@@ -173,10 +174,10 @@
             }
         }
         defineIterable(RuleStyleDeclaration.prototype);
-        const makeRuleStyle = (owner, path, rule) =>
+        const makeRuleStyle = (handle, path, rule) =>
             __blitz_wrap_style(
                 indexedProxy(
-                    construct(RuleStyleDeclaration, (s) => internals.set(s, { owner, path, rule }))
+                    construct(RuleStyleDeclaration, (s) => internals.set(s, { handle, path, rule }))
                 )
             );
 
@@ -186,19 +187,19 @@
             }
             get length() {
                 const d = data(this);
-                return Math.max(0, __blitz_sheet_rule_count(d.owner, d.path));
+                return Math.max(0, __blitz_sheet_rule_count(d.handle, d.path));
             }
             item(index) {
                 const d = data(this);
                 index = Number(index);
                 if (!(index >= 0 && index < this.length)) return null;
-                return ruleAt(d.sheet, d.owner, d.path.concat(index), d.parentRule);
+                return ruleAt(d.sheet, d.handle, d.path.concat(index), d.parentRule);
             }
         }
         defineIterable(CSSRuleList.prototype);
-        const makeRuleList = (sheet, owner, path, parentRule) =>
+        const makeRuleList = (sheet, handle, path, parentRule) =>
             indexedProxy(
-                construct(CSSRuleList, (l) => internals.set(l, { sheet, owner, path, parentRule }))
+                construct(CSSRuleList, (l) => internals.set(l, { sheet, handle, path, parentRule }))
             );
 
         const CSS_RULE_TYPES = {
@@ -259,7 +260,7 @@
         };
         const cssRulesGetter = function () {
             const d = data(this);
-            return d.rules || (d.rules = makeRuleList(d.sheet, d.owner, d.path, this));
+            return d.rules || (d.rules = makeRuleList(d.sheet, d.handle, d.path, this));
         };
         const groupingMethods = {
             get cssRules() {
@@ -268,20 +269,20 @@
             insertRule(rule, index) {
                 const d = data(this);
                 index = index === undefined ? 0 : Number(index) >>> 0;
-                const result = __blitz_sheet_insert_rule(d.owner, d.path, String(rule), index);
+                const result = __blitz_sheet_insert_rule(d.handle, d.path, String(rule), index);
                 d.sheet && invalidateRules(d.sheet);
                 return result;
             },
             deleteRule(index) {
                 const d = data(this);
-                __blitz_sheet_delete_rule(d.owner, d.path, Number(index) >>> 0);
+                __blitz_sheet_delete_rule(d.handle, d.path, Number(index) >>> 0);
                 d.sheet && invalidateRules(d.sheet);
             },
         };
         const styleGetter = {
             get style() {
                 const d = data(this);
-                return d.style || (d.style = makeRuleStyle(d.owner, d.path, this));
+                return d.style || (d.style = makeRuleStyle(d.handle, d.path, this));
             },
         };
 
@@ -311,7 +312,7 @@
             get: attrGetter("selectorText", str),
             set(value) {
                 const d = data(this);
-                __blitz_sheet_set_selector_text(d.owner, d.path, String(value));
+                __blitz_sheet_set_selector_text(d.handle, d.path, String(value));
                 touchSheet(d.sheet);
             },
             configurable: true,
@@ -380,14 +381,14 @@
                     },
                     appendRule(rule) {
                         const d = data(this);
-                        __blitz_sheet_insert_rule(d.owner, d.path, String(rule), 0);
+                        __blitz_sheet_insert_rule(d.handle, d.path, String(rule), 0);
                         d.sheet && invalidateRules(d.sheet);
                     },
                     deleteRule(select) {
                         const index = findKeyframeIndex(this, select);
                         if (index === -1) return;
                         const d = data(this);
-                        __blitz_sheet_delete_rule(d.owner, d.path, index);
+                        __blitz_sheet_delete_rule(d.handle, d.path, index);
                         d.sheet && invalidateRules(d.sheet);
                     },
                     findRule(select) {
@@ -421,41 +422,33 @@
         const ruleCaches = new WeakMap();
         // Per-sheet mutation counter, so that rule wrappers re-fetch their
         // (serialized) info from the native side only when it may have changed.
-        // The document-wide native counter is folded in so that replacing a
-        // node's stylesheet (e.g. editing a `<style>`'s text) is detected too.
         const generations = new WeakMap();
-        const sheetGeneration = (sheet) => (sheet && generations.get(sheet)) || 0;
-        const generation = (sheet) =>
-            __blitz_stylesheet_generation() + ":" + sheetGeneration(sheet);
+        const generation = (sheet) => (sheet && generations.get(sheet)) || 0;
         const touchSheet = (sheet) => {
-            if (sheet) generations.set(sheet, sheetGeneration(sheet) + 1);
+            if (sheet) generations.set(sheet, generation(sheet) + 1);
         };
         const invalidateRules = (sheet) => {
             ruleCaches.delete(sheet);
             touchSheet(sheet);
         };
-        const ruleAt = (sheet, owner, path, parentRule) => {
+        const ruleAt = (sheet, handle, path, parentRule) => {
             const key = path.join("/");
             let cache = sheet && ruleCaches.get(sheet);
-            if (cache && cache.generation !== generation(sheet)) {
-                ruleCaches.delete(sheet);
-                cache = undefined;
-            }
             if (cache && cache.has(key)) return cache.get(key);
-            let info = __blitz_sheet_rule_info(owner, path);
+            let info = __blitz_sheet_rule_info(handle, path);
             if (info === null) return null;
             let infoGeneration = generation(sheet);
             const cls = ruleClasses[info.interface] || CSSRule;
             const rule = construct(cls, (r) =>
                 internals.set(r, {
                     sheet,
-                    owner,
+                    handle,
                     path,
                     parentRule,
                     info: () => {
                         const current = generation(sheet);
                         if (current !== infoGeneration) {
-                            info = __blitz_sheet_rule_info(owner, path) || info;
+                            info = __blitz_sheet_rule_info(handle, path) || info;
                             infoGeneration = current;
                         }
                         return info;
@@ -465,7 +458,6 @@
             if (sheet) {
                 if (!cache) {
                     cache = new Map();
-                    cache.generation = infoGeneration;
                     ruleCaches.set(sheet, cache);
                 }
                 cache.set(key, rule);
@@ -479,7 +471,7 @@
             }
             get cssRules() {
                 const d = data(this);
-                return d.rules || (d.rules = makeRuleList(this, d.owner, [], null));
+                return d.rules || (d.rules = makeRuleList(this, d.handle, [], null));
             }
             get rules() {
                 return this.cssRules;
@@ -487,13 +479,13 @@
             insertRule(rule, index) {
                 const d = data(this);
                 index = index === undefined ? 0 : Number(index) >>> 0;
-                const result = __blitz_sheet_insert_rule(d.owner, [], String(rule), index);
+                const result = __blitz_sheet_insert_rule(d.handle, [], String(rule), index);
                 invalidateRules(this);
                 return result;
             }
             deleteRule(index) {
                 const d = data(this);
-                __blitz_sheet_delete_rule(d.owner, [], Number(index) >>> 0);
+                __blitz_sheet_delete_rule(d.handle, [], Number(index) >>> 0);
                 invalidateRules(this);
             }
             addRule(selector, block, index) {
@@ -506,35 +498,49 @@
             }
         }
 
+        // A new sheet can replace the old one on the very same node. Keep the
+        // cache weak: the DOM wrapper cache outlives a detached stylesheet.
+        const sheets = new WeakMap();
+        globalThis.__blitz_sheet_for_node = (node) => {
+            const current = sheets.get(node)?.deref();
+            if (current && current.ownerNode === node) return current;
+            const handle = __blitz_sheet_handle(node);
+            if (!handle) return null;
+            const sheet = construct(CSSStyleSheet, (s) => internals.set(s, {
+                handle,
+                href: node.localName === "link" ? node.getAttribute("href") : null,
+                title: node.getAttribute("title"),
+                media: node.getAttribute("media") || "",
+            }));
+            sheets.set(node, new WeakRef(sheet));
+            return sheet;
+        };
+
+        // A saved StyleSheetList is live, but it must not retain old sheets.
+        const owners = (list) => {
+            const d = data(list);
+            const generation = __blitz_stylesheet_generation();
+            if (d.generation !== generation) {
+                d.nodes = __blitz_stylesheet_owner_nodes();
+                d.generation = generation;
+            }
+            return d.nodes;
+        };
         class StyleSheetList {
             constructor() {
                 if (!constructing) illegal();
             }
             get length() {
-                return data(this).sheets.length;
+                return owners(this).length;
             }
             item(index) {
-                return data(this).sheets[index] ?? null;
+                const node = owners(this)[index];
+                return node ? __blitz_sheet_for_node(node) : null;
             }
         }
         defineIterable(StyleSheetList.prototype);
-
-        // One `CSSStyleSheet` object per owner node (node wrappers are cached,
-        // so identity is stable)
-        const sheets = new WeakMap();
-        globalThis.__blitz_sheet_for_node = (node) => {
-            if (!__blitz_node_has_stylesheet(node)) return null;
-            let sheet = sheets.get(node);
-            if (!sheet) {
-                sheet = construct(CSSStyleSheet, (s) => internals.set(s, { owner: node }));
-                sheets.set(node, sheet);
-            }
-            return sheet;
-        };
-        globalThis.__blitz_style_sheets = () => {
-            const list = __blitz_stylesheet_owner_nodes().map(__blitz_sheet_for_node);
-            return indexedProxy(construct(StyleSheetList, (l) => internals.set(l, { sheets: list })));
-        };
+        const list = indexedProxy(construct(StyleSheetList, (l) => internals.set(l, {})));
+        globalThis.__blitz_style_sheets = () => list;
 
         globalThis.StyleSheet = StyleSheet;
         globalThis.CSSStyleSheet = CSSStyleSheet;

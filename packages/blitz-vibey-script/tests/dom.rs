@@ -865,6 +865,40 @@ fn cssom_stylesheet_rules() {
     );
 }
 
+// Holding a rule list across removal and reinsertion must not redirect its
+// operations to the replacement sheet, or leave the old sheet in the cascade.
+#[test]
+fn cssom_retained_sheet_after_reinsertion() {
+    let doc = doc_from_html(
+        r##"<style id="s">#out { width: 10px }</style><div id="out"></div>
+        <script>
+            const styles = document.styleSheets;
+            const style = document.getElementById("s");
+            const out = document.getElementById("out");
+            const old = style.sheet;
+            const list = old.cssRules;
+            const rule = list[0];
+            style.remove();
+            const parts = [styles.length, style.sheet === null, old.ownerNode === null,
+                           rule === list[0], rule.parentStyleSheet === old];
+            rule.style.width = "20px";
+            old.insertRule("#out { width: 30px }", 1);
+            parts.push(list.length, list[0].style.width);
+            document.head.append(style);
+            parts.push(styles.length, styles[0] === style.sheet, style.sheet !== old);
+            old.deleteRule(0);
+            old.disabled = true;
+            parts.push(old.disabled, style.sheet.disabled, list[0].style.width,
+                       getComputedStyle(out).width);
+            out.textContent = parts.join("|");
+        </script>"##,
+    );
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "0|true|true|true|true|2|20px|1|true|true|true|false|30px|10px"
+    );
+}
+
 // Rules inserted or modified through the CSSOM take effect on computed styles.
 #[test]
 fn cssom_mutations_restyle() {

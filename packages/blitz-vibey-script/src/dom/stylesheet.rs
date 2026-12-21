@@ -2,23 +2,24 @@
 //! `CSSStyleSheet`, `CSSRuleList`, `CSSRule`, ...).
 //!
 //! The JS-facing objects are built in the runtime bootstrap script on top of
-//! these `__blitz_sheet_*` functions. Stylesheets are identified by their
-//! owner node (`<style>` / `<link>`) and rules by a path of indices through
+//! these `__blitz_sheet_*` functions. Stylesheets are identified by a retained
+//! handle and rules by a path of indices through
 //! nested rule lists (see `blitz_dom`'s CSSOM support).
 
-use blitz_dom::{CssRuleInfo, CssomError, NodeId};
-use boa_engine::object::ObjectInitializer;
+use blitz_dom::{CssRuleInfo, CssomError, NodeId, StylesheetHandle};
 use boa_engine::object::builtins::JsArray;
+use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute;
 use boa_engine::value::JsValue;
-use boa_engine::{Context, JsNativeError, JsResult, JsString, js_string};
+use boa_engine::{Context, Finalize, JsData, JsNativeError, JsResult, JsString, Trace, js_string};
 
 use super::{dom_ctx, dom_exception, js_str, node_id_of_value, node_wrapper, to_rust_string};
 
 pub(crate) fn register(context: &mut Context) {
     let fns: &[(&str, usize, super::NativeFnPtr)] = &[
         ("__blitz_stylesheet_owner_nodes", 0, owner_nodes),
-        ("__blitz_node_has_stylesheet", 1, node_has_stylesheet),
+        ("__blitz_sheet_handle", 1, sheet_handle),
+        ("__blitz_sheet_owner", 1, sheet_owner),
         ("__blitz_stylesheet_generation", 0, stylesheet_generation),
         ("__blitz_sheet_disabled", 1, sheet_disabled),
         ("__blitz_sheet_set_disabled", 2, sheet_set_disabled),
@@ -53,12 +54,19 @@ fn arg(args: &[JsValue], index: usize) -> JsValue {
     args.get(index).cloned().unwrap_or_default()
 }
 
-fn node_arg(args: &[JsValue], index: usize) -> JsResult<NodeId> {
-    node_id_of_value(&arg(args, index)).ok_or_else(|| {
-        JsNativeError::typ()
-            .with_message("expected a DOM node")
-            .into()
-    })
+// The Stylo sheet contains no JS references. Its last wrapper releases it.
+#[derive(Trace, Finalize, JsData)]
+struct Sheet(#[unsafe_ignore_trace] StylesheetHandle);
+
+fn sheet_arg(args: &[JsValue]) -> JsResult<StylesheetHandle> {
+    arg(args, 0)
+        .as_object()
+        .and_then(|obj| obj.downcast_ref::<Sheet>().map(|sheet| sheet.0.clone()))
+        .ok_or_else(|| {
+            JsNativeError::typ()
+                .with_message("expected a stylesheet")
+                .into()
+        })
 }
 
 /// Read a rule path (a JS array of indices) argument
@@ -103,12 +111,20 @@ fn owner_nodes(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<Js
     Ok(JsArray::from_iter(wrappers, context).into())
 }
 
-fn node_has_stylesheet(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn sheet_handle(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let Some(node_id) = node_id_of_value(&arg(args, 0)) else {
-        return Ok(JsValue::from(false));
+    let Some(handle) =
+        node_id_of_value(&arg(args, 0)).and_then(|node| ctx.doc.borrow().stylesheet_handle(node))
+    else {
+        return Ok(JsValue::null());
     };
-    Ok(JsValue::from(ctx.doc.borrow().node_has_stylesheet(node_id)))
+    Ok(JsObject::from_proto_and_data(None, Sheet(handle)).into())
+}
+
+fn sheet_owner(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let owner = sheet_arg(args)?.owner(&ctx.doc.borrow());
+    Ok(super::node_or_null(&ctx, owner, context))
 }
 
 fn stylesheet_generation(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -119,27 +135,25 @@ fn stylesheet_generation(_: &JsValue, _: &[JsValue], context: &mut Context) -> J
 
 fn sheet_disabled(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let Some(node_id) = node_id_of_value(&arg(args, 0)) else {
-        return Ok(JsValue::from(false));
-    };
-    Ok(JsValue::from(ctx.doc.borrow().stylesheet_disabled(node_id)))
+    let handle = sheet_arg(args)?;
+    Ok(JsValue::from(ctx.doc.borrow().stylesheet_disabled(handle)))
 }
 
 fn sheet_set_disabled(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let disabled = arg(args, 1).to_boolean();
     ctx.doc
         .borrow_mut()
-        .set_stylesheet_disabled(node_id, disabled);
+        .set_stylesheet_disabled(handle, disabled);
     Ok(JsValue::undefined())
 }
 
 fn rule_count(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
-    let count = ctx.doc.borrow().stylesheet_rule_count(node_id, &path);
+    let count = ctx.doc.borrow().stylesheet_rule_count(handle, &path);
     Ok(match count {
         Some(count) => JsValue::from(count as f64),
         None => JsValue::from(-1),
@@ -185,9 +199,9 @@ fn rule_info_object(info: CssRuleInfo, context: &mut Context) -> JsValue {
 
 fn rule_info(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
-    let info = ctx.doc.borrow().stylesheet_rule_info(node_id, &path);
+    let info = ctx.doc.borrow().stylesheet_rule_info(handle, &path);
     Ok(match info {
         Some(info) => rule_info_object(info, context),
         None => JsValue::null(),
@@ -196,14 +210,14 @@ fn rule_info(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<J
 
 fn insert_rule(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let rule = string_arg(args, 2, context)?;
     let index = index_arg(args, 3, context)?;
     let result = ctx
         .doc
         .borrow_mut()
-        .stylesheet_insert_rule(node_id, &path, &rule, index);
+        .stylesheet_insert_rule(handle, &path, &rule, index);
     match result {
         Ok(index) => Ok(JsValue::from(index as f64)),
         Err(err) => Err(cssom_error(
@@ -216,13 +230,13 @@ fn insert_rule(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult
 
 fn delete_rule(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let index = index_arg(args, 2, context)?;
     let result = ctx
         .doc
         .borrow_mut()
-        .stylesheet_delete_rule(node_id, &path, index);
+        .stylesheet_delete_rule(handle, &path, index);
     match result {
         Ok(()) => Ok(JsValue::undefined()),
         Err(err) => Err(cssom_error(
@@ -235,19 +249,19 @@ fn delete_rule(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult
 
 fn style_css_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let css = ctx
         .doc
         .borrow()
-        .stylesheet_rule_style_css_text(node_id, &path)
+        .stylesheet_rule_style_css_text(handle, &path)
         .unwrap_or_default();
     Ok(js_str(&css))
 }
 
 fn set_selector_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let selectors = string_arg(args, 2, context)?;
     // `selectorText` assignment never throws per CSSOM: invalid selectors (and
@@ -255,13 +269,13 @@ fn set_selector_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> Js
     let _ = ctx
         .doc
         .borrow_mut()
-        .stylesheet_rule_set_selector_text(node_id, &path, &selectors);
+        .stylesheet_rule_set_selector_text(handle, &path, &selectors);
     Ok(JsValue::undefined())
 }
 
 fn style_set_css_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let css = string_arg(args, 2, context)?;
     // Errors (e.g. a rule whose declarations cannot be replaced) are ignored:
@@ -269,18 +283,18 @@ fn style_set_css_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> J
     let _ = ctx
         .doc
         .borrow_mut()
-        .stylesheet_rule_style_set_css_text(node_id, &path, &css);
+        .stylesheet_rule_style_set_css_text(handle, &path, &css);
     Ok(JsValue::undefined())
 }
 
 fn style_property_names(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let names = ctx
         .doc
         .borrow()
-        .stylesheet_rule_style_property_names(node_id, &path)
+        .stylesheet_rule_style_property_names(handle, &path)
         .unwrap_or_default();
     let values: Vec<JsValue> = names.iter().map(|name| js_str(name)).collect();
     Ok(JsArray::from_iter(values, context).into())
@@ -288,20 +302,20 @@ fn style_property_names(_: &JsValue, args: &[JsValue], context: &mut Context) ->
 
 fn style_get_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let property = string_arg(args, 2, context)?;
     let (value, important) = ctx
         .doc
         .borrow()
-        .stylesheet_rule_style_get_property(node_id, &path, &property)
+        .stylesheet_rule_style_get_property(handle, &path, &property)
         .unwrap_or_default();
     Ok(JsArray::from_iter([js_str(&value), JsValue::from(important)], context).into())
 }
 
 fn style_set_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let property = string_arg(args, 2, context)?;
     let value = string_arg(args, 3, context)?;
@@ -310,7 +324,7 @@ fn style_set_property(_: &JsValue, args: &[JsValue], context: &mut Context) -> J
     let _ = ctx
         .doc
         .borrow_mut()
-        .stylesheet_rule_style_set_property(node_id, &path, &property, &value, important);
+        .stylesheet_rule_style_set_property(handle, &path, &property, &value, important);
     Ok(JsValue::undefined())
 }
 
@@ -320,13 +334,13 @@ fn style_remove_property(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = node_arg(args, 0)?;
+    let handle = sheet_arg(args)?;
     let path = path_arg(args, 1, context)?;
     let property = string_arg(args, 2, context)?;
     let removed = ctx
         .doc
         .borrow_mut()
-        .stylesheet_rule_style_remove_property(node_id, &path, &property)
+        .stylesheet_rule_style_remove_property(handle, &path, &property)
         .unwrap_or_default();
     Ok(js_str(&removed))
 }
