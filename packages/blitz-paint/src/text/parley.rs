@@ -79,6 +79,7 @@ pub(crate) fn draw_inline_backgrounds<'a>(
 /// passes (shadows beneath, then glyphs) without re-resolving styles.
 pub(crate) struct RunRecord {
     pub(crate) fill_color: Color,
+    pub(crate) synthesize_style: bool,
     pub(crate) shadows: Option<Arc<[ResolvedTextShadow]>>,
 }
 
@@ -196,6 +197,7 @@ pub(crate) fn stroke_text<'a>(
             let shadows = shadows.filter(|_| brush_override.is_none());
             line_has_shadows |= shadows.is_some();
             run_records.push(RunRecord {
+                synthesize_style: stack.last().is_none_or(|e| e.synthesize_style),
                 fill_color,
                 shadows,
             });
@@ -282,7 +284,14 @@ pub(crate) fn stroke_text<'a>(
 
         // Pass 3: the glyphs themselves.
         for (glyph_run, record) in glyph_runs(&line).zip(run_records.iter()) {
-            draw_glyph_run(scene, &glyph_run, record.fill_color, transform, hint);
+            draw_glyph_run(
+                scene,
+                &glyph_run,
+                record.fill_color,
+                transform,
+                hint,
+                record.synthesize_style,
+            );
         }
 
         // Pass 4: decorations, on top of the glyphs.
@@ -328,6 +337,7 @@ pub(crate) fn draw_glyph_run(
     color: Color,
     transform: Affine,
     hint: bool,
+    synthesize_style: bool,
 ) {
     let run = glyph_run.run();
     let font_size = run.font_size();
@@ -339,6 +349,7 @@ pub(crate) fn draw_glyph_run(
     let glyph_xform = run
         .synthesis()
         .skew()
+        .filter(|_| synthesize_style)
         .map(|angle| Affine::skew(-angle.to_radians().tan() as f64, 0.0));
 
     let embolden = if FONT_EMBOLDEN_ENABLED {

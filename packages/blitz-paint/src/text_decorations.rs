@@ -114,6 +114,7 @@ pub(crate) struct DecorationStackEntry {
     /// This node's (inherited) text fill colour, used for the glyphs of runs whose
     /// innermost node is this one.
     pub(crate) fill_color: Color,
+    pub(crate) synthesize_style: bool,
     /// The decoration this node introduces as a decorating box, if any.
     pub(crate) decoration: Option<ResolvedDecoration>,
     /// This node's (inherited) `text-shadow` list, or `None` for `text-shadow: none`.
@@ -148,6 +149,7 @@ pub(crate) fn resolve_decoration_entry(
         return DecorationStackEntry {
             node_id,
             fill_color: Color::BLACK,
+            synthesize_style: true,
             decoration: None,
             text_shadows: None,
         };
@@ -223,8 +225,19 @@ pub(crate) fn resolve_decoration_entry(
         }
     });
 
+    // Font matching can still choose a real italic face. Only suppress
+    // the synthetic skew when the author disables style synthesis.
+    use style::values::computed::font::{FontStyle, FontSynthesisStyle};
+    let font = styles.get_font();
+    let synthesize_style = match font.font_synthesis_style {
+        FontSynthesisStyle::Auto => true,
+        FontSynthesisStyle::None => false,
+        FontSynthesisStyle::ObliqueOnly => font.font_style != FontStyle::ITALIC,
+    };
+
     DecorationStackEntry {
         node_id,
+        synthesize_style,
         fill_color,
         decoration,
         text_shadows,
@@ -750,8 +763,15 @@ pub(crate) fn draw_line_text_shadows(
             }
 
             let shadow_transform = transform * Affine::translate(shadow.offset);
-            for run in batch() {
-                draw_glyph_run(scene, &run, shadow.color, shadow_transform, options.hint);
+            for (run, record) in batch().zip(&run_records[start..end]) {
+                draw_glyph_run(
+                    scene,
+                    &run,
+                    shadow.color,
+                    shadow_transform,
+                    options.hint,
+                    record.synthesize_style,
+                );
             }
             if has_decorations {
                 flush_line_decorations(
