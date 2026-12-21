@@ -1,7 +1,7 @@
 use parley::{
     FontContext, InlineBox, Layout, LayoutContext, PositionedLayoutItem, TextStyle, TextWrapMode,
 };
-use parley_web::text_overflow::{Marker, TextOverflowLayout, overflowing_lines};
+use parley_web::text_overflow::{TextOverflowLayout, overflowing_lines, shape_marker};
 
 fn layout(
     fonts: &mut FontContext,
@@ -33,15 +33,14 @@ fn overflow(
     layout: &Layout<()>,
     max_width: f32,
 ) -> TextOverflowLayout<()> {
-    let marker = Marker::shape(
+    let marker = shape_marker(
         fonts,
         &mut LayoutContext::new(),
         &TextStyle::default(),
         1.0,
         false,
         "…",
-    )
-    .unwrap();
+    );
     TextOverflowLayout {
         max_width,
         is_rtl: layout.is_rtl(),
@@ -73,7 +72,7 @@ fn ltr_cut_moves_with_scroll_until_the_end_is_visible() {
     let cut = overflow.resolve(&layout, truncated, 0.0).unwrap();
     assert!(!cut.is_rtl);
     assert_eq!(cut.marker_x, cut.cut_x);
-    assert!(cut.cut_x > 0.0 && cut.cut_x + overflow.marker.advance <= width);
+    assert!(cut.cut_x > 0.0 && cut.cut_x + overflow.marker.full_width() <= width);
     assert!(!cut.hides(0.0, cut.cut_x));
     assert!(cut.hides(0.0, width));
     assert_eq!(cut.clamp(0.0, width), Some((0.0, cut.cut_x)));
@@ -82,7 +81,7 @@ fn ltr_cut_moves_with_scroll_until_the_end_is_visible() {
     let scroll_x = truncated.end - 2.0 * width;
     let scrolled = overflow.resolve(&layout, truncated, scroll_x).unwrap();
     assert!(scrolled.cut_x > cut.cut_x);
-    assert!(scrolled.cut_x + overflow.marker.advance <= scroll_x + width);
+    assert!(scrolled.cut_x + overflow.marker.full_width() <= scroll_x + width);
     assert_eq!(
         overflow.resolve(&layout, truncated, truncated.end + 1.0),
         None,
@@ -101,7 +100,7 @@ fn rtl_cut_is_on_the_left() {
 
     let cut = overflow.resolve(&layout, truncated, 0.0).unwrap();
     assert!(cut.is_rtl);
-    assert_eq!(cut.marker_x, cut.cut_x - overflow.marker.advance);
+    assert_eq!(cut.marker_x, cut.cut_x - overflow.marker.full_width());
     assert!(cut.marker_x >= 0.0 && cut.cut_x < width);
     assert!(!cut.hides(cut.cut_x, width));
     assert!(cut.hides(0.0, width));
@@ -122,7 +121,7 @@ fn first_atom_is_kept_when_there_is_no_room_for_the_marker() {
         .resolve(&layout, overflow.line(0).unwrap(), 0.0)
         .unwrap();
     assert_eq!(cut.cut_x, first.advance());
-    assert!(cut.cut_x + overflow.marker.advance > width);
+    assert!(cut.cut_x + overflow.marker.full_width() > width);
     assert!(!cut.hides(0.0, first.advance()));
 }
 
@@ -167,33 +166,13 @@ fn cut_does_not_split_an_inline_box() {
 #[test]
 fn shapes_ellipsis_and_custom_markers() {
     let mut fonts = FontContext::new();
-    let mut context = LayoutContext::new();
-    let style = TextStyle {
-        brush: String::from("marker"),
-        ..TextStyle::default()
-    };
-    let mut shape = |text| Marker::shape(&mut fonts, &mut context, &style, 1.0, true, text);
-    let ellipsis = shape("…").unwrap();
-    let custom = shape("[more]").unwrap();
-    assert_eq!(ellipsis.brush, style.brush);
-    assert_eq!(custom.brush, style.brush);
-    assert!(ellipsis.advance > 0.0 && custom.advance > 0.0);
-    assert_eq!(
-        ellipsis
-            .runs
-            .iter()
-            .map(|run| run.glyphs.len())
-            .sum::<usize>(),
-        1
-    );
-    assert!(
-        custom
-            .runs
-            .iter()
-            .map(|run| run.glyphs.len())
-            .sum::<usize>()
-            > 1
-    );
-    assert!(shape("").is_none());
-    assert!(Marker::from_layout(&Layout::new(), ()).is_none());
+    let mut context = LayoutContext::<()>::new();
+    let style = TextStyle::default();
+    let mut shape = |text| shape_marker(&mut fonts, &mut context, &style, 1.0, true, text);
+    let ellipsis = shape("…");
+    let custom = shape("[more]");
+    assert_eq!(ellipsis.len(), 1);
+    assert_eq!(custom.len(), 1);
+    assert!(ellipsis.full_width() > 0.0);
+    assert!(custom.full_width() > ellipsis.full_width());
 }

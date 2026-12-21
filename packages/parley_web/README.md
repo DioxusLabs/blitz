@@ -13,7 +13,7 @@ CSS text processing for [Parley](https://github.com/linebender/parley): `text-tr
 - **`TextOffsetMap`** maps UTF-8 byte offsets between source text nodes (identified by `u64` ids) and the collapsed, transformed layout text.
 - **`TextEditor`** wraps Parley's `PlainEditor` for form controls. The text and selection it reports are those of the field's value, and nothing else can reach the `PlainEditor` inside it. It can mask the value as a password field does, displaying one bullet per grapheme cluster.
 - **`TextTransformer`** can also be used standalone to apply `CaseTransform` (`uppercase`, `lowercase`, `capitalize`, `math-auto`, `full-width`, `full-size-kana`) while reporting length-changing `TextChange`s.
-- **`text_overflow::TextOverflowLayout`** combines the results of `text_overflow::overflowing_lines` with a shaped ellipsis or custom `text_overflow::Marker`. At paint time it resolves the cut and marker position on the inline-end edge for the current horizontal scroll offset, without changing the underlying layout.
+- **`text_overflow::TextOverflowLayout`** combines the results of `text_overflow::overflowing_lines` with the ellipsis or custom string shaped by `text_overflow::shape_marker`. At paint time it resolves the cut and marker position on the inline-end edge for the current horizontal scroll offset, without changing the underlying layout.
 
 ## Example
 

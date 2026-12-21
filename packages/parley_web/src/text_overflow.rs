@@ -1,104 +1,31 @@
 //! CSS `text-overflow`: which lines overflow their box, the shaped marker, and where to cut a
 //! line and place the marker for the current scroll offset.
 
-use parley::{
-    Brush, Cluster, FontContext, FontData, Glyph, Layout, LayoutContext, Line,
-    PositionedLayoutItem, Run, TextStyle,
-};
+use parley::{Brush, Cluster, FontContext, Layout, LayoutContext, Line, Run, TextStyle};
 
 const EPSILON: f32 = 0.01;
 
 /// How far content may extend past the line box before it counts as overflowing, in layout units.
 pub const OVERFLOW_SLACK: f32 = 0.5;
 
-/// A shaped run of an overflow marker. Font fallback can produce more than one run.
-#[derive(Clone, Debug)]
-pub struct MarkerRun {
-    /// Font used to draw the glyphs.
-    pub font: FontData,
-    /// Font size in layout units.
-    pub font_size: f32,
-    /// Normalized variation coordinates for the font instance, as signed 2.14 fixed-point values.
-    pub normalized_coords: Vec<i16>,
-    /// Synthetic oblique angle in degrees, if any.
-    pub skew: Option<f32>,
-    /// Glyphs positioned relative to the marker's left edge and baseline, in layout units.
-    pub glyphs: Vec<Glyph>,
-}
-
-/// Shaped overflow marker, shared by all overflowing lines of a block.
+/// Shapes an overflow marker (`"…"` or a custom string) as a single-line layout.
 ///
-/// Shape it using the block container's style, not the style of the text being cut, and
-/// draw it at the overflowing line's baseline.
-#[derive(Clone, Debug)]
-pub struct Marker<B: Brush> {
-    /// Runs in visual order, from left to right.
-    pub runs: Vec<MarkerRun>,
-    /// Total marker advance in layout units.
-    pub advance: f32,
-    /// Brush used to paint all marker runs.
-    pub brush: B,
-}
-
-impl<B: Brush> Marker<B> {
-    /// Shapes a marker string (such as `"…"`) using the block container's style.
-    ///
-    /// Use the same scale and quantization as the content layout. The marker uses only the
-    /// first line of the shaped text, without soft wrapping. Returns `None` if it has no glyphs.
-    pub fn shape(
-        font_cx: &mut FontContext,
-        layout_cx: &mut LayoutContext<B>,
-        style: &TextStyle<'_, '_, B>,
-        scale: f32,
-        quantize: bool,
-        text: &str,
-    ) -> Option<Self> {
-        let mut builder = layout_cx.tree_builder(font_cx, scale, quantize, style);
-        builder.push_text(text);
-        let (mut layout, _) = builder.build();
-        layout.break_all_lines(None);
-        Self::from_layout(&layout, style.brush.clone())
-    }
-
-    /// Extracts a marker from the first line of an already shaped and line-broken text layout.
-    ///
-    /// The layout should contain only marker text, not inline boxes. Returns `None` if there is
-    /// no first line or it has no glyphs. The supplied brush overrides the layout's brushes.
-    pub fn from_layout(layout: &Layout<B>, brush: B) -> Option<Self> {
-        let line = layout.get(0)?;
-        let metrics = line.metrics();
-        let left = line_left(&line);
-        let mut runs = Vec::new();
-        for item in line.items() {
-            if let PositionedLayoutItem::GlyphRun(run) = item {
-                let glyphs = run
-                    .positioned_glyphs()
-                    .map(|mut glyph| {
-                        glyph.x -= left;
-                        glyph.y -= metrics.baseline;
-                        glyph
-                    })
-                    .collect();
-                runs.push(MarkerRun {
-                    font: run.run().font().clone(),
-                    font_size: run.run().font_size(),
-                    normalized_coords: run
-                        .run()
-                        .normalized_coords()
-                        .iter()
-                        .map(|coord| coord.to_bits())
-                        .collect(),
-                    skew: run.run().synthesis().skew(),
-                    glyphs,
-                });
-            }
-        }
-        (!runs.is_empty()).then_some(Self {
-            runs,
-            advance: metrics.advance,
-            brush,
-        })
-    }
+/// Shape it using the block container's style, not the style of the text being cut, with the
+/// same scale and quantization as the content layout. Paint it like any other text, with its
+/// left edge at [`Cut::marker_x`] and its baseline on the overflowing line's baseline.
+pub fn shape_marker<B: Brush>(
+    font_cx: &mut FontContext,
+    layout_cx: &mut LayoutContext<B>,
+    style: &TextStyle<'_, '_, B>,
+    scale: f32,
+    quantize: bool,
+    text: &str,
+) -> Layout<B> {
+    let mut builder = layout_cx.tree_builder(font_cx, scale, quantize, style);
+    builder.push_text(text);
+    let (mut layout, _) = builder.build();
+    layout.break_all_lines(None);
+    layout
 }
 
 /// A line whose content extends beyond its line box on the inline-end side.
@@ -122,8 +49,8 @@ pub struct TextOverflowLayout<B: Brush> {
     pub max_width: f32,
     /// Whether the content layout's paragraph direction is right-to-left.
     pub is_rtl: bool,
-    /// Marker to paint at the cut.
-    pub marker: Marker<B>,
+    /// The marker to paint at the cut, from [`shape_marker`].
+    pub marker: Layout<B>,
     /// Overflowing lines from [`overflowing_lines`], sorted by line index.
     pub lines: Vec<TruncatedLine>,
 }
@@ -247,7 +174,7 @@ impl<B: Brush> TextOverflowLayout<B> {
             return None;
         }
 
-        let advance = overflow.marker.advance;
+        let advance = overflow.marker.full_width();
         let mut first = None;
         let mut fitting = None;
         if overflow.is_rtl {
