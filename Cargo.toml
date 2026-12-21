@@ -286,6 +286,7 @@ blitz-net = { workspace = true }
 blitz-vibey-script = { workspace = true }
 blitz = { workspace = true, features = ["net"] }
 dioxus-native = { workspace = true, features = [
+    "winit",
     "vello-gpu",
     "floats",
     "svg",

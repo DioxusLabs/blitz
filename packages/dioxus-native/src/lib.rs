@@ -38,14 +38,14 @@ pub use anyrender::CompositeAlphaMode;
 #[doc(inline)]
 pub use peniko::Color;
 
-#[cfg(all(target_os = "android", feature = "android-activity"))]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 /// Set the current [`AndroidApp`](android_activity::AndroidApp).
 pub fn set_android_app(app: android_activity::AndroidApp) {
     blitz_shell::set_android_app(app);
 }
 
-#[cfg(all(target_os = "android", feature = "android-activity"))]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 /// Get the current [`AndroidApp`](android_activity::AndroidApp).
 /// This will panic if the android activity has not been setup with [`set_android_app`].
@@ -53,7 +53,7 @@ pub fn current_android_app() -> android_activity::AndroidApp {
     blitz_shell::current_android_app()
 }
 
-#[cfg(all(target_os = "android", feature = "android-activity"))]
+#[cfg(all(target_os = "android", feature = "winit"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
 pub use android_activity::AndroidApp;
 
@@ -71,10 +71,10 @@ pub use dpi::{LogicalSize, PhysicalSize};
 pub use event_handlers::WinitEventHandlerId;
 pub use hooks::{use_back_button, use_window_event};
 pub use shortcut::KeyboardShortcut;
-#[cfg(any(not(target_os = "android"), feature = "android-activity"))]
+#[cfg(feature = "winit")]
 pub use winit;
 /// Without `winit`, the types that it re-exports from `winit-core` are still available.
-#[cfg(not(any(not(target_os = "android"), feature = "android-activity")))]
+#[cfg(not(feature = "winit"))]
 pub use winit_core as winit;
 pub use winit_core::window::WindowAttributes;
 
