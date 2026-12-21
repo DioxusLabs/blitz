@@ -1501,7 +1501,6 @@ dependencies = [
  "tracing-subscriber",
  "usvg",
  "webbrowser",
- "winit",
 ]
 
 [[package]]
@@ -2634,10 +2633,12 @@ dependencies = [
  "dioxus-stores",
  "dioxus-vdom",
  "dioxus-vdom-macro",
+ "dpi",
  "futures-util",
  "keyboard-types",
  "manganis",
  "peniko",
+ "raw-window-handle",
  "slotmap",
  "tokio",
  "tracing",
@@ -2645,6 +2646,7 @@ dependencies = [
  "webbrowser",
  "wgpu_context",
  "winit",
+ "winit-core",
 ]
 
 [[package]]
