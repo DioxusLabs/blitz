@@ -22,7 +22,7 @@ log-frame-times = ["dioxus-native/log-frame-times"]
 log-phase-times = ["dioxus-native/log-phase-times"]
 
 [dependencies]
-dioxus-native = { workspace = true, default-features = false, features = ["prelude", "system-fonts"] }
+dioxus-native = { workspace = true, default-features = false, features = ["android-activity", "prelude", "system-fonts"] }
 
 # Control whether system font support is enabled
 blitz-dom = { workspace = true, default-features = false }

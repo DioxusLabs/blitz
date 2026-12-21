@@ -10,8 +10,10 @@ name = "blitz"
 path = "src/main.rs"
 
 [features]
-default = ["skia", "cookies", "cache", "screenshot", "apple-font-embolden", "scrollbars", "mimalloc", "devtools", "embedded-devtools-frontend"]
-android-defaults = ["skia", "cookies"]
+default = ["android-activity", "skia", "cookies", "cache", "screenshot", "apple-font-embolden", "scrollbars", "mimalloc", "devtools", "embedded-devtools-frontend"]
+android-defaults = ["android-activity", "skia", "cookies"]
+# Android only: run in a `NativeActivity`. Currently required on Android.
+android-activity = ["dioxus-native/android-activity", "dep:android-activity"]
 
 screenshot = ["dep:anyrender_vello_cpu", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
 capture = ["dep:anyrender_serialize", "dep:blitz-paint", "dep:png", "dep:peniko", "dep:rfd"]
@@ -62,7 +64,6 @@ linebender_resource_handle = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, optional = true }
 webbrowser = { workspace = true }
-winit = { workspace = true }
 image = { workspace = true, features = ["ico"] }
 usvg = { workspace = true }
 nucleo = "0.5"
@@ -82,4 +83,4 @@ mimalloc = { version = "0.1.48", optional = true }
 rfd = { workspace = true, features = ["xdg-portal"], optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6.0", features = ["native-activity"] }
+android-activity = { version = "0.6.0", features = ["native-activity"], optional = true }

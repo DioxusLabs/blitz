@@ -15,7 +15,7 @@ use dioxus_native::{NodeHandle, WindowAttributes, prelude::*, use_back_button};
 use tokio::sync::mpsc;
 
 #[cfg(target_os = "macos")]
-use winit::platform::macos::WindowAttributesMacOS;
+use dioxus_native::winit::platform::macos::WindowAttributesMacOS;
 
 pub(crate) type StdNetProvider = blitz_net::Provider;
 
@@ -37,20 +37,20 @@ mod url_suggestions;
 
 use about_pages::AboutPage;
 use browser_history::{BrowsingHistory, HistoryService, HistoryStore, MAX_HISTORY_ENTRIES};
+#[cfg(target_os = "windows")]
+use dioxus_native::winit::platform::windows::WinIcon;
 use history::NewTabRequests;
 use status_bar::StatusBar;
 use tab::{Tab, TabId, TabStoreImplExt, TabWebView, active_tab, open_tab, tab_display_title};
 use tab_strip::TabStrip;
 use toolbar::Toolbar;
 use url_suggestions::provide_url_suggester;
-#[cfg(target_os = "windows")]
-use winit::platform::windows::WinIcon;
 
 static BROWSER_UI_STYLES: Asset = asset!("../assets/browser.css");
 pub(crate) const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
 #[unsafe(no_mangle)]
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-activity"))]
 pub fn android_main(android_app: dioxus_native::AndroidApp) {
     dioxus_native::set_android_app(android_app);
     main()
