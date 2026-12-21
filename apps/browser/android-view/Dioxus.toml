@@ -9,4 +9,4 @@ icon = ["../assets/blitz-logo.png", "../assets/blitz-logo.ico"]
 [android]
 compile_sdk = 36
 min_sdk = 25
-gradle_dependencies = ["com.github.nicoburns:rustview:5d31528"]
+gradle_dependencies = ["com.github.nicoburns:rustview:65e6029"]
