@@ -49,43 +49,26 @@ use url_suggestions::provide_url_suggester;
 static BROWSER_UI_STYLES: Asset = asset!("../assets/browser.css");
 pub(crate) const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
-/// Entry points for running inside an Android `View`: the Java `BrowserView` class creates the
-/// application when the view is created, and the view's callbacks then drive it.
+/// The entry point for running inside an Android `View`: the Java `WinitView` calls this when
+/// the view is created, and the view's callbacks then drive the application.
 #[cfg(all(target_os = "android", feature = "android-view"))]
-mod android_view {
-    use dioxus_native::winit_android_view::EventLoop;
-    use dioxus_native::winit_android_view::android_view::jni::sys::{JNI_VERSION_1_6, jint, jlong};
-    use dioxus_native::winit_android_view::android_view::jni::{self, JNIEnv};
-    use dioxus_native::winit_android_view::android_view::{Context, View, register_view_class};
-    use std::ffi::c_void;
-
-    extern "system" fn new_view_peer<'local>(
-        mut env: JNIEnv<'local>,
-        view: View<'local>,
-        context: Context<'local>,
-    ) -> jlong {
-        EventLoop::with_current(&mut env, &view, &context, super::main)
+fn android_view_main() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("blitz"),
+    );
+    std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    // When not built by `dx`, `asset!()`s are not bundled: like with `cargo run`, they are
+    // referred to by their source path (under which the Gradle project packages them).
+    if option_env!("DX_PRODUCT_NAME").is_none() {
+        unsafe { std::env::set_var("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR")) };
     }
-
-    #[unsafe(no_mangle)]
-    pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_void) -> jint {
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Info)
-                .with_tag("blitz"),
-        );
-        std::panic::set_hook(Box::new(|info| log::error!("{info}")));
-        // When not built by `dx`, `asset!()`s are not bundled: like with `cargo run`, they are
-        // referred to by their source path (under which the Gradle project packages them).
-        if option_env!("DX_PRODUCT_NAME").is_none() {
-            unsafe { std::env::set_var("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR")) };
-        }
-        let vm = unsafe { jni::JavaVM::from_raw(vm) }.unwrap();
-        let mut env = vm.get_env().unwrap();
-        register_view_class(&mut env, "dev/dioxus/main/BrowserView", new_view_peer);
-        JNI_VERSION_1_6
-    }
+    main();
 }
+
+#[cfg(all(target_os = "android", feature = "android-view"))]
+dioxus_native::winit_android_view::android_view_main!(android_view_main);
 
 #[unsafe(no_mangle)]
 #[cfg(all(target_os = "android", feature = "android-activity"))]
@@ -109,8 +92,8 @@ fn parse_cli_url(s: &str) -> Option<Url> {
     None
 }
 
-// In the library target (for Android), `main` is called by `android_view` rather than being the
-// entry point
+// In the library target (for Android), `main` is called by `android_main` or
+// `android_view_main` rather than being the entry point
 #[allow(dead_code)]
 fn main() {
     #[cfg(feature = "tracing")]

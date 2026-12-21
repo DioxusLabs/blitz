@@ -1,14 +1,9 @@
 package dev.dioxus.main
 
 import android.app.Activity
-import android.content.Context
 import android.os.Bundle
 import android.widget.FrameLayout
-import org.linebender.android.rustview.RustView
-
-class BrowserView(context: Context) : RustView(context) {
-    protected external override fun newViewPeer(context: Context): Long
-}
+import org.linebender.android.rustview.WinitView
 
 class MainActivity : Activity() {
     companion object {
@@ -19,7 +14,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val view = BrowserView(this)
+        val view = WinitView(this)
         view.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
