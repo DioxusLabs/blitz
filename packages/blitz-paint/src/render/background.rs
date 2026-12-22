@@ -653,8 +653,12 @@ impl ElementCx<'_, '_> {
             bg_size.height,
         );
 
+        // Each tile is its own fill, so the count is bounded, for near-zero tile sizes that would otherwise make
+        // millions of fills. 500 tiles was too few for ordinary patterns: a radial dot grid on 32px tiles over an
+        // 840x1080 box is 918 tiles, and it painted nothing.
         // FIXME: https://wpt.live/css/css-backgrounds/background-size/background-size-near-zero-gradient.html
-        if x.count as u64 * y.count as u64 > 500 {
+        const MAX_GRADIENT_TILES: u64 = 50_000;
+        if x.count as u64 * y.count as u64 > MAX_GRADIENT_TILES {
             return;
         }
 
