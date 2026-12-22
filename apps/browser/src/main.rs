@@ -4,7 +4,8 @@
 
 //! A web browser with UI powered by Dioxus Native and content rendering powered by Blitz
 
-#[cfg(feature = "mimalloc")]
+// On macOS, mimalloc keeps hundreds of MiB of freed pages in worker-thread heaps after navigation.
+#[cfg(all(feature = "mimalloc", not(target_os = "macos")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
