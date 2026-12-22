@@ -1,0 +1,36 @@
+[package]
+name = "blitz-render"
+description = "Render HTML to an RGBA image or PNG using Blitz and vello_cpu"
+documentation = "https://docs.rs/blitz-render"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Blitz dependencies
+blitz-dom = { workspace = true, features = [
+    "svg",
+    "woff",
+    "system-fonts",
+    "floats",
+    "text-transform-icu",
+] }
+blitz-html = { workspace = true }
+blitz-paint = { workspace = true, features = ["svg"] }
+blitz-traits = { workspace = true }
+
+# Rendering
+anyrender = { workspace = true }
+anyrender_vello_cpu = { workspace = true }
+peniko = { workspace = true }
+color = { workspace = true }
+parley = { workspace = true }
+
+# Decoding / encoding
+data-url = { workspace = true }
+png = { workspace = true }
+# Not used directly: selects the image formats that Blitz can decode
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }

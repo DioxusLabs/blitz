@@ -898,6 +898,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "blitz-render"
+version = "0.3.0-beta.7"
+dependencies = [
+ "anyrender",
+ "anyrender_vello_cpu",
+ "blitz-dom",
+ "blitz-html",
+ "blitz-paint",
+ "blitz-traits",
+ "color",
+ "data-url",
+ "image",
+ "parley",
+ "peniko",
+ "png 0.18.1",
+]
+
+[[package]]
 name = "blitz-shell"
 version = "0.3.0-beta.8"
 dependencies = [
