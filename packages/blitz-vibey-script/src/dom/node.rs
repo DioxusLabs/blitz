@@ -289,6 +289,146 @@ fn arg_node_id(args: &[JsValue], index: usize) -> JsResult<NodeId> {
     })
 }
 
+/// Run the `<script>` elements in the subtrees at `roots` that inserting them connected to the document and that
+/// have not run before, in tree order: a classic script inserted by JS runs when it is first connected (the HTML
+/// spec's "prepare the script element"). Scripts inside `<template>` contents are never connected, so never run.
+/// `innerHTML` marks its scripts started (`mark_scripts_started`), so they never run, even when moved later.
+pub(crate) fn run_inserted_scripts(
+    ctx: &crate::state::DomCtx,
+    roots: &[NodeId],
+    context: &mut Context,
+) {
+    use boa_engine::Source;
+    // The scripts in the inserted subtrees, in tree order. Each is prepared in turn (below): an earlier one can
+    // remove or change a later one before its turn, as in a browser.
+    let candidates: Vec<NodeId> = {
+        let doc = ctx.doc.borrow();
+        let mut found = Vec::new();
+        for &root in roots {
+            let mut stack = vec![root];
+            // A visited set: a node appended into its own descendant leaves a cycle in the tree.
+            let mut seen = std::collections::HashSet::new();
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(node) = doc.get_node(id) else {
+                    continue;
+                };
+                if node
+                    .element_data()
+                    .is_some_and(|element| element.name.local == blitz_dom::local_name!("script"))
+                {
+                    found.push(id);
+                    continue;
+                }
+                stack.extend(node.children.iter().rev().copied());
+            }
+        }
+        found
+    };
+    for id in candidates {
+        // "Prepare the script element": only a connected classic script that hasn't started runs, with the
+        // attributes and text it has now.
+        let prepared = {
+            let doc = ctx.doc.borrow();
+            let document_id = doc.root_node().id;
+            let mut seen = std::collections::HashSet::new();
+            let mut at = id;
+            let connected = loop {
+                if at == document_id {
+                    break true;
+                }
+                if !seen.insert(at) {
+                    break false;
+                }
+                match doc.get_node(at).and_then(|node| node.parent) {
+                    Some(parent) => at = parent,
+                    None => break false,
+                }
+            };
+            let node = doc.get_node(id);
+            match node.and_then(|node| node.element_data().map(|element| (node, element))) {
+                Some((node, element))
+                    if connected
+                        && crate::script_type::script_kind(element)
+                            == Some(crate::script_type::ScriptKind::Classic)
+                        && ctx.state.borrow_mut().started_scripts.insert(id) =>
+                {
+                    Some((
+                        element
+                            .attr(blitz_dom::local_name!("src"))
+                            .map(str::to_string),
+                        node.text_content(),
+                    ))
+                }
+                _ => None,
+            }
+        };
+        let Some((src, text)) = prepared else {
+            continue;
+        };
+        let (code, what) = match src {
+            Some(src) => {
+                let (base_url, fetcher) = {
+                    let state = ctx.state.borrow();
+                    (state.base_url.clone(), state.fetcher.clone())
+                };
+                let url = match &base_url {
+                    Some(base) => base.join(&src).ok(),
+                    None => url::Url::parse(&src).ok(),
+                };
+                let fetched = match (url, fetcher) {
+                    (Some(url), Some(fetcher))
+                        if crate::fetch::document_may_load(base_url.as_ref(), &url) =>
+                    {
+                        fetcher
+                            .borrow()
+                            .fetch(&url)
+                            .map_err(|error| format!("failed to fetch script {url}: {error}"))
+                    }
+                    _ => Err(format!("could not load inserted script {src:?}")),
+                };
+                match fetched {
+                    Ok(code) => (code, src),
+                    Err(message) => {
+                        ctx.state.borrow_mut().record_error(message);
+                        continue;
+                    }
+                }
+            }
+            None => (text, "<inserted script>".to_string()),
+        };
+        if let Err(error) = context.eval(Source::from_bytes(&code)) {
+            crate::runtime::report_js_error(ctx, context, &what, &error);
+        }
+    }
+}
+
+/// Marks every `<script>` under `root` as started, so it never runs: HTML's fragment parsing algorithm (`innerHTML`,
+/// `outerHTML`) marks the scripts it creates "already started".
+pub(crate) fn mark_scripts_started(ctx: &crate::state::DomCtx, root: NodeId) {
+    let doc = ctx.doc.borrow();
+    let mut state = ctx.state.borrow_mut();
+    let mut stack = vec![root];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(node) = doc.get_node(id) else {
+            continue;
+        };
+        if node
+            .element_data()
+            .is_some_and(|element| element.name.local == blitz_dom::local_name!("script"))
+        {
+            state.started_scripts.insert(id);
+        }
+        stack.extend(node.children.iter().copied());
+    }
+}
+
 fn append_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
@@ -304,6 +444,7 @@ fn append_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
     mutr.append_children(parent_id, &node_ids);
     drop(mutr);
     drop(doc);
+    run_inserted_scripts(&ctx, &node_ids, context);
 
     Ok(args[0].clone())
 }
@@ -329,15 +470,18 @@ fn insert_before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
     // Inserting a DocumentFragment moves its children
     let node_ids = insertable_node_ids(&ctx, new_id);
 
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
-    detach_all(&mut mutr, &node_ids);
-    match ref_id {
-        Some(ref_id) if mutr.node_has_parent(ref_id) => {
-            mutr.insert_nodes_before(ref_id, &node_ids);
+    {
+        let mut doc = ctx.doc.borrow_mut();
+        let mut mutr = doc.mutate();
+        detach_all(&mut mutr, &node_ids);
+        match ref_id {
+            Some(ref_id) if mutr.node_has_parent(ref_id) => {
+                mutr.insert_nodes_before(ref_id, &node_ids);
+            }
+            _ => mutr.append_children(parent_id, &node_ids),
         }
-        _ => mutr.append_children(parent_id, &node_ids),
     }
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(args[0].clone())
 }
 
@@ -385,11 +529,14 @@ fn replace_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
         // Inserting a DocumentFragment moves its children
         let node_ids = insertable_node_ids(&ctx, new_id);
 
-        let mut doc = ctx.doc.borrow_mut();
-        let mut mutr = doc.mutate();
-        detach_all(&mut mutr, &node_ids);
-        mutr.insert_nodes_before(old_id, &node_ids);
-        mutr.remove_node(old_id);
+        {
+            let mut doc = ctx.doc.borrow_mut();
+            let mut mutr = doc.mutate();
+            detach_all(&mut mutr, &node_ids);
+            mutr.insert_nodes_before(old_id, &node_ids);
+            mutr.remove_node(old_id);
+        }
+        run_inserted_scripts(&ctx, &node_ids, context);
     }
     Ok(args[1].clone())
 }
@@ -475,8 +622,11 @@ pub(crate) fn append(this: &JsValue, args: &[JsValue], context: &mut Context) ->
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().append_children(parent_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .append_children(parent_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -488,8 +638,11 @@ pub(crate) fn prepend(
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().prepend_nodes(parent_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .prepend_nodes(parent_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -501,8 +654,11 @@ pub(crate) fn replace_children(
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().replace_children(parent_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .replace_children(parent_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -510,8 +666,11 @@ fn before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<J
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().before_node(anchor_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .before_node(anchor_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -519,8 +678,11 @@ fn after(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<Js
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().after_node(anchor_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .after_node(anchor_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -528,8 +690,11 @@ fn replace_with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().replace_with_nodes(anchor_id, &node_ids);
+    ctx.doc
+        .borrow_mut()
+        .mutate()
+        .replace_with_nodes(anchor_id, &node_ids);
+    run_inserted_scripts(&ctx, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -594,6 +759,32 @@ fn clone_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
             }
         }
     };
+
+    // A clone of a script that has started is started too (HTML's "cloning steps" copy the flag), so a copy of
+    // a script that already ran never runs again.
+    {
+        let doc = ctx.doc.borrow();
+        let mut state = ctx.state.borrow_mut();
+        let mut pairs = vec![(node_id, new_node_id)];
+        while let Some((source, copy)) = pairs.pop() {
+            if state.started_scripts.contains(&source) {
+                state.started_scripts.insert(copy);
+            }
+            if !deep {
+                continue;
+            }
+            let (Some(source), Some(copy)) = (doc.get_node(source), doc.get_node(copy)) else {
+                continue;
+            };
+            pairs.extend(
+                source
+                    .children
+                    .iter()
+                    .copied()
+                    .zip(copy.children.iter().copied()),
+            );
+        }
+    }
 
     Ok(node_wrapper(&ctx, new_node_id, context).into())
 }
