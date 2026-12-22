@@ -311,6 +311,14 @@ vello_gpu = "0.5"
 wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 
+[patch.crates-io]
+stylo = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+stylo_traits = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+stylo_atoms = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+stylo_static_prefs = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+stylo_dom = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+selectors = { git = "https://github.com/DioxusLabs/stylo", rev = "00647391c24844197f6863777cd9d711b370592a" }
+
 # [patch.crates-io]
 # anyrender = { path = "../anyrender/crates/anyrender" }
 # anyrender_skia = { path = "../anyrender/crates/anyrender_skia" }

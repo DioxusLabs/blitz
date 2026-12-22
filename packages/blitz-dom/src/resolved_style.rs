@@ -397,25 +397,25 @@ impl BaseDocument {
                     DisplayInside::Grid | DisplayInside::GridLanes
                 ) =>
             {
-                let track_list =
-                    node.element_data()
-                        .and_then(|data| match &data.detailed_layout_info {
-                            taffy::DetailedLayoutInfo::Grid(info) => {
-                                Some(if property_name == "grid-template-columns" {
-                                    info.grid_template_columns(zoom)
-                                } else {
-                                    info.grid_template_rows(zoom)
-                                })
-                            }
-                            taffy::DetailedLayoutInfo::GridLanes(info) => {
-                                Some(if property_name == "grid-template-columns" {
-                                    info.grid_template_columns(zoom)
-                                } else {
-                                    info.grid_template_rows(zoom)
-                                })
-                            }
-                            taffy::DetailedLayoutInfo::None => None,
-                        });
+                let track_list = node.element_data().and_then(|data| {
+                    match data.detailed_layout_info.as_taffy() {
+                        taffy::DetailedLayoutInfo::Grid(info) => {
+                            Some(if property_name == "grid-template-columns" {
+                                info.grid_template_columns(zoom)
+                            } else {
+                                info.grid_template_rows(zoom)
+                            })
+                        }
+                        taffy::DetailedLayoutInfo::GridLanes(info) => {
+                            Some(if property_name == "grid-template-columns" {
+                                info.grid_template_columns(zoom)
+                            } else {
+                                info.grid_template_rows(zoom)
+                            })
+                        }
+                        taffy::DetailedLayoutInfo::None => None,
+                    }
+                });
                 if let Some(track_list) = track_list {
                     return track_list;
                 }
@@ -439,19 +439,19 @@ impl BaseDocument {
                 if (rows_are_none || columns_are_none)
                     && matches!(pos_styles.grid_template_areas, GridTemplateAreas::None)
                 {
-                    let used =
-                        node.element_data()
-                            .and_then(|data| match &data.detailed_layout_info {
-                                taffy::DetailedLayoutInfo::Grid(info) => Some((
-                                    info.grid_template_rows(zoom),
-                                    info.grid_template_columns(zoom),
-                                )),
-                                taffy::DetailedLayoutInfo::GridLanes(info) => Some((
-                                    info.grid_template_rows(zoom),
-                                    info.grid_template_columns(zoom),
-                                )),
-                                taffy::DetailedLayoutInfo::None => None,
-                            });
+                    let used = node.element_data().and_then(|data| {
+                        match data.detailed_layout_info.as_taffy() {
+                            taffy::DetailedLayoutInfo::Grid(info) => Some((
+                                info.grid_template_rows(zoom),
+                                info.grid_template_columns(zoom),
+                            )),
+                            taffy::DetailedLayoutInfo::GridLanes(info) => Some((
+                                info.grid_template_rows(zoom),
+                                info.grid_template_columns(zoom),
+                            )),
+                            taffy::DetailedLayoutInfo::None => None,
+                        }
+                    });
                     if let Some((used_rows, used_columns)) = used {
                         let rows = if rows_are_none {
                             used_rows
