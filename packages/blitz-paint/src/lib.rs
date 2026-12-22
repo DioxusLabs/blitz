@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, NodeId, util::Color};
 use render::BlitzDomPainter;
+pub use render::text_input::{TextFragment, TextInputLayout, TextInputs};
 
 const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
     feature = "font-embolden",
@@ -54,6 +55,34 @@ pub fn paint_scene(
     x_offset: u32,
     y_offset: u32,
 ) {
+    paint_scene_with_text_inputs(
+        scene,
+        doc,
+        visual_zoom,
+        width,
+        height,
+        x_offset,
+        y_offset,
+        None,
+    );
+}
+
+/// Like [`paint_scene`], with optional, pre-shaped text for this document's textareas.
+///
+/// The provider is borrowed only for this paint pass. Single-line controls, textareas
+/// without an override and subdocuments keep using their own editors. The embedder
+/// is responsible for editing, hit testing and keeping its layouts up to date.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_scene_with_text_inputs(
+    scene: &mut impl PaintScene,
+    doc: &mut BaseDocument,
+    visual_zoom: f64,
+    width: u32,
+    height: u32,
+    x_offset: u32,
+    y_offset: u32,
+    inputs: Option<&dyn TextInputs>,
+) {
     if visual_zoom <= 0.0 || !visual_zoom.is_finite() {
         return;
     }
@@ -67,7 +96,7 @@ pub fn paint_scene(
     #[cfg(feature = "custom-widget")]
     build_custom_widget_scenes(&mut custom_widget_scenes, doc, scene);
 
-    let generator = BlitzDomPainter::new(
+    let mut generator = BlitzDomPainter::new(
         doc,
         visual_zoom,
         width,
@@ -76,6 +105,7 @@ pub fn paint_scene(
         y_offset as f64,
         &custom_widget_scenes,
     );
+    generator.text_inputs = inputs;
     generator.paint_scene(scene);
 
     // println!(

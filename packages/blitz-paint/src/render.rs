@@ -4,6 +4,7 @@ mod box_shadow;
 mod clip_path;
 mod form_controls;
 mod mask;
+pub(crate) mod text_input;
 
 use blitz_dom::CopyStyleGetters;
 use std::cell::RefCell;
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::kurbo_css::CssBox;
+use crate::CustomWidgetSceneMap;
 use crate::blend::convert_blend_mode;
 use crate::color::{Color, ToColorColor};
 use crate::debug_overlay::render_debug_overlay;
@@ -19,7 +21,6 @@ use crate::kurbo_css::NonUniformRoundedRectRadii;
 use crate::layers::LayerManager;
 use crate::sizing::compute_object_fit;
 use crate::text::{DrawTextContext, TextPaintOptions};
-use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
 use anyrender::{AntiAliasing, PaintScene, Scene};
 use blitz_dom::node::{
     ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
@@ -29,7 +30,7 @@ use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
 use blitz_traits::devtools::DevtoolSettings;
 use blitz_traits::events::Point as BlitzPoint;
 
-use style::values::computed::{BorderCornerRadius, ColorOrAuto};
+use style::values::computed::BorderCornerRadius;
 use style::{
     properties::{
         ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
@@ -139,6 +140,9 @@ pub struct BlitzDomPainter<'dom, 'a> {
     /// Cached selection ranges for O(1) lookup: node_id -> (start_offset, end_offset)
     pub(crate) selection_ranges: HashMap<NodeId, (usize, usize)>,
 
+    // Node ids are document-local. A subdocument starts with no overrides.
+    pub(crate) text_inputs: Option<&'a dyn crate::TextInputs>,
+
     // Pre-computed `Scene`s for each CustomWidget
     pub(crate) custom_widget_scenes: &'a CustomWidgetSceneMap,
 }
@@ -198,6 +202,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             layer_manager,
             draw_text_context: RefCell::new(DrawTextContext::default()),
             selection_ranges,
+            text_inputs: None,
             custom_widget_scenes,
         }
     }
@@ -894,11 +899,6 @@ struct ElementCx<'dom, 'a> {
     custom_widget_scene: Option<&'a Scene>,
 }
 
-/// Converts parley BoundingBox into peniko Rect
-fn convert_rect(rect: &parley::BoundingBox) -> kurbo::Rect {
-    peniko::kurbo::Rect::new(rect.x0, rect.y0, rect.x1, rect.y1)
-}
-
 impl ElementCx<'_, '_> {
     /// Paint overlay scrollbar thumbs for scroll containers: `overflow:
     /// scroll`, or `auto` when the content overflows (never `hidden`/`clip`,
@@ -1072,81 +1072,6 @@ impl ElementCx<'_, '_> {
             crate::text::stroke_text(
                 scene,
                 text_layout.layout.lines(),
-                self.context.dom,
-                transform,
-                TextPaintOptions {
-                    scale: self.scale,
-                    brush_override: None,
-                    hint: self.visual_zoom == 1.0,
-                },
-                self.node.id,
-                &mut draw_text_context,
-            );
-        }
-    }
-
-    fn draw_text_input_text(&self, scene: &mut impl PaintScene, pos: Point) {
-        // Render the text in text inputs
-        if let Some(input_data) = self.text_input {
-            // For single-line inputs, add an offset to vertically center the text input layout
-            // within the content box of it's node.
-            let y_offset = self.node.text_input_v_centering_offset();
-            let subpixel_offset = input_data.content_box_subpixel_offset;
-            let pos = Point {
-                x: pos.x + subpixel_offset.x as f64,
-                y: pos.y + subpixel_offset.y as f64 + y_offset,
-            };
-
-            // Apply the scroll offset (stored in CSS pixels, scaled here to device pixels) so
-            // that the caret stays visible. Single-line inputs scroll horizontally; multi-line
-            // inputs scroll vertically.
-            let scroll_offset = input_data.scroll_offset as f64 * self.scale;
-            let (scroll_x, scroll_y) = if input_data.is_multiline {
-                (0.0, scroll_offset)
-            } else {
-                (scroll_offset, 0.0)
-            };
-
-            let transform = self.transform
-                * Affine::translate((pos.x * self.scale - scroll_x, pos.y * self.scale - scroll_y));
-
-            if self.node.is_focussed() {
-                // Render selection/caret
-                for (rect, _line_idx) in input_data.editor.selection_geometry().iter() {
-                    scene.fill(
-                        Fill::NonZero,
-                        transform,
-                        SELECTION_COLOR,
-                        None,
-                        &convert_rect(rect),
-                        AntiAliasing::Enabled,
-                    );
-                }
-                if input_data.editor.selection_is_collapsed()
-                    && let Some(cursor) = input_data.editor.cursor_geometry(1.5)
-                {
-                    let color = self.style.get_inherited_text().color;
-                    let caret_color = match &self.style.get_inherited_ui().caret_color.0 {
-                        ColorOrAuto::Auto => color,
-                        ColorOrAuto::Color(caret_color) => caret_color.resolve_to_absolute(&color),
-                    };
-
-                    scene.fill(
-                        Fill::NonZero,
-                        transform,
-                        caret_color.as_srgb_color(),
-                        None,
-                        &convert_rect(&cursor),
-                        AntiAliasing::Enabled,
-                    );
-                };
-            }
-
-            // Render text
-            let mut draw_text_context = self.context.draw_text_context.borrow_mut();
-            crate::text::stroke_text(
-                scene,
-                input_data.editor.try_layout().unwrap().lines(),
                 self.context.dom,
                 transform,
                 TextPaintOptions {

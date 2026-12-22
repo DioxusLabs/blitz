@@ -274,6 +274,12 @@ where
         self.editor.try_layout()
     }
 
+    /// The selection in the displayed layout, for painting part of the text.
+    /// Its offsets refer to mask characters when the value is masked.
+    pub fn display_selection(&self) -> Selection {
+        *self.editor.raw_selection()
+    }
+
     /// The rectangles of the selection, each with the index of the line it is on.
     pub fn selection_geometry(&self) -> Vec<(BoundingBox, usize)> {
         self.editor.selection_geometry()
