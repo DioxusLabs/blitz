@@ -27,8 +27,9 @@ use crate::node::Node;
 use stylo_taffy::WritingMode;
 use stylo_taffy::WritingModeExt;
 use taffy::{
-    AvailableSpace, AxisStaticEdge, AxisStaticPosition, CoreStyle, Layout, LayoutInput,
-    LayoutOutput, NodeId, Point, ResolveOrZero, RoundTree, RunMode, Size, TraversePartialTree,
+    AvailableSpace, AxisStaticEdge, AxisStaticPosition, CoreStyle, IntrinsicSizes,
+    IntrinsicWidthsInput, IntrinsicWidthsOutput, Layout, LayoutInput, LayoutOutput,
+    LayoutPartialTree, NodeId, Point, ResolveOrZero, RoundTree, RunMode, Size, TraversePartialTree,
 };
 
 impl BaseDocument {
@@ -69,6 +70,71 @@ impl LayoutPassState<'_> {
 
     /// Lay out `node_id`, translating between the parent's writing mode and the node's own at an
     /// orthogonal-flow boundary.
+    pub(super) fn compute_intrinsic_widths_in_own_wm(
+        &mut self,
+        node_id: NodeId,
+        inputs: IntrinsicWidthsInput,
+    ) -> IntrinsicWidthsOutput {
+        let node_wm = self.layout_wm_of(dom_node_id(node_id));
+        let parent_wm = self.layout_wm;
+        if node_wm.is_vertical() != parent_wm.is_vertical() {
+            let style = self.child_layout_style(self.node_from_id(node_id));
+            let inset = (style.padding().resolve_or_zero(None, resolve_calc_value)
+                + style.border().resolve_or_zero(None, resolve_calc_value))
+            .horizontal_axis_sum()
+                + if style.overflow().y == taffy::Overflow::Scroll {
+                    style.scrollbar_width()
+                } else {
+                    0.0
+                };
+            drop(style);
+            // The requested inline axis is this box's block axis, so probe its layout at
+            // the supplied constraint rather than reusing its own inline intrinsic widths.
+            let width = self
+                .compute_child_layout(
+                    node_id,
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        axis: taffy::RequestedAxis::Horizontal,
+                        known_dimensions: Size {
+                            width: None,
+                            height: inputs.known_height,
+                        },
+                        parent_size: Size {
+                            width: None,
+                            height: inputs.parent_height,
+                        },
+                        available_space: Size {
+                            width: AvailableSpace::MaxContent,
+                            height: inputs.available_height,
+                        },
+                        ..LayoutInput::HIDDEN
+                    },
+                )
+                .size
+                .width;
+            let width = (width - inset).max(0.0);
+            return IntrinsicWidthsOutput {
+                sizes: IntrinsicSizes {
+                    min_content: width,
+                    max_content: width,
+                },
+                depends_on_block_constraints: true,
+            };
+        }
+        self.layout_wm = node_wm;
+        let parent_align_axis_is_inline = core::mem::take(&mut self.current_align_axis_is_inline);
+        let output = taffy::compute_cached_intrinsic_widths(
+            self,
+            node_id,
+            inputs,
+            Self::dispatch_intrinsic_widths,
+        );
+        self.current_align_axis_is_inline = parent_align_axis_is_inline;
+        self.layout_wm = parent_wm;
+        output
+    }
+
     pub(crate) fn compute_child_layout_in_own_wm(
         &mut self,
         node_id: NodeId,

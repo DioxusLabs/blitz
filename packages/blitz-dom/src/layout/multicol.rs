@@ -14,8 +14,8 @@ use taffy::BlockItemStyle as _;
 use taffy::{
     BlockContainerStyle, BoxGenerationMode, BoxSizing, CoreStyle as _, Direction,
     LayoutBlockContainer, LayoutInput, LayoutOutput, MaybeMath as _, MaybeResolve as _, Overflow,
-    Point, RequestedAxis, ResolveOrZero as _, RunMode, ScrollableOverflow, SizingMode,
-    compute_block_layout, prelude::*,
+    Point, RequestedAxis, ResolveOrZero as _, RunMode, ScrollableOverflow, compute_block_layout,
+    prelude::*,
 };
 
 /// The style properties of a multi-column container
@@ -123,18 +123,14 @@ pub(crate) fn compute_multicol_layout(
         })
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let style_size = if inputs.sizing_mode == SizingMode::InherentSize {
-        style
-            .size()
-            .maybe_resolve(parent_size, |val, basis| {
-                tree.resolve_calc_value(val, basis)
-            })
-            .maybe_apply_aspect_ratio(aspect_ratio)
-            .maybe_add(box_sizing_adjustment)
-            .maybe_clamp(min_size, max_size)
-    } else {
-        Size::NONE
-    };
+    let style_size = style
+        .size()
+        .maybe_resolve(parent_size, |val, basis| {
+            tree.resolve_calc_value(val, basis)
+        })
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment)
+        .maybe_clamp(min_size, max_size);
     drop(style);
     let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
         (Some(min), Some(max)) if max <= min => Some(min),
@@ -270,6 +266,35 @@ pub(crate) fn compute_multicol_layout(
 /// The intrinsic width of a multi-column container's content box: that of a single column if
 /// only `column-width` is set, and otherwise that of `column-count` columns and the gaps between
 /// them. A definite available width gives the fit-content width.
+pub(super) fn compute_multicol_intrinsic_widths(
+    tree: &mut impl LayoutMulticolContainer,
+    node_id: NodeId,
+    inputs: taffy::IntrinsicWidthsInput,
+) -> taffy::IntrinsicWidthsOutput {
+    let style = tree.get_multicol_container_style(node_id);
+    let count = style.column_count().unwrap_or(1).max(1) as f32;
+    let gap = style
+        .column_gap()
+        .resolve_or_zero(None, |val, basis| tree.resolve_calc_value(val, basis));
+    let width = style.column_width();
+    drop(style);
+    let expand = |width| width * count + gap * (count - 1.0);
+    if let Some(width) = width {
+        taffy::IntrinsicWidthsOutput {
+            sizes: taffy::IntrinsicSizes {
+                min_content: width,
+                max_content: expand(width),
+            },
+            depends_on_block_constraints: false,
+        }
+    } else {
+        let mut output = taffy::compute_block_intrinsic_widths(tree, node_id, inputs);
+        output.sizes.min_content = expand(output.sizes.min_content);
+        output.sizes.max_content = expand(output.sizes.max_content);
+        output
+    }
+}
+
 fn intrinsic_content_width(
     tree: &mut impl LayoutMulticolContainer,
     node_id: NodeId,
