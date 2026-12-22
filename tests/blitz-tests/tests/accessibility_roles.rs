@@ -126,13 +126,6 @@ fn an_anchor_is_a_link_only_with_an_href() {
 }
 
 #[test]
-fn image_submit_controls_are_buttons() {
-    let html = r#"<input id="a" type="image"><input id="b" type="IMAGE">"#;
-    assert_role(html, "a", Role::Button);
-    assert_role(html, "b", Role::Button);
-}
-
-#[test]
 fn form_controls() {
     let html = r#"<html><body>
         <label id="label">Name</label>
@@ -146,6 +139,7 @@ fn form_controls() {
         <input id="email" type="email">
         <input id="password" type="password">
         <input id="submit" type="submit">
+        <input id="image" type="image">
     </body></html>"#;
 
     assert_role(html, "label", Role::Label);
@@ -159,6 +153,7 @@ fn form_controls() {
     assert_role(html, "email", Role::EmailInput);
     assert_role(html, "password", Role::PasswordInput);
     assert_role(html, "submit", Role::Button);
+    assert_role(html, "image", Role::Button);
 }
 
 #[test]

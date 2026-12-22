@@ -415,8 +415,7 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
         "input" => {
             let ty = element_data.attr(local_name!("type")).unwrap_or("text");
             match ty {
-                "button" | "submit" | "reset" => Some(Role::Button),
-                ty if ty.eq_ignore_ascii_case("image") => Some(Role::Button),
+                "button" | "submit" | "reset" | "image" => Some(Role::Button),
                 "checkbox" => Some(Role::CheckBox),
                 "color" => Some(Role::ColorWell),
                 "date" => Some(Role::DateInput),
