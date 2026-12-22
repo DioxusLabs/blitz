@@ -1908,7 +1908,7 @@ impl BaseDocument {
                         let images = match image_type {
                             ImageType::Background(_) => &mut el.background_images,
                             ImageType::Mask(_) => &mut el.mask_images,
-                            ImageType::Image => unreachable!(),
+                            ImageType::Image | ImageType::ListStyle => unreachable!(),
                         };
                         images.get_mut(idx)
                     });
@@ -1920,28 +1920,66 @@ impl BaseDocument {
                         layer_image.image = image.clone();
                     }
                 }
+                ImageType::ListStyle => {
+                    let Some(node) = self.get_node_mut(node_id) else {
+                        continue;
+                    };
+                    let updated = node
+                        .element_data_mut()
+                        .and_then(|el| el.list_style_image.as_mut())
+                        .is_some_and(|marker_image| {
+                            if marker_image.url.as_str() == request_url {
+                                marker_image.status = Status::Ok;
+                                marker_image.image = image.clone();
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                    if updated && node.flags.is_in_document() {
+                        node.clear_layout_cache();
+                        node.insert_damage(ALL_DAMAGE);
+                    }
+                }
             }
         }
     }
 
     /// Clear stale image data and queue `error` events for HTML `<img>` elements
-    /// whose fetch or decode failed.
+    /// whose fetch or decode failed, and mark failed `list-style-image` resources
+    /// as errored so they stay on their `list-style-type` fallback.
     fn handle_failed_image(&mut self, request_url: &str, waiting_nodes: Vec<(NodeId, ImageType)>) {
         let timestamp = self.frame_time();
 
         for (node_id, image_type) in waiting_nodes {
-            if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
-                let node = &mut self.nodes[node_id];
-                let element = node.element_data().unwrap();
-                #[cfg(feature = "custom-widget")]
-                if element.custom_widget_data().is_some() {
-                    continue;
+            match image_type {
+                ImageType::Image if self.node_matches_image_url(node_id, request_url) => {
+                    let node = &mut self.nodes[node_id];
+                    let element = node.element_data().unwrap();
+                    #[cfg(feature = "custom-widget")]
+                    if element.custom_widget_data().is_some() {
+                        continue;
+                    }
+                    let is_html_img = element.is_html_img();
+                    node.clear_image_data();
+                    if is_html_img {
+                        self.queue_ua_event(node_id, DomEventData::Error, timestamp);
+                    }
                 }
-                let is_html_img = element.is_html_img();
-                node.clear_image_data();
-                if is_html_img {
-                    self.queue_ua_event(node_id, DomEventData::Error, timestamp);
+                ImageType::ListStyle => {
+                    let Some(node) = self.get_node_mut(node_id) else {
+                        continue;
+                    };
+                    if let Some(marker_image) = node
+                        .element_data_mut()
+                        .and_then(|el| el.list_style_image.as_mut())
+                        && marker_image.url.as_str() == request_url
+                    {
+                        marker_image.status = Status::Error;
+                        marker_image.image = ImageData::None;
+                    }
                 }
+                _ => {}
             }
         }
     }
