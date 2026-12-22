@@ -223,7 +223,7 @@ impl BaseDocument {
                 self.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
             }
             GeneratedTextInputEvent::Input => {
-                let value = input_data.editor.raw_text().to_string();
+                let value = input_data.editor.text().into_owned();
                 self.queue_ua_event(
                     node_id,
                     DomEventData::Input(BlitzInputEvent { value }),

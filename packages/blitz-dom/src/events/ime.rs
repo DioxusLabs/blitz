@@ -107,7 +107,17 @@ impl BaseDocument {
             .as_mut()
             .filter(|ime| ime.target == target);
         match event {
-            BlitzImeEvent::Enabled | BlitzImeEvent::DeleteSurrounding { .. } => {}
+            BlitzImeEvent::Enabled => {}
+            BlitzImeEvent::DeleteSurrounding {
+                before_bytes,
+                after_bytes,
+            } => {
+                let mut font_ctx = self.font_ctx.lock().unwrap();
+                let mut driver = input.editor.driver(&mut font_ctx, &mut self.layout_ctx);
+                if driver.delete_surrounding(before_bytes, after_bytes) {
+                    events.push(GeneratedTextInputEvent::Input);
+                }
+            }
             BlitzImeEvent::Disabled => {
                 input
                     .editor
