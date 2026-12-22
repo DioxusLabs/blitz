@@ -1889,6 +1889,9 @@ impl BaseDocument {
                     if element.custom_widget_data().is_some() {
                         continue;
                     }
+                    if element.is_image_embed() && !matches!(image, ImageData::Raster(_)) {
+                        continue;
+                    }
                     let is_html_img = element.is_html_img();
                     element.special_data = SpecialElementData::Image(Box::new(image.clone()));
 
