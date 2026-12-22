@@ -65,6 +65,8 @@ pub use {
 
 use blitz_dom::StyleThreading;
 pub use blitz_dom::{FontContext, Widget, build_single_font_ctx};
+#[cfg(all(target_os = "android", feature = "android-view"))]
+pub use blitz_shell::winit_android_view;
 pub use color_scheme::{ColorScheme, set_color_scheme, use_color_scheme};
 pub use config::Config;
 pub use dpi::{LogicalSize, PhysicalSize};
@@ -256,4 +258,14 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
 
     // Run event loop
     event_loop.run_app(Box::new(application)).unwrap();
+
+    // With `android-view`, `run_app` registers the application and returns, and the application
+    // is then driven by the view's callbacks on this (the UI) thread. So the runtime has to
+    // outlive this function, and stay entered on this thread.
+    #[cfg(all(target_os = "android", feature = "android-view"))]
+    #[cfg(feature = "net")]
+    {
+        std::mem::forget(_guard);
+        std::mem::forget(rt);
+    }
 }

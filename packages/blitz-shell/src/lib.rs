@@ -45,6 +45,14 @@ use std::sync::Arc;
 #[cfg(feature = "winit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "winit")))]
 pub use winit::event_loop::EventLoop;
+#[cfg(all(target_os = "android", feature = "android-view"))]
+pub use winit_android_view;
+#[cfg(all(
+    target_os = "android",
+    feature = "android-view",
+    not(feature = "winit")
+))]
+pub use winit_android_view::EventLoop;
 use winit_core::cursor::{Cursor, CursorIcon};
 pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};
 pub use winit_core::window::Window;
@@ -54,6 +62,22 @@ use winit_core::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeReque
 pub struct Config {
     pub stylesheets: Vec<String>,
     pub base_url: Option<String>,
+}
+
+/// Take the event loop of the Android `View` that the application is being created for.
+///
+/// The event loop does not block: `run_app` registers the application and returns, and the
+/// application is then driven by the view's callbacks on Android's UI thread.
+#[cfg(all(
+    target_os = "android",
+    feature = "android-view",
+    not(feature = "winit")
+))]
+pub fn create_default_event_loop() -> EventLoop {
+    let event_loop = EventLoop::current()
+        .expect("must be called from within `winit_android_view::EventLoop::with_current`");
+    event_loop.set_control_flow(ControlFlow::Wait);
+    event_loop
 }
 
 #[cfg(feature = "winit")]

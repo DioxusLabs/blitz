@@ -49,6 +49,27 @@ use url_suggestions::provide_url_suggester;
 static BROWSER_UI_STYLES: Asset = asset!("../assets/browser.css");
 pub(crate) const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
+/// The entry point for running inside an Android `View`: the Java `WinitView` calls this when
+/// the view is created, and the view's callbacks then drive the application.
+#[cfg(all(target_os = "android", feature = "android-view"))]
+fn android_view_main() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("blitz"),
+    );
+    std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    // When not built by `dx`, `asset!()`s are not bundled: like with `cargo run`, they are
+    // referred to by their source path (under which the Gradle project packages them).
+    if option_env!("DX_PRODUCT_NAME").is_none() {
+        unsafe { std::env::set_var("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR")) };
+    }
+    main();
+}
+
+#[cfg(all(target_os = "android", feature = "android-view"))]
+dioxus_native::winit_android_view::android_view_main!(android_view_main);
+
 #[unsafe(no_mangle)]
 #[cfg(all(target_os = "android", feature = "android-activity"))]
 pub fn android_main(android_app: dioxus_native::AndroidApp) {
@@ -71,6 +92,9 @@ fn parse_cli_url(s: &str) -> Option<Url> {
     None
 }
 
+// In the library target (for Android), `main` is called by `android_main` or
+// `android_view_main` rather than being the entry point
+#[allow(dead_code)]
 fn main() {
     #[cfg(feature = "tracing")]
     tracing_subscriber::fmt::init();
@@ -164,16 +188,10 @@ fn app() -> Element {
 
     // HACK: Winit doesn't support "safe area" on Android yet.
     // So we just hardcode a fallback safe area.
-    const TOP_PAD: &str = if cfg!(target_os = "android") {
-        "30px"
-    } else {
-        "0px"
-    };
-    const BOTTOM_PAD: &str = if cfg!(target_os = "android") {
-        "44px"
-    } else {
-        "0px"
-    };
+    // An Android `View` is laid out inside the system bars, so it doesn't need one.
+    const NEEDS_PAD: bool = cfg!(all(target_os = "android", not(feature = "android-view")));
+    const TOP_PAD: &str = if NEEDS_PAD { "30px" } else { "0px" };
+    const BOTTOM_PAD: &str = if NEEDS_PAD { "44px" } else { "0px" };
 
     let show_fps: Signal<bool> = use_signal(|| false);
 

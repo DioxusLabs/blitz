@@ -18,6 +18,7 @@ members = [
     "packages/parley_code_editor",
     "packages/parley_web",
     "apps/browser",
+    "apps/browser/android-view",
     "apps/browser/persistence",
     "apps/readme",
     "wpt/runner",

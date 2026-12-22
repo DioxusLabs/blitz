@@ -29,9 +29,12 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
-# Use `winit` (and, on Android, `android-activity`) for the event loop and windows. Currently
-# required, as there is no other source of an event loop.
+# Use `winit` (and, on Android, `android-activity`) for the event loop and windows. Required
+# unless another source of an event loop, such as `android-view`, is enabled.
 winit = ["dep:winit", "dep:android-activity", "blitz-shell/winit"]
+# Android only: run inside an Android `View` (https://github.com/nicoburns/rustview), which
+# needs neither `winit` nor `android-activity`
+android-view = ["blitz-shell/android-view"]
 
 # Renderer features
 vello = ["dep:anyrender_vello", "dep:wgpu_context"]
