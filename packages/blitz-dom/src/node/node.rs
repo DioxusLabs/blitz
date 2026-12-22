@@ -1325,6 +1325,28 @@ impl Node {
             .unwrap_or(stylo_taffy::WritingMode::empty())
     }
 
+    /// Whether the node is a grid container whose `subgrid` tracks (if it has any) take effect. Containment
+    /// is checked by Taffy.
+    pub(crate) fn can_be_subgrid(&self) -> bool {
+        use style::values::specified::box_::ContainerType;
+
+        self.taffy_display() == taffy::Display::Grid
+            && !self
+                .flags
+                .intersects(NodeFlags::IS_INLINE_ROOT | NodeFlags::IS_TABLE_ROOT)
+            && self.data.downcast_element().is_some_and(|el| {
+                let tag = &el.name.local;
+                !crate::layout::replaced::is_replaced_element(tag)
+                    && !matches!(&**tag, "input" | "textarea")
+            })
+            && self.primary_styles().is_some_and(|style| {
+                !style
+                    .get_box()
+                    .container_type
+                    .intersects(ContainerType::SIZE | ContainerType::INLINE_SIZE)
+            })
+    }
+
     /// The node's `display` as a [`taffy::Display`]. Returns [`taffy::Display::Block`]
     /// for nodes without computed styles (e.g. text nodes).
     pub fn taffy_display(&self) -> taffy::Display {
