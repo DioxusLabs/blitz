@@ -1,13 +1,13 @@
 //! Timer support (`setTimeout` / `setInterval` / `requestAnimationFrame`)
 
-use blitz_traits::time::Timestamp;
 use boa_engine::JsValue;
 use boa_engine::object::JsObject;
 use web_time::Duration;
 
 pub(crate) struct Timer {
     pub id: u64,
-    pub deadline: Timestamp,
+    /// Time since the document's time origin at which the timer is due
+    pub deadline: Duration,
     /// `Some` for `setInterval` timers, which reschedule themselves.
     pub interval: Option<Duration>,
     pub callback: JsObject,
@@ -23,7 +23,7 @@ pub(crate) struct TimerQueue {
 impl TimerQueue {
     pub fn add(
         &mut self,
-        now: Timestamp,
+        now: Duration,
         delay: Duration,
         interval: Option<Duration>,
         callback: JsObject,
@@ -46,13 +46,13 @@ impl TimerQueue {
     }
 
     /// The deadline of the timer which is due soonest (if any)
-    pub fn next_deadline(&self) -> Option<Timestamp> {
+    pub fn next_deadline(&self) -> Option<Duration> {
         self.timers.iter().map(|timer| timer.deadline).min()
     }
 
     /// Remove and return all timers that are due at `now`, soonest first.
     /// Interval timers are rescheduled.
-    pub fn take_due(&mut self, now: Timestamp) -> Vec<Timer> {
+    pub fn take_due(&mut self, now: Duration) -> Vec<Timer> {
         let mut due: Vec<Timer> = Vec::new();
         let mut idx = 0;
         while idx < self.timers.len() {

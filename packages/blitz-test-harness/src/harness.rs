@@ -116,15 +116,17 @@ impl<D: Document> Harness<D> {
         self.time
     }
 
-    pub(crate) fn timestamp(&self) -> Timestamp {
+    /// The current time of the harness's animation clock, as a [`Timestamp`] on the
+    /// document's clock
+    pub fn timestamp(&self) -> Timestamp {
         self.base().time_origin() + Duration::from_secs_f64(self.time)
     }
 
     /// Poll pending async work (e.g. the Dioxus VirtualDom) and resolve style/layout,
     /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
-        self.doc.poll(None);
         let now = self.timestamp();
+        self.doc.poll(now, None);
         self.doc.resolve_and_settle(now, None);
     }
 

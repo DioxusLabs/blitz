@@ -68,7 +68,7 @@ fn enter_key() -> BlitzKeyEvent {
 
 fn click(doc: &mut ScriptDocument, selector: &str) {
     resolve(doc);
-    let now = doc.clock_now();
+    let now = doc.script_time();
     let event = {
         let inner = doc.inner();
         let node_id = inner
