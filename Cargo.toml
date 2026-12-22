@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "packages/accesskit_xplat",
     "packages/debug_timer",
     "packages/blitz-traits",
     "packages/blitz-dom",
@@ -56,7 +55,6 @@ parley_web = { version = "0.2.0", path = "./packages/parley_web", default-featur
 dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
 dioxus-native-dom = { version = "0.7.0", path = "./packages/dioxus-native-dom", default-features = false }
 debug_timer = { version = "0.1.2", path = "./packages/debug_timer" }
-accesskit_xplat = { version = "0.2", path = "./packages/accesskit_xplat", default-features = false }
 browser-persistence = { path = "./apps/browser/persistence" }
 blitz-test-harness = { path = "./packages/blitz-test-harness" }
 
@@ -145,6 +143,7 @@ winit-core = { version = "=0.31.0-beta.5" }
 dpi = "0.1.2"
 raw-window-handle = { version = "0.6.2", features = ["std"] }
 accesskit = "0.25"
+accesskit_xplat = { version = "0.2.2", default-features = false }
 rfd = { version = "0.17.1", default-features = false }
 keyboard-types = "0.8"
 cursor-icon = "1"

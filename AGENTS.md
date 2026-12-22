@@ -13,7 +13,7 @@ Before pushing, run what CI runs:
 - `RUSTDOCFLAGS="-D warnings" cargo doc` and, if you touched `Cargo.toml`, `cargo deny --workspace --all-features --locked check licenses`
 - If you touched `.github/scripts`: `python3 -m unittest discover -s .github/scripts`
 
-Don't use `--all-features` for clippy/test: `rdme/avif` needs system dav1d >= 1.3 and `accesskit_xplat/tokio` conflicts with `accesskit_xplat/async-io`. Pass an explicit feature list instead.
+Don't use `--all-features` for clippy/test: `rdme/avif` needs system dav1d >= 1.3. Pass an explicit feature list instead.
 
 Run `apps/browser` with `cargo run -p browser` (not the built binary directly), or its `asset!` stylesheet doesn't load.
 
