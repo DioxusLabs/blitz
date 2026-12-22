@@ -95,6 +95,9 @@ pub(crate) fn resolve_calc_value(calc: CalcHandle, parent_size: f32) -> f32 {
 /// paginated layout — and delegates everything else to Blitz).
 pub struct LayoutPassState<'doc> {
     doc: &'doc mut BaseDocument,
+    /// The active out-of-flow positioning area. None denotes the viewport.
+    anchor_area: Option<(DomNodeId, taffy::OofPositioningArea)>,
+    anchor_order: crate::anchor::AnchorOrder,
     /// The writing mode of the box whose layout algorithm is currently running (see
     /// `layout::writing_mode`). Child styles read during that algorithm are expressed in its axes.
     #[cfg(feature = "writing-mode")]
@@ -142,6 +145,8 @@ impl<'doc> LayoutPassState<'doc> {
                 doc.root_layout_wm(id)
             }),
             doc,
+            anchor_area: None,
+            anchor_order: Default::default(),
             #[cfg(feature = "writing-mode")]
             root_id,
             #[cfg(feature = "writing-mode")]
@@ -243,7 +248,12 @@ impl LayoutPassState<'_> {
     ) -> taffy::tree::LayoutOutput {
         let mut output = self.dispatch_child_layout(node_id, inputs, block_ctx);
         if inputs.run_mode == RunMode::PerformLayout {
+            let parent_area = self.anchor_area;
+            self.anchor_area = output
+                .oof_positioning_area
+                .map(|area| (dom_node_id(node_id), area));
             compute_oof_layout(self, node_id, &mut output);
+            self.anchor_area = parent_area;
         }
         output
     }
@@ -753,7 +763,17 @@ impl LayoutContainingBlock for LayoutPassState<'_> {
         Self: 'a;
 
     fn get_oof_item_style(&self, node_id: NodeId) -> Self::OofItemStyle<'_> {
-        self.child_layout_style(self.node_from_id(node_id))
+        let node = self.node_from_id(node_id);
+        let mut style = self.child_layout_style(node);
+        if stylo_taffy::anchor::AnchorUsedValues::is_needed(&style.style) {
+            style.anchor_values = Some(self.doc.resolve_anchor_values(
+                node.id,
+                self.anchor_area,
+                &self.anchor_order,
+                &style.style,
+            ));
+        }
+        style
     }
 
     fn clear_hoisted_children(&mut self, node_id: NodeId) {

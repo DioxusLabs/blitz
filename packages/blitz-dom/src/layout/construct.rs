@@ -185,7 +185,7 @@ fn push_children_and_pseudos(layout_children: &mut ThinVec<NodeId>, node: &Node)
     }
     layout_children.extend(node.children.iter().copied().filter(|child_id| {
         let child_node = node.with(*child_id);
-        child_node.data.kind() != NodeKind::Comment
+        child_node.data.kind() != NodeKind::Comment && !child_node.is_layer_root()
     }));
     if let Some(after) = node.after() {
         layout_children.push(after);
@@ -232,6 +232,9 @@ fn push_hoisted_child(
     wrap: Option<WrapContext>,
 ) {
     let child = &doc.nodes[child_id];
+    if child.is_layer_root() {
+        return;
+    }
     let child_display = child.display_style().unwrap_or(Display::inline());
     if matches!(child_display.inside(), DisplayInside::Contents) {
         collect_layout_children_with_wrap(doc, child_id, out, wrap);
@@ -284,7 +287,9 @@ fn push_non_whitespace_children_and_pseudos(layout_children: &mut ThinVec<NodeId
     }
     layout_children.extend(node.children.iter().copied().filter(|child_id| {
         let child_node = node.with(*child_id);
-        !child_node.is_whitespace_node() && child_node.data.kind() != NodeKind::Comment
+        !child_node.is_whitespace_node()
+            && child_node.data.kind() != NodeKind::Comment
+            && !child_node.is_layer_root()
     }));
     if let Some(after) = node.after() {
         layout_children.push(after);
@@ -332,6 +337,9 @@ fn classify_flow_children(
     let child_ids = node.children.iter().copied().chain(pseudo_ids);
     for child_id in child_ids {
         let child = &doc.nodes[child_id];
+        if child.is_layer_root() {
+            continue;
+        }
 
         // Comment nodes generate no boxes and must not affect the
         // inline-vs-block classification: an unstyled comment would
@@ -814,6 +822,10 @@ fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
                 doc.pending_style_image_nodes.push(pe_node_id);
             }
         }
+        // A pseudo-element may have been created after damage propagation.
+        if let Some(id) = doc.nodes[node_id].pe_by_index(idx) {
+            doc.update_anchor_names(id);
+        }
     }
 }
 
@@ -844,6 +856,9 @@ fn collect_complex_layout_children(
 ) {
     doc.iter_children_and_pseudos_mut(container_node_id, |child_id, doc| {
         // Get node kind (text, element, comment, etc)
+        if doc.nodes[child_id].is_layer_root() {
+            return;
+        }
         let child_node_kind = doc.nodes[child_id].data.kind();
 
         // Get Display style. Default to inline because nodes without styles are probably text nodes
@@ -1042,6 +1057,9 @@ pub(crate) fn find_inline_layout_embedded_boxes(
         layout_children: &mut ThinVec<NodeId>,
     ) {
         let node = &mut nodes[node_id];
+        if node.is_layer_root() {
+            return;
+        }
 
         // Set layout_parent for node.
         node.layout_parent.set(Some(parent_id));
