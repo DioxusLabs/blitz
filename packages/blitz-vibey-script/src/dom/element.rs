@@ -455,7 +455,7 @@ pub(crate) fn children(this: &JsValue, _: &[JsValue], context: &mut Context) -> 
         .into_iter()
         .map(|child_id| node_wrapper(&ctx, child_id, context).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 pub(crate) fn child_element_count(
