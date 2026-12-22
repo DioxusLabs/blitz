@@ -291,6 +291,8 @@ pub struct BaseDocument {
     /// How deeply this document is nested within other documents
     /// (0 for a root document). Used to limit `<iframe>` nesting depth.
     pub(crate) subdocument_depth: usize,
+    /// The rendering mode the document is in (see [`QuirksMode`]).
+    pub(crate) quirks_mode: QuirksMode,
 
     // Events
     pub(crate) tx: Sender<DocumentEvent>,
@@ -529,7 +531,8 @@ impl BaseDocument {
         let viewport = config.viewport.unwrap_or_default();
         let media_type = config.media_type.unwrap_or_else(MediaType::screen);
         let device = make_device(&viewport, media_type.clone(), font_ctx.clone());
-        let stylist = Stylist::new(device, QuirksMode::NoQuirks);
+        let quirks_mode = config.quirks_mode.unwrap_or(QuirksMode::NoQuirks);
+        let stylist = Stylist::new(device, quirks_mode);
         let snapshots = SnapshotMap::new();
         let nodes = Box::new(NodeTree::new());
         let guard = SharedRwLock::new();
@@ -577,6 +580,7 @@ impl BaseDocument {
             time_origin: config.time_origin,
             frame_time: config.time_origin,
             subdocument_depth: config.subdocument_depth,
+            quirks_mode,
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
             nodes_to_stylesheet: BTreeMap::new(),
@@ -644,6 +648,11 @@ impl BaseDocument {
 
         // Initialise document with root Document node
         doc.root_node_id = doc.create_node(NodeData::Document(Box::default()));
+        // The document node carries the mode, so that the style engine can ask the document
+        // which mode it is in (see `BlitzNode::quirks_mode`).
+        if let NodeData::Document(data) = &mut doc.root_node_mut().data {
+            data.quirks_mode = quirks_mode;
+        }
         doc.root_node_mut().flags.insert(NodeFlags::IS_IN_DOCUMENT);
 
         for sheet in config.ua_stylesheets {
@@ -750,6 +759,17 @@ impl BaseDocument {
     /// ```
     pub fn stylist(&self) -> &Stylist {
         &self.stylist
+    }
+
+    /// The rendering mode the document is in.
+    ///
+    /// A document with no doctype, or with a doctype from before HTML 4, is a quirks-mode
+    /// document, which browsers lay out by the rules of the quirks standard
+    /// (<https://quirks.spec.whatwg.org/>) rather than by the CSS rules alone. The mode is set
+    /// with [`DocumentConfig::quirks_mode`], and the rules themselves are applied by the
+    /// layout.
+    pub fn quirks_mode(&self) -> QuirksMode {
+        self.quirks_mode
     }
 
     pub fn tree(&self) -> &NodeTree {
