@@ -93,6 +93,18 @@ fn landmarks_and_structure() {
 }
 
 #[test]
+fn table_header_scope_is_ascii_case_insensitive() {
+    let html = r#"<table>
+        <tr><th id="group" scope="RowGroup">Group</th><th id="col" scope="COL">Key</th></tr>
+        <tr><th id="row" scope="ROW">Row</th><td>Value</td></tr>
+    </table>"#;
+
+    assert_role(html, "group", Role::RowHeader);
+    assert_role(html, "row", Role::RowHeader);
+    assert_role(html, "col", Role::ColumnHeader);
+}
+
+#[test]
 fn lists_and_tables() {
     let html = r#"<html><body>
         <ul id="ul"><li id="li">item</li></ul>
