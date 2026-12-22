@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use style::computed_values::flex_direction::T as FlexDirection;
 use style::computed_values::isolation::T as Isolation;
+use style::computed_values::mix_blend_mode::T as MixBlendMode;
 use style::computed_values::overflow_x::T as Overflow;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
 use style::dom::OpaqueNode;
@@ -30,10 +31,8 @@ use style::selector_parser::RestyleDamage;
 use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
-use style::values::computed::Display as StyloDisplay;
-use style::values::computed::Rotate;
-use style::values::generics::transform::{Scale, Translate};
-use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use style::values::computed::{Display as StyloDisplay, OffsetPath};
+use style::values::specified::box_::{Contain, DisplayInside, DisplayOutside, WillChangeBits};
 use style_dom::ElementState;
 use style_traits::values::ToCss;
 use stylo_taffy::CopyStyleGetters;
@@ -62,6 +61,8 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
+        /// A descendant blends into the nearest stacking context, not a nested one.
+        const HAS_BLENDING_DESCENDANT = 0b00010000;
     }
 }
 
@@ -1426,10 +1427,6 @@ impl Node {
         let position = style.clone_position();
         let has_z_index = !style.clone_z_index().is_auto();
 
-        if style.clone_opacity() != 1.0 {
-            return true;
-        }
-
         let position_based = match position {
             Position::Fixed | Position::Sticky => true,
             Position::Relative | Position::Absolute => has_z_index,
@@ -1440,46 +1437,55 @@ impl Node {
         }
 
         let box_style = style.get_box();
-        if !box_style.transform.0.is_empty()
-            || !matches!(box_style.rotate, Rotate::None)
-            || !matches!(box_style.scale, Scale::None)
-            || !matches!(box_style.translate, Translate::None)
+        if box_style.has_transform_or_perspective()
+            || !matches!(box_style.offset_path, OffsetPath::None)
         {
             return true;
         }
 
-        if self.applies_atomic_paint_effect() {
-            return true;
-        }
+        let will_change = box_style.will_change.bits;
+        let containment = (box_style
+            .contain
+            .intersects(Contain::LAYOUT | Contain::PAINT)
+            || will_change.contains(WillChangeBits::CONTAIN))
+            && match box_style.display.outside() {
+                DisplayOutside::None | DisplayOutside::InternalRuby => false,
+                DisplayOutside::InternalTable => {
+                    box_style.display.inside() == DisplayInside::TableCell
+                }
+                DisplayOutside::Inline => !self.is_non_atomic_inline(),
+                _ => true,
+            };
 
-        if style.get_box().isolation == Isolation::Isolate {
-            return true;
-        }
-
-        if style.get_effects().mix_blend_mode != style::computed_values::mix_blend_mode::T::Normal {
-            return true;
-        }
-        // TODO: contain
-
-        false
+        containment
+            || will_change.intersects(
+                WillChangeBits::STACKING_CONTEXT_UNCONDITIONAL
+                    | WillChangeBits::OPACITY
+                    | WillChangeBits::TRANSFORM
+                    | WillChangeBits::PERSPECTIVE,
+            )
+            || (will_change.contains(WillChangeBits::Z_INDEX)
+                && (position != Position::Static || is_flex_or_grid_item))
+            || box_style.isolation == Isolation::Isolate
+            || Self::has_mix_blend_mode(&style)
+            || Self::applies_atomic_paint_effect(&style)
     }
 
-    /// Whether this node's styles apply an atomic paint effect (opacity, filter,
-    /// clip-path, mask) to its subtree.
-    pub(crate) fn applies_atomic_paint_effect(&self) -> bool {
+    pub(crate) fn has_mix_blend_mode(style: &ComputedValues) -> bool {
+        style.get_effects().mix_blend_mode != MixBlendMode::Normal
+    }
+
+    /// Whether the styles apply an atomic paint effect to the subtree.
+    fn applies_atomic_paint_effect(style: &ComputedValues) -> bool {
         use style::values::computed::basic_shape::ClipPath;
         use style::values::generics::image::GenericImage;
-
-        let Some(style) = self.primary_styles() else {
-            return false;
-        };
 
         if style.clone_opacity() != 1.0 {
             return true;
         }
 
         let effects = style.get_effects();
-        if !effects.filter.0.is_empty() {
+        if !effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty() {
             return true;
         }
 
