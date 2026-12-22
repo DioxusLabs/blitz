@@ -278,6 +278,63 @@ pub(super) fn set_hidden(
     Ok(JsValue::undefined())
 }
 
+// === HTMLVideoElement.poster ===
+
+pub(super) fn get_poster(
+    this: &JsValue,
+    _: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let doc = ctx.doc.borrow();
+    let Some(video) = doc
+        .get_node(node_id)
+        .and_then(|node| node.element_data())
+        .filter(|el| el.is_html_video())
+    else {
+        return Ok(JsValue::undefined());
+    };
+    let Some(poster) = video
+        .attrs()
+        .iter()
+        .find(|attr| attr.name == attr_name("poster"))
+    else {
+        return Ok(js_str(""));
+    };
+    let resolved = doc.base_url().join(&poster.value);
+    Ok(js_str(
+        resolved.as_ref().map_or(&poster.value, |url| url.as_str()),
+    ))
+}
+
+pub(super) fn set_poster(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let is_video = ctx
+        .doc
+        .borrow()
+        .get_node(node_id)
+        .and_then(|node| node.element_data())
+        .is_some_and(|el| el.is_html_video());
+    if is_video {
+        return attr_setter("poster", this, args, context);
+    }
+    // All elements share a prototype. Preserve ordinary properties on non-video elements.
+    if let Some(obj) = this.as_object() {
+        obj.create_data_property_or_throw(
+            boa_engine::JsString::from("poster"),
+            args.first().cloned().unwrap_or_default(),
+            context,
+        )?;
+    }
+    Ok(JsValue::undefined())
+}
+
 // === `width`/`height` (`unsigned long` reflected content attributes) ===
 //
 // Only the elements whose `width`/`height` content attributes are reflected as
