@@ -265,10 +265,11 @@ pub enum DomEventKind {
     SelectionChange,
     Load,
     Error,
+    Visible,
 }
 impl DomEventKind {
     /// Number of variants in [`DomEventKind`].
-    pub const COUNT: usize = Self::Error as usize + 1;
+    pub const COUNT: usize = Self::Visible as usize + 1;
 
     pub fn discriminant(self) -> u8 {
         self as u8
@@ -306,6 +307,7 @@ impl FromStr for DomEventKind {
             "scrollend" => Ok(Self::ScrollEnd),
             "wheel" => Ok(Self::Wheel),
             "resize" => Ok(Self::Resize),
+            "visible" => Ok(Self::Visible),
             "windowresize" => Ok(Self::WindowResize),
 
             "click" => Ok(Self::Click),
@@ -446,6 +448,7 @@ pub enum DomEventData {
     SelectionChange,
     Load,
     Error,
+    Visible(BlitzVisibleEvent),
 }
 impl DomEventData {
     pub fn discriminant(&self) -> u8 {
@@ -488,6 +491,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => "scrollend",
             Self::Wheel { .. } => "wheel",
             Self::Resize { .. } => "resize",
+            Self::Visible(_) => "visible",
             Self::WindowResize { .. } => "windowresize",
 
             Self::Click { .. } => "click",
@@ -573,6 +577,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => DomEventKind::ScrollEnd,
             Self::Wheel { .. } => DomEventKind::Wheel,
             Self::Resize { .. } => DomEventKind::Resize,
+            Self::Visible(_) => DomEventKind::Visible,
             Self::WindowResize { .. } => DomEventKind::WindowResize,
 
             Self::Click { .. } => DomEventKind::Click,
@@ -658,6 +663,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::Visible(_) => false,
             Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
@@ -737,6 +743,7 @@ impl DomEventData {
             Self::ScrollEnd { .. } => false,
             Self::Wheel { .. } => true,
             Self::Resize { .. } => false,
+            Self::Visible(_) => false,
             Self::WindowResize { .. } => false,
 
             Self::Click { .. } => true,
@@ -1228,6 +1235,27 @@ pub struct BlitzResizeEvent {
     pub border_box_height: f32,
     pub content_box_width: f32,
     pub content_box_height: f32,
+}
+
+/// A rectangle in viewport-relative CSS pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlitzRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// An initial or changed intersection with the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlitzVisibleEvent {
+    pub bounding_client_rect: BlitzRect,
+    pub intersection_rect: BlitzRect,
+    pub root_bounds: BlitzRect,
+    pub intersection_ratio: f64,
+    pub is_intersecting: bool,
+    /// Milliseconds since the document's time origin.
+    pub time_ms: f64,
 }
 
 /// The new inner viewport size in CSS pixels, including the effect of page zoom.
