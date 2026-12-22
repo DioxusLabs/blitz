@@ -110,7 +110,7 @@ impl BaseDocument {
             };
             if let Some(input) = element.text_input_data() {
                 let value = if element.name.local == local_name!("textarea") {
-                    node.text_content()
+                    node.textarea_default_value()
                 } else {
                     element.attr(local_name!("value")).unwrap_or("").to_string()
                 };
