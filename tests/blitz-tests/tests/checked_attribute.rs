@@ -59,3 +59,21 @@ fn removing_checked_unchecks_a_checkbox() {
 fn removing_checked_unchecks_a_radio() {
     removing_checked_unchecks("radio");
 }
+
+#[test]
+fn mixed_checkbox_preserves_checkedness_until_activation() {
+    let mut harness = blitz_test_harness::Harness::from_html(
+        r#"<input id="t" type="checkbox" checked><input id="r" type="radio">"#,
+    );
+    let checkbox = harness.node("#t");
+    let radio = harness.node("#r");
+    harness
+        .base_mut()
+        .set_checkbox_indeterminate(checkbox, true);
+    harness.base_mut().set_checkbox_indeterminate(radio, true);
+    assert_eq!(harness.query("#t:checked:indeterminate"), Some(checkbox));
+    assert_eq!(harness.query("#r:indeterminate"), None);
+    harness.click("#t");
+    assert_eq!(harness.query("#t:indeterminate"), None);
+    assert_eq!(harness.query("#t:checked"), None);
+}

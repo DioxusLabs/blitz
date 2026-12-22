@@ -1136,10 +1136,33 @@ impl BaseDocument {
         }
     }
 
+    /// Set the live indeterminate state without changing the value submitted by the checkbox.
+    pub fn set_checkbox_indeterminate(&mut self, id: NodeId, mixed: bool) {
+        let Some(el) = self.get_node(id).and_then(|node| node.element_data()) else {
+            return;
+        };
+        if el.name.local != local_name!("input")
+            || !el
+                .attr(local_name!("type"))
+                .is_some_and(|ty| ty.eq_ignore_ascii_case("checkbox"))
+            || el.checkbox_indeterminate() == mixed
+        {
+            return;
+        }
+        self.snapshot_node_and(id, ElementState::INDETERMINATE, |node| {
+            node.element_data_mut()
+                .unwrap()
+                .element_state
+                .set(ElementState::INDETERMINATE, mixed);
+            node.mark_ancestors_dirty();
+        });
+    }
+
     pub fn toggle_checkbox(el: &mut ElementData) -> bool {
         let Some(is_checked) = el.checkbox_input_checked() else {
             return false;
         };
+        el.element_state.remove(ElementState::INDETERMINATE);
         let checked = !is_checked;
         el.set_checkbox_input_checked(checked);
 

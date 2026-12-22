@@ -127,6 +127,18 @@ impl BaseDocument {
                 .unwrap_or(Role::Unknown);
 
             builder.set_role(role);
+            if role == Role::CheckBox
+                && let Some(checked) = element_data.checkbox_input_checked()
+            {
+                use accesskit::Toggled;
+                builder.set_toggled(if element_data.checkbox_indeterminate() {
+                    Toggled::Mixed
+                } else if checked {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+            }
 
             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
             if element_data.attr(local_name!("aria-hidden")) == Some("true") {
