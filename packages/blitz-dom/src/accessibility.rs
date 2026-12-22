@@ -139,6 +139,21 @@ impl BaseDocument {
                 builder.set_expanded(aria_expanded);
             }
 
+            // Only the first summary toggles its parent details element.
+            if role == Role::DisclosureTriangle
+                && let Some(parent) = node.parent.map(|id| &self.nodes[id])
+                && parent
+                    .data
+                    .is_element_with_tag_name(&local_name!("details"))
+                && parent.children.iter().copied().find(|&id| {
+                    self.nodes[id]
+                        .data
+                        .is_element_with_tag_name(&local_name!("summary"))
+                }) == Some(node.id)
+            {
+                builder.set_expanded(parent.attr(local_name!("open")).is_some());
+            }
+
             if element_data.attr(local_name!("aria-disabled")) == Some("true") {
                 builder.set_disabled();
             }

@@ -6,6 +6,24 @@ use std::sync::Arc;
 use test_that::prelude::*;
 
 #[test]
+fn disclosure_state_follows_the_details_open_attribute() {
+    for (attr, expanded) in [("", false), ("open", true)] {
+        let mut doc = HtmlDocument::from_html(
+            &format!("<details {attr}><summary>More</summary>Body</details>"),
+            default_document_config(),
+        );
+        doc.resolve_at_time_origin();
+        let tree = doc.build_accessibility_tree();
+        let (_, summary) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::DisclosureTriangle)
+            .unwrap();
+        assert_eq!(summary.is_expanded(), Some(expanded));
+    }
+}
+
+#[test]
 fn includes_aria_label_as_label() -> TestResult<()> {
     let mut document = HtmlDocument::from_html(
         r#"<html><div role="button" aria-label="A node"></div></html>"#,
