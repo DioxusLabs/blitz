@@ -52,7 +52,7 @@ fn bench(iters: usize, mut frame: impl FnMut() -> (u128, u128)) {
     print_stats("rasterize  ", &mut raster_us);
 }
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     let mut args = std::env::args().skip(1);
     let url_string = args.next().unwrap_or_else(|| "https://servo.org".into());
