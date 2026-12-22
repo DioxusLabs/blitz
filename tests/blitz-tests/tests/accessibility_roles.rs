@@ -72,6 +72,16 @@ fn assert_role(html: &str, element_id: &str, expected: Role) {
 }
 
 #[test]
+fn role_tokens_use_the_first_supported_role() {
+    let html = r#"<div id="x" role="  unsupported
+        button link ">Action</div>
+        <button id="native" role="unknown unsupported">Action</button>"#;
+
+    assert_role(html, "x", Role::Button);
+    assert_role(html, "native", Role::Button);
+}
+
+#[test]
 fn landmarks_and_structure() {
     let html = r#"<html><body>
         <nav id="nav"></nav>
