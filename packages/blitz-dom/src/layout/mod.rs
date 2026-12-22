@@ -944,6 +944,46 @@ impl taffy::LayoutGridContainer for LayoutPassState<'_> {
         self.child_layout_style(self.node_from_id(child_node_id))
     }
 
+    fn get_subgrid_container_style(
+        &self,
+        child_node_id: NodeId,
+    ) -> Option<Self::GridContainerStyle<'_>> {
+        let node = self.node_from_id(child_node_id);
+        // TODO: support subgrids in an orthogonal flow
+        #[cfg(feature = "writing-mode")]
+        {
+            let node_wm = node.writing_mode();
+            if node_wm.is_vertical() != self.layout_wm.is_vertical()
+                || node_wm.is_vertical_lr() != self.layout_wm.is_vertical_lr()
+            {
+                return None;
+            }
+        }
+        node.can_be_subgrid().then(|| self.child_layout_style(node))
+    }
+
+    fn compute_subgrid_layout(
+        &mut self,
+        node_id: NodeId,
+        _inputs: taffy::LayoutInput,
+        subgrid: taffy::SubgridContext<'_, Atom>,
+    ) -> taffy::LayoutOutput {
+        #[cfg(feature = "writing-mode")]
+        let parent_wm = {
+            let node_wm = self.layout_wm_of(dom_node_id(node_id));
+            core::mem::replace(&mut self.layout_wm, node_wm)
+        };
+        let mut output = taffy::compute_subgrid_layout(self, node_id, subgrid);
+        compute_oof_layout(self, node_id, &mut output);
+        #[cfg(feature = "writing-mode")]
+        {
+            self.layout_wm = parent_wm;
+        }
+        // The layout depends on the surrounding grids, which aren't part of the cache key
+        self.node_from_id_mut(node_id).cache_mut().clear_entries();
+        output
+    }
+
     fn set_detailed_grid_info(
         &mut self,
         node_id: NodeId,

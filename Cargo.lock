@@ -8121,8 +8121,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
+source = "git+https://github.com/DioxusLabs/taffy?rev=c6d35ad564d240d9eaea676ee00ddfdf50b53f85#c6d35ad564d240d9eaea676ee00ddfdf50b53f85"
 dependencies = [
  "serde",
  "slotmap",
