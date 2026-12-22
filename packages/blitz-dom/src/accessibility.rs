@@ -387,10 +387,16 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
         "button" => Some(Role::Button),
         "label" => Some(Role::Label),
         "legend" => Some(Role::Label),
-        "select" => match element_data.attr(local_name!("multiple")) {
-            Some(_) => Some(Role::ListBox),
-            None => Some(Role::ComboBox),
-        },
+        "select" => {
+            let size = element_data
+                .attr(local_name!("size"))
+                .and_then(|s| style::servo::attr::parse_unsigned_integer(s.chars()).ok());
+            if element_data.attr(local_name!("multiple")).is_some() || size.is_some_and(|n| n > 1) {
+                Some(Role::ListBox)
+            } else {
+                Some(Role::ComboBox)
+            }
+        }
         "option" => Some(Role::ListBoxOption),
         "textarea" => Some(Role::MultilineTextInput),
         "progress" => Some(Role::ProgressIndicator),
