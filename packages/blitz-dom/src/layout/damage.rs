@@ -79,9 +79,18 @@ impl BaseDocument {
         }
 
         let mut damage_from_children = RestyleDamage::empty();
+        let is_fieldset = self.nodes[node_id].is_html_fieldset();
+        let mut legend_needs_reconstruct = false;
         let children = std::mem::take(&mut self.nodes[node_id].children);
-        for child in children.iter() {
-            damage_from_children |= self.propagate_damage_flags(*child);
+        for &child in children.iter() {
+            let child_damage = self.propagate_damage_flags(child);
+            if is_fieldset
+                && self.nodes[child].is_html_legend()
+                && child_damage.intersects(CONSTRUCT_BOX | RestyleDamage::RELAYOUT | ONLY_RELAYOUT)
+            {
+                legend_needs_reconstruct = true;
+            }
+            damage_from_children |= child_damage;
         }
         if let Some(before_id) = self.nodes[node_id].before() {
             damage_from_children |= self.propagate_damage_flags(before_id);
@@ -114,9 +123,9 @@ impl BaseDocument {
         // Compute damage to propagate to parent
         let mut damage_for_parent = damage; // & RestyleDamage::RELAYOUT;
 
-        if reorder {
-            damage.insert(CONSTRUCT_BOX);
-            damage_for_parent.insert(CONSTRUCT_DESCENDENT);
+        if reorder || legend_needs_reconstruct {
+            damage.insert(CONSTRUCT_BOX | RestyleDamage::RELAYOUT);
+            damage_for_parent.insert(CONSTRUCT_DESCENDENT | RestyleDamage::RELAYOUT);
         }
 
         // An inline `<svg>` is rendered from a snapshot of its subtree (with
@@ -133,7 +142,7 @@ impl BaseDocument {
 
         // Reconstruction replaces the anonymous boxes with freshly styled ones.
         if !own_damage.is_empty() && !damage.intersects(CONSTRUCT_BOX | CONSTRUCT_FC) {
-            let anonymous_damage = self.refresh_anonymous_block_styles(node_id);
+            let anonymous_damage = self.refresh_anonymous_block_styles(node_id, own_damage);
             damage |= anonymous_damage;
             damage_for_parent |= anonymous_damage;
         }
@@ -198,24 +207,34 @@ impl BaseDocument {
     }
 
     /// Refresh owned anonymous boxes without revisiting their DOM children.
-    fn refresh_anonymous_block_styles(&mut self, node_id: NodeId) -> RestyleDamage {
+    fn refresh_anonymous_block_styles(
+        &mut self,
+        node_id: NodeId,
+        parent_damage: RestyleDamage,
+    ) -> RestyleDamage {
         // Skip owners with no anonymous boxes to refresh.
         if self.nodes[node_id].anonymous_blocks.is_empty() {
             return RestyleDamage::empty();
         }
 
         // Cascade once from the owner, sharing the result across its anonymous boxes.
-        let style = {
+        let (style, parent_fieldset_content_inside) = {
             let Some(parent_style) = self.nodes[node_id].primary_styles() else {
                 return RestyleDamage::empty();
             };
+            let parent_fieldset_content_inside =
+                self.nodes[node_id].is_html_fieldset().then(|| {
+                    stylo_taffy::convert::fieldset_content_display(parent_style.clone_display())
+                        .inside()
+                });
             let read_guard = self.guard.read();
             let guards = StylesheetGuards::same(&read_guard);
-            self.stylist.style_for_anonymous::<BlitzNode>(
+            let style = self.stylist.style_for_anonymous::<BlitzNode>(
                 &guards,
                 &PseudoElement::ServoAnonymousBox,
                 &parent_style,
-            )
+            );
+            (style, parent_fieldset_content_inside)
         };
 
         // Take the ownership list so we can mutate nodes without copying it.
@@ -227,6 +246,8 @@ impl BaseDocument {
                 let Some(node) = self.nodes.get_mut(anonymous_id) else {
                     continue;
                 };
+                let is_fieldset_content = node.flags.is_fieldset_content();
+                let constructed_inside = node.display_constructed_as().inside();
                 let Some(mut data) = node.try_stylo_element_data_mut().and_then(|s| s.get_mut())
                 else {
                     continue;
@@ -242,12 +263,50 @@ impl BaseDocument {
                     data.styles.primary = Some(style.clone());
                     data.set_restyled();
                 }
-                (data.damage | diff.damage, changed)
+                let mut damage = data.damage | diff.damage;
+
+                // An anonymous fieldset-content box forwards non-inherited container
+                // properties (`padding`, `overflow`, `gap`, flex/grid, inner `display`)
+                // from its parent `<fieldset>`, so parent style damage must propagate
+                // even when `ServoAnonymousBox`'s own inherited styles are unchanged.
+                if is_fieldset_content {
+                    if parent_damage.intersects(
+                        RestyleDamage::RELAYOUT
+                            | ONLY_RELAYOUT
+                            | RestyleDamage::REPAINT
+                            | RestyleDamage::REBUILD_STACKING_CONTEXT,
+                    ) {
+                        damage.insert(
+                            parent_damage
+                                & (RestyleDamage::RELAYOUT
+                                    | ONLY_RELAYOUT
+                                    | RestyleDamage::REPAINT
+                                    | RestyleDamage::REBUILD_STACKING_CONTEXT),
+                        );
+                        if parent_damage.intersects(RestyleDamage::RELAYOUT | ONLY_RELAYOUT) {
+                            damage.insert(
+                                RestyleDamage::RELAYOUT | ONLY_RELAYOUT | RestyleDamage::REPAINT,
+                            );
+                        }
+                    }
+                    if let Some(new_inside) = parent_fieldset_content_inside
+                        && new_inside != constructed_inside
+                    {
+                        damage.insert(
+                            CONSTRUCT_BOX
+                                | RestyleDamage::RELAYOUT
+                                | ONLY_RELAYOUT
+                                | RestyleDamage::REPAINT,
+                        );
+                    }
+                }
+
+                (damage, changed)
             };
 
             // Refresh nested owned boxes unless reconstruction will replace them.
             if changed && !damage.intersects(CONSTRUCT_BOX | CONSTRUCT_FC) {
-                damage |= self.refresh_anonymous_block_styles(anonymous_id);
+                damage |= self.refresh_anonymous_block_styles(anonymous_id, damage);
             }
 
             // Reconstruction also requires relayout; propagate all damage to the owner.

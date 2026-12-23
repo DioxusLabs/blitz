@@ -846,28 +846,29 @@ impl taffy::LayoutBlockContainer for LayoutPassState<'_> {
 
 impl MulticolContainerStyle for TaffyStyloStyle<ComputedStyleRef<'_>> {
     fn column_count(&self) -> Option<u16> {
-        match self.style.get_column().column_count {
+        match self.container_style().get_column().column_count {
             ColumnCount::Integer(count) => Some(count.0.clamp(1, u16::MAX as i32) as u16),
             ColumnCount::Auto => None,
         }
     }
 
     fn column_width(&self) -> Option<f32> {
-        match self.style.get_column().column_width {
+        match self.container_style().get_column().column_width {
             StyloLengthPercentageOrAuto::LengthPercentage(width) => Some(width.0.px()),
             StyloLengthPercentageOrAuto::Auto => None,
         }
     }
 
     fn column_gap(&self) -> taffy::LengthPercentage {
-        match &self.style.get_position().column_gap {
+        let cs = self.container_style();
+        match &cs.get_position().column_gap {
             LengthPercentageOrNormal::LengthPercentage(gap) => {
                 stylo_taffy::convert::length_percentage(&gap.0)
             }
             // The used value of `column-gap: normal` is `1em` in multi-column layout
-            LengthPercentageOrNormal::Normal => taffy::LengthPercentage::length(
-                self.style.get_font().font_size.computed_size().px(),
-            ),
+            LengthPercentageOrNormal::Normal => {
+                taffy::LengthPercentage::length(cs.get_font().font_size.computed_size().px())
+            }
         }
     }
 }
@@ -893,9 +894,16 @@ impl LayoutPassState<'_> {
     /// single column keeps the spanner at its full width.
     fn is_multicol_container(&self, node_id: NodeId) -> bool {
         let node = self.node_from_id(node_id);
-        let is_multicol = node
-            .primary_styles()
-            .is_some_and(|styles| styles.get_column().is_multicol());
+        if node.is_html_fieldset() {
+            return false;
+        }
+        let is_multicol = if node.flags.is_fieldset_content() {
+            node.fieldset_parent_styles()
+                .is_some_and(|styles| styles.get_column().is_multicol())
+        } else {
+            node.primary_styles()
+                .is_some_and(|styles| styles.get_column().is_multicol())
+        };
         is_multicol
             && !node.layout_children.borrow().iter().flatten().any(|id| {
                 self.nodes[*id]

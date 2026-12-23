@@ -10,7 +10,7 @@ use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
-use markup5ever::{LocalName, local_name};
+use markup5ever::{LocalName, local_name, ns};
 use parley::{BreakReason, Cluster, ClusterSide};
 use selectors::matching::ElementSelectorFlags;
 use std::cell::{Cell, RefCell};
@@ -62,6 +62,8 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
+        /// Whether the node is the anonymous fieldset-content box created for a `<fieldset>`
+        const IS_FIELDSET_CONTENT = 0b00010000;
     }
 }
 
@@ -79,6 +81,11 @@ impl NodeFlags {
     #[inline(always)]
     pub fn is_in_document(&self) -> bool {
         self.contains(Self::IS_IN_DOCUMENT)
+    }
+
+    #[inline(always)]
+    pub fn is_fieldset_content(&self) -> bool {
+        self.contains(Self::IS_FIELDSET_CONTENT)
     }
 
     #[inline(always)]
@@ -528,8 +535,47 @@ impl Node {
         }
     }
 
-    /// The computed display, adjusted for button inputs, if the node has styles.
+    /// Whether this node is an HTML `<fieldset>` element.
+    #[inline]
+    pub fn is_html_fieldset(&self) -> bool {
+        matches!(
+            &self.data,
+            NodeData::Element(el) if el.name.ns == ns!(html) && el.name.local == local_name!("fieldset")
+        )
+    }
+
+    /// Whether this node is an HTML `<legend>` element.
+    #[inline]
+    pub fn is_html_legend(&self) -> bool {
+        matches!(
+            &self.data,
+            NodeData::Element(el) if el.name.ns == ns!(html) && el.name.local == local_name!("legend")
+        )
+    }
+
+    /// For an anonymous fieldset-content box (`NodeFlags::IS_FIELDSET_CONTENT`), returns
+    /// its owning `<fieldset>` parent's computed styles.
+    pub fn fieldset_parent_styles(&self) -> Option<ComputedStyleRef<'_>> {
+        if !self.flags.is_fieldset_content() {
+            return None;
+        }
+        let parent_id = self.parent?;
+        self.tree()
+            .get(parent_id)?
+            .try_stylo_element_data()?
+            .computed_styles()
+    }
+
+    /// The computed display, adjusted for button inputs and anonymous fieldset-content boxes,
+    /// if the node has styles.
     pub fn display_style(&self) -> Option<StyloDisplay> {
+        if self.flags.is_fieldset_content() {
+            if let Some(parent_styles) = self.fieldset_parent_styles() {
+                return Some(stylo_taffy::convert::fieldset_content_display(
+                    parent_styles.clone_display(),
+                ));
+            }
+        }
         let display = self.primary_styles().as_ref()?.clone_display();
         Some(
             if self.element_data().is_some_and(|el| el.is_button_input()) {
@@ -1256,6 +1302,13 @@ impl Node {
             .expect("layout_style() called on a node without computed styles");
 
         let mut flags = stylo_taffy::StyleFlags::empty();
+        let mut fieldset_style = None;
+        if self.flags.is_fieldset_content() {
+            flags |= stylo_taffy::StyleFlags::IS_FIELDSET_CONTENT;
+            fieldset_style = self.fieldset_parent_styles();
+        } else if self.is_html_fieldset() {
+            flags |= stylo_taffy::StyleFlags::IS_FIELDSET;
+        }
         if let Some(el) = self.data.downcast_element() {
             if crate::layout::replaced::is_replaced_element(&el.name.local) {
                 flags |= stylo_taffy::StyleFlags::IS_REPLACED;
@@ -1272,15 +1325,15 @@ impl Node {
         }
 
         #[cfg(feature = "writing-mode")]
-        {
+        let mut taffy_style = {
             // Own-layout_wm by default: the node's own algorithm reads its style in its own axes
             let layout_wm = styles.writing_mode;
             stylo_taffy::TaffyStyloStyle::new_in(styles, flags, layout_wm)
-        }
+        };
         #[cfg(not(feature = "writing-mode"))]
-        {
-            stylo_taffy::TaffyStyloStyle::new(styles, flags)
-        }
+        let mut taffy_style = stylo_taffy::TaffyStyloStyle::new(styles, flags);
+        taffy_style.fieldset_style = fieldset_style;
+        taffy_style
     }
 
     /// The node's style for Taffy, expressed in the axes of the writing mode `layout_wm` (the writing
@@ -1307,6 +1360,18 @@ impl Node {
     /// children's `align-self` in its inline axis.
     #[cfg(feature = "writing-mode")]
     pub(crate) fn is_column_flex_container(&self) -> bool {
+        if self.is_html_fieldset() {
+            return false;
+        }
+        if self.flags.is_fieldset_content() {
+            return self.fieldset_parent_styles().is_some_and(|s| {
+                s.clone_display().inside() == DisplayInside::Flex
+                    && matches!(
+                        s.get_position().flex_direction,
+                        FlexDirection::Column | FlexDirection::ColumnReverse
+                    )
+            });
+        }
         self.primary_styles().is_some_and(|s| {
             s.clone_display().inside() == DisplayInside::Flex
                 && !self.element_data().is_some_and(|el| el.is_button_input())
@@ -1328,10 +1393,24 @@ impl Node {
     /// The node's `display` as a [`taffy::Display`]. Returns [`taffy::Display::Block`]
     /// for nodes without computed styles (e.g. text nodes).
     pub fn taffy_display(&self) -> taffy::Display {
+        if self.flags.is_fieldset_content() {
+            return self
+                .fieldset_parent_styles()
+                .map(|style| {
+                    stylo_taffy::convert::display(stylo_taffy::convert::fieldset_content_display(
+                        style.clone_display(),
+                    ))
+                })
+                .unwrap_or(taffy::Display::FlowRoot);
+        }
         self.primary_styles()
             .map(|style| {
                 let display = style.clone_display();
-                if self.element_data().is_some_and(|el| el.is_button_input())
+                if self.is_html_fieldset() {
+                    stylo_taffy::convert::display(stylo_taffy::convert::fieldset_outer_display(
+                        display,
+                    ))
+                } else if self.element_data().is_some_and(|el| el.is_button_input())
                     && !matches!(
                         display.inside(),
                         DisplayInside::None | DisplayInside::Contents
