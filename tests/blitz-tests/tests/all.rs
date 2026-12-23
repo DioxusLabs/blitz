@@ -41,6 +41,7 @@ mod focus_redraw;
 mod focus_within;
 mod focusability_updates;
 mod font_element_attributes;
+mod font_face_src_fallback;
 mod font_family_fallback;
 mod form_change_event;
 mod fragment_navigation;
