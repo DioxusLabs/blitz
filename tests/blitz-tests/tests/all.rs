@@ -44,6 +44,7 @@ mod font_element_attributes;
 mod font_family_fallback;
 mod form_change_event;
 mod fragment_navigation;
+mod gradient_color_stop_fixup;
 mod harness_smoke;
 mod hidden_checkbox_input;
 mod hit_inline_embedded_box;
