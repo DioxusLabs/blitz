@@ -45,9 +45,20 @@ pub(crate) fn svg_presentation_hint(
     if !is_presentation_attribute(tag, name) {
         return;
     }
+    // `gradientTransform` is the presentation attribute for `transform` on
+    // gradients. <https://svgwg.org/svg2-draft/pservers.html#LinearGradientElementGradientTransformAttribute>
+    let name = match name {
+        "gradientTransform" if matches!(tag, "linearGradient" | "radialGradient") => "transform",
+        _ => name,
+    };
     let translated;
     let value = match name {
         "transform" => {
+            // An empty list is an invalid value, not `none`, so it does not
+            // count as specified (a gradient then inherits its template's).
+            if value.trim().is_empty() {
+                return;
+            }
             let Some(css) = svg_transform_to_css(value) else {
                 return;
             };
@@ -85,14 +96,14 @@ fn is_presentation_attribute(tag: &str, name: &str) -> bool {
         // name a CSS property (`padding`, `background`, `rotate` on <text>,
         // `scale` on <feDisplacementMap>) stays a plain attribute.
         "alignment-baseline" | "baseline-shift" | "clip-path" | "color" | "cursor"
-        | "direction" | "display" | "fill-opacity" | "fill-rule" | "filter" | "font-family"
-        | "font-size" | "font-size-adjust" | "font-stretch" | "font-style" | "font-variant"
-        | "font-weight" | "image-rendering" | "letter-spacing" | "mask" | "mask-type"
-        | "opacity" | "overflow" | "pointer-events" | "stroke" | "stroke-dasharray"
-        | "stroke-dashoffset" | "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit"
-        | "stroke-opacity" | "stroke-width" | "text-decoration" | "text-overflow"
-        | "text-rendering" | "transform-origin" | "unicode-bidi" | "visibility" | "white-space"
-        | "word-spacing" | "writing-mode" => true,
+        | "direction" | "display" | "dominant-baseline" | "fill-opacity" | "fill-rule"
+        | "filter" | "font-family" | "font-size" | "font-size-adjust" | "font-stretch"
+        | "font-style" | "font-variant" | "font-weight" | "image-rendering" | "letter-spacing"
+        | "mask" | "mask-type" | "opacity" | "overflow" | "pointer-events" | "stroke"
+        | "stroke-dasharray" | "stroke-dashoffset" | "stroke-linecap" | "stroke-linejoin"
+        | "stroke-miterlimit" | "stroke-opacity" | "stroke-width" | "text-decoration"
+        | "text-overflow" | "text-rendering" | "transform-origin" | "unicode-bidi"
+        | "visibility" | "white-space" | "word-spacing" | "writing-mode" => true,
         // Servo's Stylo parses these only while `layout.css.svg-properties.enabled`
         // is set; with it off `PropertyId::parse` rejects them and nothing is pushed.
         "clip-rule"
@@ -124,6 +135,7 @@ fn is_presentation_attribute(tag: &str, name: &str) -> bool {
             matches!(tag, "rect" | "image" | "foreignObject" | "svg")
         }
         "d" => tag == "path",
+        "gradientTransform" => matches!(tag, "linearGradient" | "radialGradient"),
         _ => false,
     }
 }
