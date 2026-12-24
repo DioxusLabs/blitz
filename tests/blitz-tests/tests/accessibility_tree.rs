@@ -11,7 +11,7 @@ use test_that::prelude::*;
 fn includes_the_root_of_the_tree_as_a_node_with_window_role() -> TestResult<()> {
     let mut document =
         HtmlDocument::from_html("<html><div></div></html>", default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -31,7 +31,7 @@ fn includes_the_root_of_the_tree_as_a_node_with_window_role() -> TestResult<()> 
 fn attaches_the_content_of_the_document_to_the_root_of_the_tree() -> TestResult<()> {
     let mut document =
         HtmlDocument::from_html("<html><div></div></html>", default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
