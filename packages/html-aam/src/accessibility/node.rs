@@ -1,19 +1,13 @@
 use crate::{
-    ElementData, Node, NodeData,
+    DisplayInside, DisplayOutside,
     accessibility::{FlatText, normalize},
-    layout::replaced::is_inline_box_element,
+    dom::{DomElement, DomNode, NodeKind},
 };
 use accesskit::Role;
-use blitz_traits::NodeId;
 use markup5ever::{LocalName, local_name};
 use std::borrow::Cow;
-use style::{
-    properties::longhands::visibility,
-    values::specified::box_::{DisplayInside, DisplayOutside},
-};
-use stylo_taffy::CopyStyleGetters as _;
 
-impl Node {
+pub(crate) trait NodeExt: DomNode {
     /// Builds an [accesskit::Node] with data from this instance alone.
     ///
     /// For an element, this sets the role, the HTML tag, the level, the placeholder, and the flags
@@ -28,12 +22,12 @@ impl Node {
     /// - label, `labelled_by`, and the value of nodes with the role [Role::Label]
     /// - description and `described_by`
     /// - children
-    pub(super) fn build_accesskit_node(&self) -> accesskit::Node {
+    fn build_accesskit_node(self) -> accesskit::Node {
         let mut accesskit_node = accesskit::Node::default();
-        if self.parent.is_none() {
+        if self.parent().is_none() {
             accesskit_node.set_role(Role::Window)
         } else if let Some(element_data) = self.element_data() {
-            accesskit_node.set_html_tag(element_data.name.local.as_str());
+            accesskit_node.set_html_tag(element_data.name().local.as_str());
 
             let role = element_role(element_data);
             accesskit_node.set_role(role);
@@ -46,7 +40,7 @@ impl Node {
             {
                 accesskit_node.set_level(aria_level);
             } else if let Some(default_level) =
-                default_level_for_tag(element_data.name.local.as_str())
+                default_level_for_tag(element_data.name().local.as_str())
             {
                 accesskit_node.set_level(default_level);
             } else if let Some(default_level) = default_level_for_role(role) {
@@ -96,7 +90,7 @@ impl Node {
     }
 
     // <https://html.spec.whatwg.org/multipage/input.html#the-placeholder-attribute>
-    fn supports_placeholder(&self, element_data: &ElementData) -> bool {
+    fn supports_placeholder(self, element_data: &Self::Element) -> bool {
         if self.is_element_named(local_name!("textarea")) {
             return true;
         }
@@ -127,7 +121,7 @@ impl Node {
     }
 
     // <https://www.w3.org/TR/wai-aria-1.2/#aria-placeholder>
-    fn supports_aria_placeholder(&self, role: Role) -> bool {
+    fn supports_aria_placeholder(self, role: Role) -> bool {
         matches!(
             role,
             Role::TextInput
@@ -146,8 +140,8 @@ impl Node {
     ///
     /// <https://www.w3.org/TR/accname-1.2/#step2I>
     /// <https://www.w3.org/TR/html-aam-1.0/#accessible-name-and-description-computation>
-    pub(super) fn resolve_accesskit_node_tooltip_and_label_from_placeholder(
-        &self,
+    fn resolve_accesskit_node_tooltip_and_label_from_placeholder(
+        self,
         accesskit_node: &mut accesskit::Node,
     ) {
         if accesskit_node.label().is_some() {
@@ -183,7 +177,7 @@ impl Node {
     /// The role of `accesskit_node` must already be set. Call [Node::build_accesskit_node] first.
     ///
     /// <https://www.w3.org/TR/accname-1.2/#computation-steps>
-    pub(super) fn set_accesskit_node_label(&self, accesskit_node: &mut accesskit::Node) {
+    fn set_accesskit_node_label(self, accesskit_node: &mut accesskit::Node) {
         let Some(element_data) = self.element_data() else {
             return;
         };
@@ -210,7 +204,7 @@ impl Node {
     /// description when it did not provide the name. See [Node::set_accesskit_node_label].
     ///
     /// <https://www.w3.org/TR/accname-1.2/#mapping_additional_nd_description>
-    pub(super) fn set_accesskit_node_description(&self, accesskit_node: &mut accesskit::Node) {
+    fn set_accesskit_node_description(self, accesskit_node: &mut accesskit::Node) {
         let Some(element_data) = self.element_data() else {
             return;
         };
@@ -242,8 +236,8 @@ impl Node {
     /// exposed in the accessibility tree because the user agent stylesheet hides them.
     ///
     /// <https://www.w3.org/TR/html-aam-1.0/#accessible-name-and-description-computation>
-    fn host_language_label<'a>(&'a self, element_data: &'a ElementData) -> Option<Cow<'a, str>> {
-        match &*element_data.name.local {
+    fn host_language_label(self, element_data: &Self::Element) -> Option<Cow<'_, str>> {
+        match &*element_data.name().local {
             "img" => match element_data.attr(local_name!("alt")) {
                 // An explicit `alt` attribute, even an empty one, rules out the other sources.
                 Some(alt) => is_non_blank(Some(alt)).map(Cow::Borrowed),
@@ -288,59 +282,61 @@ impl Node {
     /// `figcaption` child of the closest `figure` ancestor, provided that this element and the
     /// `figcaption` are the only content of the `figure`. Any other element counts as content,
     /// even an empty one.
-    fn figcaption_text(&self) -> Option<String> {
+    fn figcaption_text(self) -> Option<String> {
         let mut path_to_figure = Vec::new();
-        let mut current = self.parent;
+        let mut current = self.parent();
         let figure = loop {
             let ancestor = self.with(current?);
             if ancestor.is_element_named(local_name!("figure")) {
                 break ancestor;
             }
-            path_to_figure.push(ancestor.id);
-            current = ancestor.parent;
+            path_to_figure.push(ancestor.id());
+            current = ancestor.parent();
         };
         let figcaption = figure.first_child_named(local_name!("figcaption"))?;
-        if figure.has_content_other_than(self.id, figcaption.id, &path_to_figure) {
+        if figure.has_content_other_than(self.id(), figcaption.id(), &path_to_figure) {
             return None;
         }
         figcaption.subtree_text()
     }
 
     /// The first child of this node which is an element with the given name.
-    fn first_child_named(&self, name: LocalName) -> Option<&Node> {
-        self.children
+    fn first_child_named(self, name: LocalName) -> Option<Self> {
+        self.children()
             .iter()
             .map(|&child_id| self.with(child_id))
             .find(|child| child.is_element_named(name.clone()))
     }
 
     /// Whether this is the first `summary` child of a `details` element.
-    fn is_first_summary_of_details(&self) -> bool {
-        self.parent
+    fn is_first_summary_of_details(self) -> bool {
+        self.parent()
             .map(|parent_id| self.with(parent_id))
             .filter(|parent| parent.is_element_named(local_name!("details")))
             .and_then(|details| details.first_child_named(local_name!("summary")))
-            .is_some_and(|summary| summary.id == self.id)
+            .is_some_and(|summary| summary.id() == self.id())
     }
 
     /// Whether the subtree of this node has non-whitespace text or elements besides `exempt` and
     /// `exempt_caption`. Elements in `ancestors_of_exempt` are searched rather than counted.
     fn has_content_other_than(
-        &self,
-        exempt: NodeId,
-        exempt_caption: NodeId,
-        ancestors_of_exempt: &[NodeId],
+        self,
+        exempt: Self::Id,
+        exempt_caption: Self::Id,
+        ancestors_of_exempt: &[Self::Id],
     ) -> bool {
-        self.children.iter().any(|&child_id| {
+        self.children().iter().any(|&child_id| {
             let child = self.with(child_id);
             if child_id == exempt || child_id == exempt_caption {
                 false
             } else if ancestors_of_exempt.contains(&child_id) {
                 child.has_content_other_than(exempt, exempt_caption, ancestors_of_exempt)
             } else {
-                match &child.data {
-                    NodeData::Text(data) => !data.content.trim_ascii().is_empty(),
-                    NodeData::Element(..) => true,
+                match child.kind() {
+                    NodeKind::Text => child
+                        .text()
+                        .is_some_and(|text| !text.trim_ascii().is_empty()),
+                    NodeKind::Element => true,
                     _ => false,
                 }
             }
@@ -349,13 +345,13 @@ impl Node {
 
     /// Whether this node or any of its ancestors is hidden for naming; see
     /// [Node::is_hidden_for_naming].
-    pub(super) fn is_in_hidden_subtree(&self) -> bool {
+    fn is_in_hidden_subtree(self) -> bool {
         let mut node = self;
         loop {
             if node.is_hidden_for_naming() {
                 return true;
             }
-            match node.parent {
+            match node.parent() {
                 Some(parent_id) => node = self.with(parent_id),
                 None => return false,
             }
@@ -367,7 +363,7 @@ impl Node {
     /// considered, not its ancestors.
     ///
     /// <https://www.w3.org/TR/accname-1.2/#comp_hidden_not_referenced>
-    fn is_hidden_for_naming(&self) -> bool {
+    fn is_hidden_for_naming(self) -> bool {
         self.is_hidden_from_accessibility_tree()
             || self.attr(local_name!("aria-hidden")) == Some("true")
     }
@@ -380,18 +376,8 @@ impl Node {
     /// [Node::is_hidden_for_naming].
     ///
     /// <https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion>
-    pub(super) fn is_hidden_from_accessibility_tree(&self) -> bool {
-        self.try_stylo_element_data()
-            .as_ref()
-            .and_then(|s| s.get())
-            .and_then(|s| {
-                let style = s.styles.get_primary()?;
-                Some(
-                    style.get_box().get_display().is_none()
-                        || style.clone_visibility() != visibility::computed_value::T::Visible,
-                )
-            })
-            .unwrap_or(false)
+    fn is_hidden_from_accessibility_tree(self) -> bool {
+        self.hidden()
     }
 
     /// Whether a `<label>` can be associated with this element.
@@ -401,18 +387,18 @@ impl Node {
     /// in the accessibility tree, so it needs no handling.
     ///
     /// <https://html.spec.whatwg.org/multipage/forms.html#category-label>
-    pub(super) fn is_labelable(&self) -> bool {
+    fn is_labelable(self) -> bool {
         self.element_data().is_some_and(|element_data| {
             matches!(
-                &*element_data.name.local,
+                &*element_data.name().local,
                 "button" | "input" | "meter" | "output" | "progress" | "select" | "textarea"
             )
         })
     }
 
     /// The first labelable element in the subtree of this node, in tree order.
-    pub(super) fn first_labelable_descendant(&self) -> Option<NodeId> {
-        self.children.iter().find_map(|&child_id| {
+    fn first_labelable_descendant(self) -> Option<Self::Id> {
+        self.children().iter().find_map(|&child_id| {
             let child = self.with(child_id);
             if child.is_labelable() {
                 Some(child_id)
@@ -422,7 +408,7 @@ impl Node {
         })
     }
 
-    fn text_alternative(&self, skip: Option<NodeId>) -> Option<String> {
+    fn text_alternative(self, skip: Option<Self::Id>) -> Option<String> {
         let mut out = FlatText::default();
         self.write_text_alternative(&mut out, skip);
         if out.text.is_empty() {
@@ -438,7 +424,7 @@ impl Node {
     /// whole subtree is included.
     ///
     /// <https://www.w3.org/TR/accname-1.2/#comp_hidden_not_referenced>
-    pub(super) fn write_text_alternative(&self, out: &mut FlatText, skip: Option<NodeId>) {
+    fn write_text_alternative(self, out: &mut FlatText, skip: Option<Self::Id>) {
         let context = TextContext {
             skip,
             include_hidden: self.is_in_hidden_subtree(),
@@ -453,69 +439,14 @@ impl Node {
     /// `context` says which node to leave out and whether hidden nodes count. Where the
     /// specification says nothing about it, words are separated by a space around block-level
     /// boxes, atomic inlines, and line breaks, but not around plain inline content.
-    fn write_flat_text_content(&self, out: &mut FlatText, context: TextContext) {
-        if context.skip == Some(self.id) {
-            return;
-        }
-        let element_data = match &self.data {
-            NodeData::Text(data) => {
-                out.push(&data.content);
-                return;
-            }
-            NodeData::Element(element_data) | NodeData::AnonymousBlock(element_data) => {
-                element_data
-            }
-            _ => return,
-        };
-        if !context.include_hidden && self.is_hidden_for_naming() {
-            return;
-        }
-        if self.write_embedded_control_text(element_data, out) {
-            return;
-        }
-        if let Some(aria_label) = is_non_blank(element_data.attr(local_name!("aria-label"))) {
-            out.push(aria_label);
-            return;
-        }
-        if self.is_element_named(local_name!("br")) {
-            out.break_word();
-            return;
-        }
-        if self.is_element_named(local_name!("img")) {
-            if let Some(alt) = is_non_blank(element_data.attr(local_name!("alt"))) {
-                out.push(alt);
-            }
-            return;
-        }
-
-        // Generated content is part of the content of the element: `::before` comes before the
-        // children and `::after` after them. The accname spec joins it to the content of the
-        // element without a space, and so do we, unless the pseudo-element is itself block-level
-        // or an atomic inline. Those are separated like any other child; the spec leaves this
-        // open (https://github.com/w3c/accname/issues/225).
-        let before = self.before();
-        let after = self.after();
-        for &child_id in before
-            .iter()
-            .chain(self.children.iter())
-            .chain(after.iter())
-        {
-            let child = self.with(child_id);
-            let separate_child_from_siblings = child.should_separate_from_siblings();
-            if separate_child_from_siblings {
-                out.break_word();
-            }
-            child.write_flat_text_content(out, context);
-            if separate_child_from_siblings {
-                out.break_word();
-            }
-        }
+    fn write_flat_text_content(self, out: &mut FlatText, context: TextContext<Self::Id>) {
+        write_flat_text_content_impl(self, out, context);
     }
 
     /// Whether the text of this node is separated by a space from the text around it. This is the
     /// case for visible block-level boxes, atomic inlines, and inline box elements. The
     /// specification leaves this open: <https://github.com/w3c/accname/issues/225>
-    fn should_separate_from_siblings(&self) -> bool {
+    fn should_separate_from_siblings(self) -> bool {
         (self.is_block_or_atomic_inline() || self.is_inline_box_element())
             && !self.is_hidden_for_naming()
     }
@@ -523,14 +454,14 @@ impl Node {
     /// Whether this node generates a block-level box, a table caption or internal table box, or
     /// an atomic inline such as `inline-block` or `inline-flex`. Plain inline boxes, and nodes
     /// with `display: none` or `display: contents`, do not.
-    fn is_block_or_atomic_inline(&self) -> bool {
+    fn is_block_or_atomic_inline(self) -> bool {
         self.display_style()
-            .is_some_and(|display| match display.outside() {
+            .is_some_and(|display| match display.outside {
                 DisplayOutside::Block
                 | DisplayOutside::TableCaption
                 | DisplayOutside::InternalTable => true,
                 DisplayOutside::Inline | DisplayOutside::InternalRuby => {
-                    display.inside() != DisplayInside::Flow
+                    display.inside != DisplayInside::Flow
                 }
                 DisplayOutside::None => false,
             })
@@ -538,9 +469,21 @@ impl Node {
 
     /// Whether this is an element which is laid out as an inline box: a replaced element such as
     /// `img`, an `input`, a `textarea`, or a `button`.
-    fn is_inline_box_element(&self) -> bool {
-        self.element_data()
-            .is_some_and(|element_data| is_inline_box_element(&element_data.name.local))
+    fn is_inline_box_element(self) -> bool {
+        self.element_data().is_some_and(|element_data| {
+            matches!(
+                &*element_data.name().local,
+                "img"
+                    | "svg"
+                    | "canvas"
+                    | "video"
+                    | "embed"
+                    | "iframe"
+                    | "input"
+                    | "textarea"
+                    | "button"
+            )
+        })
     }
 
     /// Writes the value of this element, if it is a control the user can adjust, in place of
@@ -549,7 +492,7 @@ impl Node {
     /// Password inputs are deliberately not included, so as not to expose their value.
     ///
     /// <https://www.w3.org/TR/accname-1.2/#comp_embedded_control>
-    fn write_embedded_control_text(&self, element_data: &ElementData, out: &mut FlatText) -> bool {
+    fn write_embedded_control_text(self, element_data: &Self::Element, out: &mut FlatText) -> bool {
         let role = element_role(element_data);
         match role {
             Role::TextInput
@@ -558,10 +501,10 @@ impl Node {
             | Role::SearchInput
             | Role::PhoneNumberInput => {
                 // Only native controls have a value distinct from their content.
-                let Some(text_input) = element_data.text_input_data() else {
+                let Some(text_input) = element_data.control_value() else {
                     return false;
                 };
-                out.push(&text_input.editor.text().to_string());
+                out.push(&text_input);
                 true
             }
             Role::Slider | Role::SpinButton | Role::NumberInput => {
@@ -585,7 +528,7 @@ impl Node {
                     .collect();
                 // A drop-down `select` always has a chosen option, which is the first one unless
                 // another is marked as selected.
-                let is_single_select = element_data.name.local == local_name!("select")
+                let is_single_select = element_data.name().local == local_name!("select")
                     && element_data.attr(local_name!("multiple")).is_none();
                 if chosen.is_empty() && is_single_select {
                     chosen.extend(options.first());
@@ -611,9 +554,9 @@ impl Node {
     }
 
     /// The `option` elements in the subtree of this node, in tree order.
-    fn option_descendants(&self) -> Vec<&Node> {
+    fn option_descendants(self) -> Vec<Self> {
         let mut options = Vec::new();
-        let mut pending: Vec<_> = self.children.iter().rev().copied().collect();
+        let mut pending: Vec<_> = self.children().iter().rev().copied().collect();
         while let Some(node_id) = pending.pop() {
             let node = self.with(node_id);
             if node
@@ -622,7 +565,7 @@ impl Node {
             {
                 options.push(node);
             } else {
-                pending.extend(node.children.iter().rev().copied());
+                pending.extend(node.children().iter().rev().copied());
             }
         }
         options
@@ -632,16 +575,16 @@ impl Node {
     ///
     /// Unlike [Node::write_text_alternative], hidden nodes are always left out, including this
     /// node itself.
-    fn subtree_text(&self) -> Option<String> {
+    fn subtree_text(self) -> Option<String> {
         let mut text = FlatText::default();
         self.write_flat_text_content(&mut text, TextContext::default());
         (!text.text.is_empty()).then_some(text.text)
     }
 
     /// Returns whether this instance has the given [LocalName] as HTML tag.
-    pub(super) fn is_element_named(&self, name: LocalName) -> bool {
+    fn is_element_named(self, name: LocalName) -> bool {
         self.element_data()
-            .is_some_and(|element_data| element_data.name.local == name)
+            .is_some_and(|element_data| element_data.name().local == name)
     }
 
     /// Whether the element's `role` attribute names `none` or `presentation` and none of the
@@ -649,7 +592,7 @@ impl Node {
     /// focusable or interactive, and it has no global ARIA state or property.
     ///
     /// <https://www.w3.org/TR/wai-aria-1.2/#conflict_resolution_presentation_none>
-    pub(super) fn is_explicitly_presentational(&self) -> bool {
+    fn is_explicitly_presentational(self) -> bool {
         let Some(element_data) = self.element_data() else {
             return false;
         };
@@ -664,34 +607,121 @@ impl Node {
     /// child.
     ///
     /// <https://www.w3.org/TR/wai-aria-1.2/#conflict_resolution_presentation_none>
-    pub(super) fn is_required_owned(&self, child: &Node) -> bool {
+    fn is_required_owned<C: DomNode<Id = Self::Id>>(self, child: C) -> bool {
         let (Some(parent_data), Some(child_data)) = (self.element_data(), child.element_data())
         else {
             return false;
         };
-        match &*parent_data.name.local {
+        match &*parent_data.name().local {
             "table" => matches!(
-                &*child_data.name.local,
+                &*child_data.name().local,
                 "caption" | "thead" | "tbody" | "tfoot" | "tr"
             ),
-            "thead" | "tbody" | "tfoot" => &*child_data.name.local == "tr",
-            "tr" => matches!(&*child_data.name.local, "td" | "th"),
-            "ul" | "ol" | "menu" => &*child_data.name.local == "li",
-            "select" => matches!(&*child_data.name.local, "option" | "optgroup"),
-            "dl" => matches!(&*child_data.name.local, "dt" | "dd"),
+            "thead" | "tbody" | "tfoot" => &*child_data.name().local == "tr",
+            "tr" => matches!(&*child_data.name().local, "td" | "th"),
+            "ul" | "ol" | "menu" => &*child_data.name().local == "li",
+            "select" => matches!(&*child_data.name().local, "option" | "optgroup"),
+            "dl" => matches!(&*child_data.name().local, "dt" | "dd"),
             _ => false,
         }
     }
 }
 
+fn write_flat_text_content_impl<N: DomNode>(
+    node: N,
+    out: &mut FlatText,
+    context: TextContext<N::Id>,
+) {
+    if context.skip == Some(node.id()) {
+        return;
+    }
+    let element_data = match node.kind() {
+        NodeKind::Text => {
+            if let Some(text) = node.text() {
+                out.push(text);
+            }
+            return;
+        }
+        NodeKind::Element | NodeKind::AnonymousBlock => {
+            let Some(element_data) = node.element_data() else {
+                return;
+            };
+            element_data
+        }
+        _ => return,
+    };
+    if !context.include_hidden && node.is_hidden_for_naming() {
+        return;
+    }
+    if node.write_embedded_control_text(element_data, out) {
+        return;
+    }
+    if let Some(aria_label) = is_non_blank(element_data.attr(local_name!("aria-label"))) {
+        out.push(aria_label);
+        return;
+    }
+    if node.is_element_named(local_name!("br")) {
+        out.break_word();
+        return;
+    }
+    if node.is_element_named(local_name!("img")) {
+        if let Some(alt) = is_non_blank(element_data.attr(local_name!("alt"))) {
+            out.push(alt);
+        }
+        return;
+    }
+
+    // Generated content is part of the content of the element: `::before` comes before the
+    // children and `::after` after them. The accname spec joins it to the content of the
+    // element without a space, and so do we, unless the pseudo-element is itself block-level
+    // or an atomic inline. Those are separated like any other child; the spec leaves this
+    // open (https://github.com/w3c/accname/issues/225).
+    //
+    // These are three separate steps rather than one chained iterator: holding both optional IDs
+    // at once makes LLVM vectorize their loads into more than a thousand instructions per element
+    // when compiling with a single codegen unit or with LTO.
+    if let Some(before) = node.before() {
+        write_child_text(node.with(before), out, context);
+    }
+    for &child_id in node.children() {
+        write_child_text(node.with(child_id), out, context);
+    }
+    if let Some(after) = node.after() {
+        write_child_text(node.with(after), out, context);
+    }
+}
+
+/// Writes the text of `child`, separated from its siblings by a space where necessary.
+fn write_child_text<N: DomNode>(child: N, out: &mut FlatText, context: TextContext<N::Id>) {
+    let separate_from_siblings = child.should_separate_from_siblings();
+    if separate_from_siblings {
+        out.break_word();
+    }
+    write_flat_text_content_impl(child, out, context);
+    if separate_from_siblings {
+        out.break_word();
+    }
+}
+
+impl<T: DomNode> NodeExt for T {}
+
 /// How the text alternative of a subtree is written.
-#[derive(Clone, Copy, Default)]
-struct TextContext {
+#[derive(Clone, Copy)]
+pub(crate) struct TextContext<I> {
     /// A node whose content is left out.
-    skip: Option<NodeId>,
+    skip: Option<I>,
     /// Whether hidden nodes are included. This is the case when the root of the computation is
     /// itself hidden or inside a hidden subtree, and for the chosen options of a `select`.
     include_hidden: bool,
+}
+
+impl<I> Default for TextContext<I> {
+    fn default() -> Self {
+        Self {
+            skip: None,
+            include_hidden: false,
+        }
+    }
 }
 
 /// The given text, if it contains something other than ASCII whitespace.
@@ -700,7 +730,7 @@ fn is_non_blank(text: Option<&str>) -> Option<&str> {
 }
 
 /// The role of an element: its `role` attribute if it has a valid one, or else its native role.
-fn element_role(element_data: &ElementData) -> Role {
+fn element_role<E: DomElement>(element_data: &E) -> Role {
     element_data
         .attr(local_name!("role"))
         .and_then(|r| r.split_ascii_whitespace().find_map(role_from_name))
@@ -777,7 +807,7 @@ fn role_from_name(name: &str) -> Option<Role> {
 
 /// The first token of the `role` attribute which names a role Blitz recognizes. The
 /// presentational role counts as recognized under either of its names.
-pub(super) fn explicit_role_token(element_data: &ElementData) -> Option<&str> {
+pub(super) fn explicit_role_token<E: DomElement>(element_data: &E) -> Option<&str> {
     element_data.attr(local_name!("role")).and_then(|role| {
         role.split_ascii_whitespace()
             .find(|token| role_token_is_presentational(token) || role_from_name(token).is_some())
@@ -793,7 +823,7 @@ pub(super) fn role_token_is_presentational(token: &str) -> bool {
 /// role from applying to it.
 ///
 /// <https://www.w3.org/TR/wai-aria-1.2/#global_states>
-fn has_global_aria_attribute(element_data: &ElementData) -> bool {
+fn has_global_aria_attribute<E: DomElement>(element_data: &E) -> bool {
     const GLOBAL_ARIA_ATTRIBUTES: [LocalName; 22] = [
         local_name!("aria-atomic"),
         local_name!("aria-busy"),
@@ -826,9 +856,9 @@ fn has_global_aria_attribute(element_data: &ElementData) -> bool {
 /// The native role of an element as given by HTML-AAM, or `None` if there is no mapping.
 ///
 /// <https://www.w3.org/TR/html-aam-1.0/>
-fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
+fn role_from_element_data<E: DomElement>(element_data: &E) -> Option<Role> {
     // <https://www.w3.org/TR/html-aam-1.0/>
-    match &*element_data.name.local {
+    match &*element_data.name().local {
         // Document structure
         "article" => Some(Role::Article),
         "aside" => Some(Role::Complementary),
@@ -961,8 +991,8 @@ fn default_level_for_role(role: Role) -> Option<usize> {
 ///
 /// HTML-AAM names the native `tr`, `td` and `th` elements from their `title` only, so they are
 /// exceptions unless a `role` attribute gives them a role.
-fn names_from_content(role: Role, element_data: &ElementData) -> bool {
-    let is_native_table_part = matches!(&*element_data.name.local, "tr" | "td" | "th")
+fn names_from_content<E: DomElement>(role: Role, element_data: &E) -> bool {
+    let is_native_table_part = matches!(&*element_data.name().local, "tr" | "td" | "th")
         && element_data
             .attr(local_name!("role"))
             .and_then(role_from_name)

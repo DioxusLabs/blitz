@@ -782,6 +782,7 @@ dependencies = [
  "cursor-icon",
  "debug_timer 0.1.3",
  "euclid",
+ "html-aam",
  "html-escape",
  "icu_properties",
  "image",
@@ -955,6 +956,7 @@ dependencies = [
  "dioxus-core",
  "dioxus-native-dom",
  "dioxus-vdom",
+ "html-aam",
  "keyboard-types",
  "markup5ever",
  "rstest",
@@ -3703,6 +3705,15 @@ name = "hexf-parse"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+
+[[package]]
+name = "html-aam"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "markup5ever",
+ "rustc-hash 2.1.4",
+]
 
 [[package]]
 name = "html-escape"

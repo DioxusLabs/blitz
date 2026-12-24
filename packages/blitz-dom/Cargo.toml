@@ -24,7 +24,7 @@ tracing = ["dep:tracing"]
 svg = ["dep:usvg", "dep:svgtypes", "dep:png", "dep:icu_properties"]
 # WOFF decoding (using the "wuff" crate which is pure Rust)
 woff = ["dep:wuff"]
-accessibility = ["accesskit"]
+accessibility = ["accesskit", "dep:html-aam"]
 system-fonts = ["parley/system"]
 # complex-scripts: enable dictionary-based line-breaking
 complex-scripts = ["parley/complex-scripts"]
@@ -65,6 +65,7 @@ smallvec = { workspace = true }
 thin-vec = { workspace = true }
 
 # DioxusLabs dependencies
+html-aam = { workspace = true, optional = true }
 taffy = { workspace = true }
 anyrender = { workspace = true, optional = true }
 

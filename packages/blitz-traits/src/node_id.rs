@@ -11,6 +11,13 @@
 #[derive(Copy, Clone, Default, Eq, PartialEq, Hash)]
 pub struct NodeId(u64);
 
+impl From<NodeId> for u64 {
+    #[inline(always)]
+    fn from(id: NodeId) -> Self {
+        id.as_u64()
+    }
+}
+
 impl NodeId {
     /// Convert this id to its raw `u64` representation (index + version).
     ///

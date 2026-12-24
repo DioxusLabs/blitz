@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "packages/html-aam",
     "packages/debug_timer",
     "packages/blitz-traits",
     "packages/blitz-dom",
@@ -80,6 +81,7 @@ smallvec = "1"
 thin-vec = "0.2"
 
 # DioxusLabs dependencies
+html-aam = { path = "./packages/html-aam" }
 dioxus-core = { version = "0.8.0-alpha.4" }
 dioxus-vdom = { version = "0.8.0-alpha.4" }
 dioxus-html = { version = "0.8.0-alpha.4" }
