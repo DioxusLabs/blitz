@@ -34,7 +34,7 @@ fn normalises_aria_description() -> TestResult<()> {
         r#"<html><div role="button" aria-description=" A  description "></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -121,7 +121,7 @@ fn has_no_description_when_there_is_no_source() -> TestResult<()> {
         r#"<html><button>Content</button></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -143,7 +143,7 @@ fn has_no_description_when_aria_describedby_targets_do_not_exist() -> TestResult
         r#"<html><div role="button" aria-describedby="nonexistent-element"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -168,7 +168,7 @@ fn has_no_description_when_aria_describedby_targets_have_no_text() -> TestResult
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -190,7 +190,7 @@ fn does_not_use_aria_label_as_description() -> TestResult<()> {
         r#"<html><div role="button" aria-label="A label"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -216,7 +216,7 @@ fn does_not_use_text_of_aria_describedby_target_as_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -243,7 +243,7 @@ fn computes_label_and_description_independently() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -269,7 +269,7 @@ fn uses_text_of_hidden_aria_describedby_target_without_referencing_it() -> TestR
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -292,7 +292,7 @@ fn uses_title_as_description_of_img_with_alt() -> TestResult<()> {
         r#"<html><img alt="Alt text" title="Title text"></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -318,7 +318,7 @@ fn uses_title_as_description_of_input_named_by_label_element() -> TestResult<()>
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -341,7 +341,7 @@ fn does_not_use_title_as_description_when_it_provides_the_name() -> TestResult<(
         r#"<html><button title="Tip text"></button></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -363,7 +363,7 @@ fn uses_title_as_description_of_element_whose_role_prohibits_naming() -> TestRes
         r#"<html><div title="Tip">text</div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -386,7 +386,7 @@ fn uses_title_as_description_of_img_with_empty_alt() -> TestResult<()> {
         r#"<html><img alt="" title="Title text"></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -409,7 +409,7 @@ fn does_not_use_title_as_description_of_img_without_alt() -> TestResult<()> {
         r#"<html><img title="Title text"></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -431,7 +431,7 @@ fn uses_title_as_description_when_aria_descrpition_is_blank() -> TestResult<()> 
         r#"<html><div aria-description="  " title="Title text"></div></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -453,7 +453,7 @@ fn ignores_blank_title_as_description() -> TestResult<()> {
         r#"<html><button title="   ">Save</button></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -807,7 +807,7 @@ fn button_has_description(
     #[case] expected_description: &str,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
