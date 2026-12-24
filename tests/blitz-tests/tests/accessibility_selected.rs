@@ -103,7 +103,7 @@ fn make_document(body: &str) -> HtmlDocument {
         &format!("<html><body>{body}</body></html>"),
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
     document
 }
 
