@@ -275,7 +275,7 @@ fn uses_img_alt_text_as_accessible_name() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -300,7 +300,7 @@ fn populates_labelled_by_from_label_element() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -326,7 +326,7 @@ fn populates_labelled_by_when_label_element_precedes_target() -> TestResult<()> 
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -354,7 +354,7 @@ fn includes_all_label_elements_referencing_the_same_target_in_document_order() -
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -384,7 +384,7 @@ fn labels_each_target_with_its_own_label_element() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -418,7 +418,7 @@ fn label_element_takes_precedence_over_content_of_target() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -446,7 +446,7 @@ fn aria_labelledby_takes_precedence_over_label_element() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -473,7 +473,7 @@ fn aria_label_takes_precedence_over_label_element() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -499,7 +499,7 @@ fn ignores_label_element_whose_for_does_not_match_any_element() -> TestResult<()
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -525,7 +525,7 @@ fn ignores_label_element_without_for_attribute() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -551,7 +551,7 @@ fn ignores_label_element_which_is_hidden() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -577,7 +577,7 @@ fn ignores_label_element_whose_target_is_hidden() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -610,7 +610,7 @@ fn associates_label_element_with_first_element_having_the_referenced_id() -> Tes
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -644,7 +644,7 @@ fn blank_aria_label_does_not_take_precedence_over_label_element() -> TestResult<
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -668,7 +668,7 @@ fn aria_label_takes_precedence_over_img_alt() -> TestResult<()> {
         r#"<html><img alt="Alt text" aria-label="Aria label"></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -693,7 +693,7 @@ fn aria_labelledby_takes_precedence_over_img_alt() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -714,7 +714,7 @@ fn aria_labelledby_takes_precedence_over_img_alt() -> TestResult<()> {
 #[test]
 fn img_without_alt_has_no_label() -> TestResult<()> {
     let mut document = HtmlDocument::from_html(r#"<html><img></html>"#, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -744,7 +744,7 @@ fn populates_label_of_text_input_textarea_and_select_from_label_element() -> Tes
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -788,7 +788,7 @@ fn ignores_invalid_idrefs_among_valid_aria_labelledby_idrefs() -> TestResult<()>
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -815,7 +815,7 @@ fn ignores_blank_aria_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -846,7 +846,7 @@ fn falls_back_to_img_alt_when_aria_label_is_blank() -> TestResult<()> {
         r#"<html><img alt="Alt text" aria-label="  "></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -868,7 +868,7 @@ fn ignores_empty_and_blank_img_alt() -> TestResult<()> {
         r#"<html><img alt=""><img alt="   "></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -889,7 +889,7 @@ fn uses_figcaption_as_label_of_img_without_alt() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -916,7 +916,7 @@ fn uses_figcaption_as_label_of_img_nested_in_figure_content() -> TestResult<()> 
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -943,7 +943,7 @@ fn img_alt_takes_precedence_over_figcaption() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -970,7 +970,7 @@ fn does_not_use_figcaption_for_img_with_empty_alt() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -997,7 +997,7 @@ fn does_not_use_figcaption_for_img_with_title() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1030,7 +1030,7 @@ fn does_not_use_figcaption_for_img_in_figure_with_other_content() -> TestResult<
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1049,7 +1049,7 @@ fn does_not_use_figcaption_for_img_outside_figure_with_figcaption() -> TestResul
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1076,7 +1076,7 @@ fn ignores_label_element_whose_target_is_not_labelable() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1114,7 +1114,7 @@ fn ignores_label_element_when_first_element_with_the_referenced_id_is_not_labela
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1146,7 +1146,7 @@ fn populates_label_of_meter_output_progress_and_checkbox_from_label_element() ->
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1191,7 +1191,7 @@ fn populates_label_from_label_element_wrapping_the_target() -> TestResult<()> {
         r#"<html><label>Name <input></label></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1218,7 +1218,7 @@ fn excludes_wrapped_target_content_from_label_text() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1255,7 +1255,7 @@ fn wrapping_label_element_labels_only_its_first_labelable_descendant() -> TestRe
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1290,7 +1290,7 @@ fn for_attribute_takes_precedence_over_wrapped_target() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1326,7 +1326,7 @@ fn does_not_label_wrapped_target_when_for_attribute_references_non_labelable_ele
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1352,7 +1352,7 @@ fn combines_wrapping_and_for_label_elements_in_document_order() -> TestResult<()
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1377,7 +1377,7 @@ fn aria_label_of_wrapped_target_takes_precedence_over_wrapping_label_element() -
         r#"<html><label>Label <input aria-label="Aria label"></label></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1404,7 +1404,7 @@ fn uses_alt_of_image_input_as_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1426,7 +1426,7 @@ fn uses_value_of_button_inputs_as_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1453,7 +1453,7 @@ fn label_element_and_aria_label_take_precedence_over_input_value_and_alt() -> Te
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1476,7 +1476,7 @@ fn uses_first_legend_child_as_label_of_fieldset() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1498,7 +1498,7 @@ fn uses_first_caption_child_as_label_of_table() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1521,7 +1521,7 @@ fn uses_subtree_of_first_summary_child_of_details_as_label() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1540,7 +1540,7 @@ fn provides_text_of_label_element_as_value() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1562,7 +1562,7 @@ fn excludes_wrapped_control_from_value_of_label_element() -> TestResult<()> {
         r#"<html><label>Notes <textarea>Draft</textarea> here</label></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1584,7 +1584,7 @@ fn provides_text_of_legend_element_as_value() -> TestResult<()> {
         r#"<html><fieldset><legend>Group <b>name</b></legend></fieldset></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1606,7 +1606,7 @@ fn omits_value_of_label_element_without_text() -> TestResult<()> {
         r#"<html><label for="arbitrary-button"></label><button id="arbitrary-button"></button></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1636,7 +1636,7 @@ fn uses_content_as_label_of_elements_named_from_content() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1705,7 +1705,7 @@ fn aria_label_takes_precedence_over_content() -> TestResult<()> {
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1742,7 +1742,7 @@ fn does_not_use_content_as_label_of_elements_not_named_from_content() -> TestRes
         </html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1767,7 +1767,7 @@ fn does_not_populate_labelled_by_from_text_content() -> TestResult<()> {
         r#"<html><p>Paragraph text</p><button>Click</button><h1>Heading</h1></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1791,7 +1791,7 @@ fn aria_labelledby_references_first_element_in_tree_order_with_duplicate_id() ->
         default_document_config(),
     );
     assign_duplicate_id_in_reverse_tree_order(&mut document, "duplicate", "#first", "#second");
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -1818,7 +1818,7 @@ fn label_element_labels_first_element_in_tree_order_with_duplicate_id() -> TestR
         default_document_config(),
     );
     assign_duplicate_id_in_reverse_tree_order(&mut document, "duplicate", "#first", "#second");
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -2157,7 +2157,7 @@ fn label_element_labels_first_element_in_tree_order_with_duplicate_id() -> TestR
 )]
 fn button_has_label(#[case] html: &str, #[case] expected_label: &str) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
