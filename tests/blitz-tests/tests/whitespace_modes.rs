@@ -56,16 +56,40 @@ fn display_contents_keeps_wrapping_independent_from_collapsing() {
 }
 
 #[test]
-fn out_of_flow_placeholder_retains_its_text_offset() {
+fn out_of_flow_box_retains_its_text_offset() {
     let harness = Harness::from_html(
-        "<div id='test'>un<span style='position:absolute'>box</span>broken</div>",
+        "<div id='test'>un<span id='abs' style='position:absolute'>box</span>broken</div>",
     );
     let doc = harness.base();
     let text = inline(&doc, "#test");
     assert_eq!(text.text, "unbroken");
-    assert_eq!(text.layout.inline_boxes().len(), 1);
-    assert_eq!(text.layout.inline_boxes().next().unwrap().index, 2);
+    assert_eq!(text.layout.inline_boxes().len(), 0);
+    assert!(
+        text.boxes_in_document_order()
+            .eq([(2, doc.query_selector("#abs").unwrap().unwrap())])
+    );
     assert_eq!(text.layout.len(), 1);
+}
+
+#[test]
+fn inline_boxes_stay_in_document_order_across_collapsible_space() {
+    let harness = Harness::from_html(
+        "<div id='test'>one <span id='float' style='float:left'>a</span>\
+         <span id='abs' style='position:absolute'>b</span>\
+         <span id='inline' style='display:inline-block'>c</span>two</div>",
+    );
+    let doc = harness.base();
+    let text = inline(&doc, "#test");
+    let floated = doc.query_selector("#float").unwrap().unwrap();
+    let abs = doc.query_selector("#abs").unwrap().unwrap();
+    let inline_box = doc.query_selector("#inline").unwrap().unwrap();
+    assert_eq!(text.text, "one \u{fffc}two");
+    assert!(
+        text.boxes_in_document_order()
+            .eq([(3, floated), (3, abs), (4, inline_box)])
+    );
+    assert_eq!(text.inline_box_char_index(inline_box), Some(4));
+    assert!(text.is_inline_box_char(4));
 }
 
 #[test]

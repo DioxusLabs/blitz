@@ -24,7 +24,8 @@ use crate::{
         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
     },
     node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
-    qual_name, stylo_to_parley,
+    qual_name,
+    text::parley::stylo_to_parley,
     traversal::iter_children_and_pseudos,
 };
 
@@ -200,18 +201,26 @@ fn push_children_and_pseudos(layout_children: &mut ThinVec<NodeId>, node: &Node)
 struct WrapContext {
     /// The container whose style anonymous blocks inherit from.
     container_node_id: NodeId,
-    needs_wrap: fn(NodeKind, DisplayOutside) -> bool,
+    needs_wrap: fn(&Node, DisplayOutside, bool) -> bool,
 }
 
-fn block_item_needs_wrap(child_node_kind: NodeKind, display_outside: DisplayOutside) -> bool {
-    child_node_kind == NodeKind::Text || display_outside == DisplayOutside::Inline
+/// The wrap rules take the child, its outer display, and whether an anonymous
+/// block is open (the previous child was wrapped).
+fn block_item_needs_wrap(child: &Node, display_outside: DisplayOutside, _open: bool) -> bool {
+    child.data.kind() == NodeKind::Text || display_outside == DisplayOutside::Inline
 }
 
 /// Used for flex/grid containers, and for flow containers whose in-flow
 /// children are all out-of-flow (where inline elements are pushed raw, but
 /// bare text still cannot be laid out directly).
-fn text_item_needs_wrap(child_node_kind: NodeKind, _display_outside: DisplayOutside) -> bool {
-    child_node_kind == NodeKind::Text
+///
+/// A `<br>` after text goes into the text's anonymous block, so that it
+/// breaks the line as in browsers instead of becoming an item of its own
+/// that splits the text into separate items. (Chromium also wraps a `<br>`
+/// with no text before it; Firefox does not.)
+fn text_item_needs_wrap(child: &Node, _display_outside: DisplayOutside, open: bool) -> bool {
+    child.data.kind() == NodeKind::Text
+        || (open && child.data.is_element_with_tag_name(&local_name!("br")))
 }
 
 /// Push a single hoisted child, recursing through display:contents nodes and
@@ -229,13 +238,12 @@ fn push_hoisted_child(
         return;
     }
     if let Some(wrap_ctx) = wrap {
-        let child_node_kind = child.data.kind();
         let display_outside = if child.is_or_contains_block() {
             DisplayOutside::Block
         } else {
             child_display.outside()
         };
-        if (wrap_ctx.needs_wrap)(child_node_kind, display_outside) {
+        if (wrap_ctx.needs_wrap)(child, display_outside, out.anonymous_block_id.is_some()) {
             out.push_wrapped(wrap_ctx.container_node_id, child_id, doc);
             return;
         }
@@ -378,7 +386,7 @@ fn classify_flow_children(
                 DisplayOutside::Block
                 | DisplayOutside::TableCaption
                 | DisplayOutside::InternalTable => classification.all_inline = false,
-                DisplayOutside::Inline => {
+                DisplayOutside::Inline | DisplayOutside::InternalRuby => {
                     classification.all_block = false;
 
                     // We need the "complex" tree fixing when an inline contains a block
@@ -437,13 +445,14 @@ fn collect_layout_children_with_wrap(
                 .downcast_element()
                 .and_then(|el| el.attr(local_name!("type")));
             if tag_name == "textarea" {
-                create_text_editor(doc, container_node_id, true);
+                create_text_editor(doc, container_node_id, true, false);
                 return;
             } else if matches!(
                 type_attr,
                 None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url")
             ) {
-                create_text_editor(doc, container_node_id, false);
+                let is_password = type_attr == Some("password");
+                create_text_editor(doc, container_node_id, false, is_password);
                 return;
             } else if matches!(type_attr, Some("checkbox" | "radio")) {
                 create_checkbox_input(doc, container_node_id);
@@ -460,8 +469,11 @@ fn collect_layout_children_with_wrap(
                 doc.nodes[id].remove_damage(CONSTRUCT_BOX | CONSTRUCT_DESCENDENT | CONSTRUCT_FC);
             });
 
-            match crate::util::parse_svg(outer_html.as_bytes(), Some((&doc.url, &doc.image_cache)))
-            {
+            match crate::util::parse_svg(
+                outer_html.as_bytes(),
+                &doc.font_ctx,
+                Some((&doc.url, &doc.image_cache)),
+            ) {
                 Ok(svg) => {
                     doc.get_node_mut(container_node_id)
                         .unwrap()
@@ -524,7 +536,7 @@ fn collect_layout_children_with_wrap(
             // parent, recursing only through nested contents nodes.
             push_hoisted_children_and_pseudos(doc, container_node_id, out, wrap);
         }
-        DisplayInside::Flex | DisplayInside::Grid => {
+        DisplayInside::Flex | DisplayInside::Grid | DisplayInside::GridLanes => {
             // ::before/::after pseudos must be checked too: a pseudo with
             // display:contents hoists its text content into the container.
             let container = &doc.nodes[container_node_id];
@@ -828,7 +840,7 @@ fn collect_complex_layout_children(
     container_node_id: NodeId,
     out: &mut LayoutChildren,
     child_flow: ChildFlow,
-    needs_wrap: fn(NodeKind, DisplayOutside) -> bool,
+    needs_wrap: fn(&Node, DisplayOutside, bool) -> bool,
 ) {
     doc.iter_children_and_pseudos_mut(container_node_id, |child_id, doc| {
         // Get node kind (text, element, comment, etc)
@@ -875,7 +887,11 @@ fn collect_complex_layout_children(
         }
         // Push nodes that need wrapping into the current "anonymous block container".
         // If there is not an open one then we create one.
-        else if needs_wrap(child_node_kind, display_outside) {
+        else if needs_wrap(
+            &doc.nodes[child_id],
+            display_outside,
+            out.anonymous_block_id.is_some(),
+        ) {
             out.push_wrapped(container_node_id, child_id, doc);
         }
         // Else push the child directly (and close any open "anonymous block container")
@@ -888,7 +904,12 @@ fn collect_complex_layout_children(
     out.maybe_push_anon_block(doc);
 }
 
-fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multiline: bool) {
+fn create_text_editor(
+    doc: &mut BaseDocument,
+    input_element_id: NodeId,
+    is_multiline: bool,
+    is_password: bool,
+) {
     let node = &mut doc.nodes[input_element_id];
     let parley_style = node
         .primary_styles()
@@ -918,9 +939,10 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         element.special_data = SpecialElementData::TextInput(text_input_data);
 
         // An input focused before its editor existed (e.g. focused before the first layout)
-        // could not enable IME when it was focused, so enable it now.
+        // could not enable IME or snapshot its committed value when it was focused.
         if is_focussed {
             doc.shell_provider.set_ime_enabled(true);
+            doc.focused_input_committed_value = Some(initial_text);
         }
     }
 
@@ -928,9 +950,9 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         unreachable!();
     };
 
+    text_input_data.set_scale(doc.viewport.scale());
+    text_input_data.set_wrap_width(None);
     let editor = &mut text_input_data.editor;
-    editor.set_scale(doc.viewport.scale_f64() as f32);
-    editor.set_width(None);
 
     let styles = editor.edit_styles();
     styles.retain(|_| false);
@@ -953,6 +975,11 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     styles.insert(StyleProperty::Brush(parley_style.brush));
     editor.set_alignment(alignment);
     editor.set_base_direction(base_direction);
+
+    // This runs again when the `type` attribute changes, which is what masks or reveals the value.
+    editor
+        .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
+        .set_masked(is_password);
 
     // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
     // layout knows its width.

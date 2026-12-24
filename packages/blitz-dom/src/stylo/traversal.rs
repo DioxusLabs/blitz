@@ -2,13 +2,10 @@
 
 use blitz_traits::node_id::NodeId;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 
 use crate::StyleThreading;
 use crate::node::Node;
-use style::animation::AnimationState;
 use style::global_style_data::STYLE_THREAD_POOL;
-use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::ComputedValues;
 use style::selector_parser::RestyleDamage;
 use style::{
@@ -27,6 +24,7 @@ use style::{
     traversal_flags::TraversalFlags,
 };
 
+use super::animations::AnimationDriver;
 use super::dom::BlitzNode;
 
 /// Serialises `Parallel` style traversals across documents. Stylo's per-worker
@@ -41,9 +39,11 @@ impl crate::document::BaseDocument {
         style::thread_state::enter(ThreadState::LAYOUT);
 
         let guard = &self.guard;
+        let author = guard.read();
+        let ua_or_user = guard.read();
         let guards = StylesheetGuards {
-            author: &guard.read(),
-            ua_or_user: &guard.read(),
+            author: &author,
+            ua_or_user: &ua_or_user,
         };
 
         let root = BlitzNode(self.nodes[self.root_node_id].first_element_child().unwrap());
@@ -52,50 +52,8 @@ impl crate::document::BaseDocument {
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
 
-        // Mark actively animating nodes as dirty
-        let mut sets = self.animations.sets.write();
-        for (key, set) in sets.iter_mut() {
-            let node_id = NodeId::from_u64(key.node.id() as u64);
-
-            // Drop animations belonging to nodes that are no longer in the
-            // document. A removed element is never restyled, so it would never
-            // get a chance to cancel its own animations; an infinite animation
-            // would then keep `has_active_animations` set forever and force a
-            // redraw every frame. Emptying the set here lets the `retain` below
-            // discard it so the flag can clear on this same pass.
-            let in_document = self
-                .nodes
-                .get(node_id)
-                .is_some_and(|node| node.flags.is_in_document());
-            if !in_document {
-                set.animations.clear();
-                set.transitions.clear();
-                continue;
-            }
-
-            self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
-
-            for animation in set.animations.iter_mut() {
-                if animation.state == AnimationState::Pending && animation.started_at <= now {
-                    animation.state = AnimationState::Running;
-                }
-                animation.iterate_if_necessary(now);
-
-                if animation.state == AnimationState::Running && animation.has_ended(now) {
-                    animation.state = AnimationState::Finished;
-                }
-            }
-
-            for transition in set.transitions.iter_mut() {
-                if transition.state == AnimationState::Pending && transition.start_time <= now {
-                    transition.state = AnimationState::Running;
-                }
-                if transition.state == AnimationState::Running && transition.has_ended(now) {
-                    transition.state = AnimationState::Finished;
-                }
-            }
-        }
-        drop(sets);
+        let mut animation_driver = AnimationDriver::new(now, self.frame_time);
+        animation_driver.advance(&self.animations, &mut self.nodes);
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
@@ -131,6 +89,12 @@ impl crate::document::BaseDocument {
             style::driver::traverse_dom(&traverser, token, rayon_pool);
             nodes_needing_style_image_flush =
                 std::mem::take(traverser.nodes_needing_style_image_flush.get_mut().unwrap());
+            // A subtree that becomes `display: none` skips the out-of-flow pass.
+            // Clear its hoisted lists so rounding won't visit boxes from the
+            // last visible layout that have lost their styles or been removed.
+            for node_id in traverser.newly_hidden_nodes.into_inner().unwrap() {
+                self.clear_subtree_hoisted_children(node_id);
+            }
         }
         self.pending_style_image_nodes
             .extend(nodes_needing_style_image_flush);
@@ -142,40 +106,23 @@ impl crate::document::BaseDocument {
             }
         }
         self.snapshots.clear();
+        drop(ua_or_user);
+        drop(author);
 
-        let mut sets = self.animations.sets.write();
-        for set in sets.values_mut() {
-            set.clear_canceled_animations();
-            for animation in set.animations.iter_mut() {
-                animation.is_new = false;
-            }
-            for transition in set.transitions.iter_mut() {
-                transition.is_new = false;
-            }
+        for event in animation_driver.finish(self) {
+            self.queue_event(event);
         }
-        let mut finished = Vec::new();
-        sets.retain(|key, state| {
-            let keep = !state.is_empty();
-            if !keep {
-                finished.push(key.node);
-            }
-            keep
-        });
-        // Clear `may_have_animations` on elements whose last set (including
-        // their pseudo-elements' sets) was just removed.
-        for node in finished {
-            if sets.keys().any(|key| key.node == node) {
-                continue;
-            }
-            let node_id = NodeId::from_u64(node.id() as u64);
-            if let Some(data) = self.nodes.get(node_id).and_then(|node| node.element_data()) {
-                data.may_have_animations.store(false, Ordering::Relaxed);
-            }
-        }
+        let sets = self.animations.sets.read();
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+        drop(sets);
 
-        // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
-        self.stylist.rule_tree().maybe_gc();
+        // Garbage collect the rule tree if Stylo's free-count heuristic says it is worthwhile.
+        //
+        // SAFETY: `maybe_gc` must be called on the rule tree's root and only while no other
+        // thread is accessing the tree. `root()` returns the root node, the rule tree is owned
+        // by this document's `Stylist` (we hold `&mut self`), and `traverse_dom` has returned,
+        // so no style traversal threads still hold references into it.
+        unsafe { self.stylist.rule_tree().root().maybe_gc() };
 
         style::thread_state::exit(ThreadState::LAYOUT);
     }
@@ -208,7 +155,7 @@ impl crate::document::BaseDocument {
             guards,
             visited_styles_enabled: false,
             animations: self.animations.clone(),
-            current_time_for_animations: 0.0,
+            current_time_for_animations: self.animation_time(),
             snapshot_map: &self.snapshots,
             registered_speculative_painters: &RegisteredPaintersImpl,
         };
@@ -250,6 +197,7 @@ pub struct RecalcStyle<'a> {
     /// dedicated storage on the node (see `flush_image_layers_from_style`)
     /// because their style changed during this traversal.
     nodes_needing_style_image_flush: Mutex<Vec<NodeId>>,
+    newly_hidden_nodes: Mutex<Vec<NodeId>>,
 }
 
 impl<'a> RecalcStyle<'a> {
@@ -257,6 +205,7 @@ impl<'a> RecalcStyle<'a> {
         RecalcStyle {
             context,
             nodes_needing_style_image_flush: Mutex::new(Vec::new()),
+            newly_hidden_nodes: Mutex::new(Vec::new()),
         }
     }
 }
@@ -272,9 +221,19 @@ impl<'dom> DomTraversal<BlitzNode<'dom>> for RecalcStyle<'_> {
         if let Some(el) = node.as_element() {
             // let mut data = el.mutate_data().unwrap();
             let mut data = unsafe { el.ensure_data() };
+            let was_displayed =
+                data.styles.get_primary().is_some() && !data.styles.is_display_none();
             recalc_style_at(self, context, el, &mut data, note_child);
 
-            sync_pseudo_element_styles(el.0, &data, &self.nodes_needing_style_image_flush);
+            if was_displayed && data.styles.is_display_none() {
+                self.newly_hidden_nodes.lock().unwrap().push(el.id);
+            }
+            sync_pseudo_element_styles(
+                el.0,
+                &data,
+                &self.nodes_needing_style_image_flush,
+                &self.newly_hidden_nodes,
+            );
             if let Some(style) = data.styles.get_primary() {
                 el.record_out_of_flow(style);
             }
@@ -346,6 +305,7 @@ fn sync_pseudo_element_styles(
     el: &Node,
     data: &style::data::ElementData,
     nodes_needing_style_image_flush: &Mutex<Vec<NodeId>>,
+    newly_hidden_nodes: &Mutex<Vec<NodeId>>,
 ) {
     let before_node_id = el.before();
     let after_node_id = el.after();
@@ -381,6 +341,11 @@ fn sync_pseudo_element_styles(
         }
 
         let diff = RestyleDamage::compute_style_difference::<BlitzNode>(&old_style, &pe_style);
+        if !old_style.get_box().get_display().is_none()
+            && pe_style.get_box().get_display().is_none()
+        {
+            newly_hidden_nodes.lock().unwrap().push(pe_node_id);
+        }
         if !diff.damage.is_empty() {
             pe_data.damage.insert(diff.damage);
             pe_node.mark_damaged();

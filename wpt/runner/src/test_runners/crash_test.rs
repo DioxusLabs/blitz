@@ -26,7 +26,8 @@ pub fn process_crash_test(
         // Run JS timers due within a short budget, re-resolving in between
         // (crashes are often triggered by post-load DOM/style mutation)
         pump_timers(&mut script_document, TIMER_BUDGET, |doc| {
-            doc.inner_mut().resolve(0.0);
+            let now = doc.clock_now();
+            doc.inner_mut().resolve_frame(now);
             None::<()>
         });
 
@@ -35,7 +36,7 @@ pub fn process_crash_test(
         let _ = script_document.take_js_errors();
 
         let mut doc = script_document.inner_mut();
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_to_buffer(ctx, &mut doc);
     } else {

@@ -1,8 +1,11 @@
 use super::{ElementCx, insets_from_taffy_rect};
-use crate::kurbo_css::{CssBox, NonUniformRoundedRectRadii};
+use crate::kurbo_css::{self, CssBox};
+use anyrender::{NonUniformRoundedRect, NonUniformRoundedRectRadii};
 use kurbo::{Affine, BezPath, Circle, Ellipse, Insets, Point, Rect, Shape, SvgArc, Vec2};
 use style::values::computed::basic_shape::{BasicShape, ClipPath};
-use style::values::computed::{Angle, CSSPixelLength, LengthPercentage};
+use style::values::computed::{
+    Angle, BorderCornerRadius, BorderRadius, CSSPixelLength, LengthPercentage,
+};
 use style::values::generics::basic_shape::{
     ArcSize, ArcSweep, AxisEndPoint, CommandEndPoint, ControlPoint, ControlReference,
     GenericBasicShape, GenericPathOrShapeFunction, GenericShapeCommand, GenericShapeRadius,
@@ -89,13 +92,13 @@ impl ElementCx<'_, '_> {
         };
         let corner = |radius: Vec2, x, y| Vec2::new(adjust(radius.x, x), adjust(radius.y, y));
         let radii = self.frame.border_radii;
-        let radii = NonUniformRoundedRectRadii {
+        let radii = kurbo_css::NonUniformRoundedRectRadii {
             top_left: corner(radii.top_left, margin.x0, margin.y0),
             top_right: corner(radii.top_right, margin.x1, margin.y0),
             bottom_right: corner(radii.bottom_right, margin.x1, margin.y1),
             bottom_left: corner(radii.bottom_left, margin.x0, margin.y1),
         };
-        CssBox::new(rect, Insets::ZERO, Insets::ZERO, 0.0, radii)
+        CssBox::new(rect, Insets::ZERO, Insets::ZERO, radii)
     }
 
     /// Resolve a ShapeGeometryBox to a concrete rectangle (x, y, width, height) in scaled pixels
@@ -206,8 +209,10 @@ impl ElementCx<'_, '_> {
                 let x1 = (ox + w - right).max(x0);
                 let y1 = (oy + h - bottom).max(y0);
 
-                // TODO: Support border-radius on inset()
-                Some(kurbo::Rect::new(x0, y0, x1, y1).into_path(0.1))
+                let rect = Rect::new(x0, y0, x1, y1);
+                let radii = resolve_border_radius(&inset_rect.round, w, h);
+                let shape = NonUniformRoundedRect::new(rect, radii).scale_overlapping_radii();
+                Some(shape.into_path(0.1))
             }
             GenericBasicShape::PathOrShape(path_or_shape) => match path_or_shape {
                 GenericPathOrShapeFunction::Path(path) => svg_path_to_bezpath(
@@ -280,6 +285,20 @@ fn resolve_position(
             let y = oy + resolve_lp(&pos.vertical, h);
             (x, y)
         }
+    }
+}
+
+/// Resolve the radii of an `inset()`'s `round` against the reference box (not the inset rect)
+fn resolve_border_radius(radius: &BorderRadius, w: f64, h: f64) -> NonUniformRoundedRectRadii {
+    let resolve_corner = |corner: &BorderCornerRadius| Vec2 {
+        x: resolve_lp(&corner.0.width.0, w),
+        y: resolve_lp(&corner.0.height.0, h),
+    };
+    NonUniformRoundedRectRadii {
+        top_left: resolve_corner(&radius.top_left),
+        top_right: resolve_corner(&radius.top_right),
+        bottom_right: resolve_corner(&radius.bottom_right),
+        bottom_left: resolve_corner(&radius.bottom_left),
     }
 }
 

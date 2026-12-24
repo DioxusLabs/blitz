@@ -3,7 +3,7 @@ use blitz_traits::net::NetWaker;
 use futures_util::task::ArcWake;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::{any::Any, sync::Arc};
-use winit::{event_loop::EventLoopProxy, window::WindowId};
+use winit_core::{event_loop::EventLoopProxy, window::WindowId};
 
 #[cfg(feature = "accessibility")]
 use accesskit_xplat::WindowEvent as AccessKitEvent;

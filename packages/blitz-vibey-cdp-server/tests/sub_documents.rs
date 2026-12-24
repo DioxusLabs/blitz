@@ -87,7 +87,7 @@ fn make_doc(html: &str) -> BaseDocument {
         },
     )
     .into();
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 
@@ -107,7 +107,7 @@ fn make_doc_tree() -> (BaseDocument, usize) {
     let sub_id = sub.id();
     let host_id = parent.query_selector("#host").unwrap().unwrap();
     parent.set_sub_document(host_id, Box::new(sub));
-    parent.resolve(0.0);
+    parent.resolve_at_time_origin();
     (parent, sub_id)
 }
 
@@ -151,6 +151,15 @@ fn sub_document_helpers() {
     // Points outside the host element (e.g. over a browser toolbar) are not
     // in the sub-document
     assert!(find_picking_document(&parent, 10.0, 10.0).is_none());
+
+    parent.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 80.0 });
+    with_document_in(&mut parent, sub_id, &mut |doc| {
+        doc.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 50.0 });
+    });
+    assert_eq!(
+        find_picking_document(&parent, 60.0, 30.0),
+        Some((sub_id, 10.0, 10.0))
+    );
 }
 
 /// A sub-document is enumerated as its own target and a session attached to

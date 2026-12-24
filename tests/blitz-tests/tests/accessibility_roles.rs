@@ -23,7 +23,7 @@ fn unknown_tags(html: &str) -> Vec<String> {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let mut tags: Vec<String> = doc
         .build_accessibility_tree()
@@ -47,7 +47,7 @@ fn assert_role(html: &str, element_id: &str, expected: Role) {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let node_id = doc
         .get_element_by_id(element_id)
@@ -139,6 +139,7 @@ fn form_controls() {
         <input id="email" type="email">
         <input id="password" type="password">
         <input id="submit" type="submit">
+        <input id="image" type="image">
     </body></html>"#;
 
     assert_role(html, "label", Role::Label);
@@ -152,6 +153,7 @@ fn form_controls() {
     assert_role(html, "email", Role::EmailInput);
     assert_role(html, "password", Role::PasswordInput);
     assert_role(html, "submit", Role::Button);
+    assert_role(html, "image", Role::Button);
 }
 
 #[test]

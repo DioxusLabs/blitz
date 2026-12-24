@@ -21,7 +21,7 @@ fn layout_value(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let value = doc.get_node(node_id).map(f).unwrap_or(0.0);
     Ok(JsValue::from(value as f64))
 }
@@ -38,7 +38,7 @@ fn offset_value(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let value = doc.offset_rect(node_id).map(|rect| f(&rect)).unwrap_or(0.0);
     Ok(JsValue::from(value.round()))
 }
@@ -86,7 +86,7 @@ fn client_size(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
     let Some(node) = doc.get_node(node_id) else {
         return Ok(JsValue::from(0.0));
     };
@@ -128,7 +128,7 @@ pub(super) fn offset_parent(
     let node_id = this_node_id(this)?;
     let parent_id = {
         let mut doc = ctx.doc.borrow_mut();
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         doc.get_node(node_id)
             .and_then(|node| node.offset_parent())
             .map(|parent| parent.id)
@@ -213,7 +213,7 @@ pub(super) fn get_bounding_client_rect(
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
-    ctx.doc.borrow_mut().resolve(0.0);
+    ctx.doc.borrow_mut().resolve_at_frame_time();
     let rect = ctx.doc.borrow().get_client_bounding_rect(node_id);
     let (x, y, width, height) = match rect {
         Some(rect) => (rect.x, rect.y, rect.width, rect.height),
@@ -229,7 +229,7 @@ pub(super) fn get_client_rects(
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
-    ctx.doc.borrow_mut().resolve(0.0);
+    ctx.doc.borrow_mut().resolve_at_frame_time();
 
     // One rect per box fragment: a single border-box rect for nodes with their
     // own layout box, one rect per line box for non-atomic inline elements,

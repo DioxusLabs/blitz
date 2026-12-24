@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
-use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::{AbortController, AbortSignal, Url};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
@@ -27,21 +27,33 @@ pub(crate) struct IframeLoad {
 }
 
 /// A [`NavigationProvider`] given to iframe sub-documents. It routes
-/// navigations (e.g. link clicks within the iframe) back to the parent
-/// document, which reloads the iframe's sub-document with the new URL.
+/// in-frame navigations to the enclosing document to reload the iframe,
+/// and other targets to the enclosing document's navigation provider.
 struct IframeNavigationProvider {
     node_id: NodeId,
     tx: Sender<DocumentEvent>,
     shell_provider: Arc<dyn ShellProvider>,
+    parent_navigation_provider: Arc<dyn NavigationProvider>,
 }
 
 impl NavigationProvider for IframeNavigationProvider {
-    fn navigate_to(&self, options: NavigationOptions) {
-        let _ = self.tx.send(DocumentEvent::NavigateIframe {
-            node_id: self.node_id,
-            url: options.url,
-        });
-        self.shell_provider.request_redraw();
+    fn navigate_to(&self, mut options: NavigationOptions) {
+        match options.target {
+            NavigationTarget::Self_ => {
+                let _ = self.tx.send(DocumentEvent::NavigateIframe {
+                    node_id: self.node_id,
+                    url: options.url,
+                });
+                self.shell_provider.request_redraw();
+            }
+            NavigationTarget::Parent => {
+                options.target = NavigationTarget::Self_;
+                self.parent_navigation_provider.navigate_to(options);
+            }
+            NavigationTarget::Blank | NavigationTarget::Top => {
+                self.parent_navigation_provider.navigate_to(options);
+            }
+        }
     }
 }
 
@@ -63,6 +75,7 @@ impl BaseDocument {
                 node_id,
                 tx: self.tx.clone(),
                 shell_provider: self.shell_provider.clone(),
+                parent_navigation_provider: self.navigation_provider.clone(),
             })),
             shell_provider: Some(self.shell_provider.clone()),
             html_parser_provider: Some(self.html_parser_provider.clone()),
@@ -72,6 +85,7 @@ impl BaseDocument {
             incremental: Some(self.incremental_layout),
             abort_signal: Some(abort_signal),
             subdocument_depth: self.subdocument_depth + 1,
+            time_origin: self.frame_time,
             // A sub-document is a separate devtools target with its own provider
             #[cfg(feature = "devtools")]
             devtools_provider: None,
@@ -131,6 +145,7 @@ impl BaseDocument {
             self.tx.clone(),
             self.id(),
             Some(node_id),
+            url.clone(),
             self.shell_provider.clone(),
             DocumentSrcHandler,
         );

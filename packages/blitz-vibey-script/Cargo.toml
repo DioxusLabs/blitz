@@ -4,7 +4,6 @@ description = "JavaScript execution for Blitz using the Boa engine"
 documentation = "https://docs.rs/blitz-vibey-script"
 version.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 categories.workspace = true
 edition.workspace = true
@@ -34,7 +33,6 @@ markup5ever = { workspace = true }
 style = { workspace = true }
 
 # Other dependencies
-icu_properties = { workspace = true }
 keyboard-types = { workspace = true }
 log = "0.4"
 url = { workspace = true }

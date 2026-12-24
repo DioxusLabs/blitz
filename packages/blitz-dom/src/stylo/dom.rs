@@ -11,7 +11,7 @@ use selectors::bloom::BLOOM_HASH_MASK;
 use selectors::{
     OpaqueElement,
     attr::{AttrSelectorOperation, NamespaceConstraint},
-    matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode},
+    matching::{ElementSelectorFlags, MatchingContext},
     sink::Push,
 };
 use style::CaseSensitivityExt;
@@ -301,7 +301,7 @@ impl selectors::Element for BlitzNode<'_> {
             NonTSPseudoClass::PlaceholderShown => false,
             NonTSPseudoClass::ReadWrite => false,
             NonTSPseudoClass::ReadOnly => false,
-            NonTSPseudoClass::ServoNonZeroBorder => false,
+            NonTSPseudoClass::MozTableBorderNonzero => false,
             NonTSPseudoClass::Target => false,
             NonTSPseudoClass::Visited => false,
             NonTSPseudoClass::Autofill => false,
@@ -312,10 +312,10 @@ impl selectors::Element for BlitzNode<'_> {
             NonTSPseudoClass::MozTopmostModal => false,
             NonTSPseudoClass::MozInert => self.element_state().contains(ElementState::INERT),
             NonTSPseudoClass::Open => self.element_state().contains(ElementState::OPEN),
-            NonTSPseudoClass::Optional => false,
+            NonTSPseudoClass::Optional => self.element_state().contains(ElementState::OPTIONAL_),
             NonTSPseudoClass::OutOfRange => false,
             NonTSPseudoClass::PopoverOpen => false,
-            NonTSPseudoClass::Required => false,
+            NonTSPseudoClass::Required => self.element_state().contains(ElementState::REQUIRED),
             NonTSPseudoClass::UserInvalid => false,
             NonTSPseudoClass::UserValid => false,
             NonTSPseudoClass::MozMeterOptimum => false,
@@ -348,17 +348,14 @@ impl selectors::Element for BlitzNode<'_> {
         // Handle flags that apply to the element.
         let self_flags = flags.for_self();
         if !self_flags.is_empty() {
-            self.selector_flags()
-                .set(self.selector_flags().get() | self_flags);
+            self.selector_flags().insert(self_flags);
         }
 
         // Handle flags that apply to the parent.
         let parent_flags = flags.for_parent();
         if !parent_flags.is_empty() {
             if let Some(parent) = self.parent_node() {
-                parent
-                    .selector_flags()
-                    .set(parent.selector_flags().get() | parent_flags);
+                parent.selector_flags().insert(parent_flags);
             }
         }
     }
@@ -406,7 +403,11 @@ impl selectors::Element for BlitzNode<'_> {
     }
 
     fn is_empty(&self) -> bool {
-        self.dom_children().next().is_none()
+        !self.dom_children().any(|child| match &child.data {
+            NodeData::Element(_) => true,
+            NodeData::Text(text) => !text.content.is_empty(),
+            _ => false,
+        })
     }
 
     fn is_root(&self) -> bool {
@@ -569,12 +570,7 @@ impl<'a> TElement for BlitzNode<'a> {
     }
 
     fn borrow_data(&self) -> Option<ElementDataRef<'_>> {
-        // Stylo reads the existence of element data as "has been styled" (its invalidator
-        // unwraps the primary style of every element with data it descends into), but an
-        // element here can carry data before it has styles.
-        self.try_stylo_element_data()
-            .and_then(|s| s.get())
-            .filter(|data| data.styles.primary.is_some())
+        self.try_stylo_element_data().and_then(|s| s.get())
     }
 
     fn mutate_data(&self) -> Option<ElementDataMut<'_>> {
@@ -696,11 +692,8 @@ impl<'a> TElement for BlitzNode<'a> {
         root_element.children.contains(&self.id)
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<'h, V>(
-        &self,
-        _visited_handling: VisitedHandlingMode,
-        hints: &mut V,
-    ) where
+    fn synthesize_presentational_hints_for_legacy_attributes<'h, V>(&self, hints: &mut V)
+    where
         V: Push<ApplicableDeclarationBlock<'h>>,
         Self: 'h,
     {

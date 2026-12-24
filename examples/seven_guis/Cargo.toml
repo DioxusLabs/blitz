@@ -19,7 +19,7 @@ vello-gpu = ["dioxus-native/vello-gpu"]
 skia = ["dioxus-native/skia"]
 
 [dependencies]
-dioxus-native = { workspace = true, features = ["prelude"] }
+dioxus-native = { workspace = true, features = ["winit", "prelude"] }
 futures-timer = "3"
 
 # Disable unicode URL support

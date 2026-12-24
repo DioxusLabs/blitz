@@ -1,18 +1,21 @@
 //! Integration between Dioxus and Blitz
 use crate::NodeId;
 use crate::events::{
-    BlitzKeyboardData, NativeConverter, NativeFocusData, NativeFormData, NativePointerData,
-    NativeScrollData, NativeTouchData, NativeWheelData, NodeHandle,
+    BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData, NativeClipboardData,
+    NativeCompositionData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
+    NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
+    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
 use blitz_dom::{
     Attribute, BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver,
-    EventHandler, Node,
+    EventHandler, Node, ns,
 };
 use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
-use dioxus_core::{ElementId, Event, VirtualDom};
-use dioxus_html::{PlatformEventData, set_event_converter};
+use blitz_traits::net::{Entry, EntryValue};
+use dioxus_html::{FormValue, PlatformEventData, set_event_converter};
+use dioxus_vdom::{ElementId, Event, VirtualDom};
 use futures_util::task::noop_waker;
 use std::cell::RefCell;
 use std::future::Future;
@@ -36,14 +39,14 @@ fn get_dioxus_id(node: &Node) -> Option<ElementId> {
         .map(ElementId::from_raw)
 }
 
-/// Integrates [`BaseDocument`] from  [`blitz-dom`](blitz_dom)  with [`VirtualDom`] from [`dioxus-core`](dioxus_core)
+/// Integrates [`BaseDocument`] from  [`blitz-dom`](blitz_dom)  with [`VirtualDom`] from [`dioxus-vdom`](dioxus_vdom)
 ///
 /// ### Example
 ///
 /// ```rust
 /// use blitz_traits::shell::{Viewport, ColorScheme};
 /// use dioxus_native_dom::{DioxusDocument, DocumentConfig};
-/// use dioxus::prelude::*;
+/// use dioxus_core::prelude::*;
 ///
 /// // Example Dioxus app
 /// fn app() -> Element {
@@ -106,23 +109,23 @@ impl DioxusDocument {
 
         // Create the html element
         let mut mutr = doc.mutate();
-        let html_element_id = mutr.create_element(qual_name("html", None), vec![]);
+        let html_element_id = mutr.create_element(qual_name("html", ns!(html)), vec![]);
         mutr.append_children(mutr.doc.root_node().id, &[html_element_id]);
 
         // Create the body element
-        let head_element_id = mutr.create_element(qual_name("head", None), vec![]);
+        let head_element_id = mutr.create_element(qual_name("head", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[head_element_id]);
 
         // Create the body element
-        let body_element_id = mutr.create_element(qual_name("body", None), vec![]);
+        let body_element_id = mutr.create_element(qual_name("body", ns!(html)), vec![]);
         mutr.append_children(html_element_id, &[body_element_id]);
 
         // Create another virtual element to hold the root <div id="main"></div> under the html element
         let main_attr = blitz_dom::Attribute {
-            name: qual_name("id", None),
+            name: qual_name("id", ns!()),
             value: "main".to_string(),
         };
-        let main_element_id = mutr.create_element(qual_name("main", None), vec![main_attr]);
+        let main_element_id = mutr.create_element(qual_name("main", ns!(html)), vec![main_attr]);
         mutr.append_children(body_element_id, &[main_element_id]);
 
         drop(mutr);
@@ -164,12 +167,12 @@ impl DioxusDocument {
         let attributes = attributes
             .iter()
             .map(|(name, value)| Attribute {
-                name: qual_name(name, None),
+                name: qual_name(name, ns!()),
                 value: value.clone(),
             })
             .collect();
 
-        let new_elem_id = mutr.create_element(qual_name(name, None), attributes);
+        let new_elem_id = mutr.create_element(qual_name(name, ns!(html)), attributes);
         mutr.append_children(self.head_element_id, &[new_elem_id]);
         if let Some(contents) = contents {
             let text_node_id = mutr.create_text_node(contents);
@@ -313,6 +316,8 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::PointerDown(mevent)
             | DomEventData::PointerUp(mevent)
             | DomEventData::PointerCancel(mevent)
+            | DomEventData::GotPointerCapture(mevent)
+            | DomEventData::LostPointerCapture(mevent)
             | DomEventData::PointerLeave(mevent)
             | DomEventData::PointerEnter(mevent)
             | DomEventData::PointerOver(mevent)
@@ -325,6 +330,7 @@ impl EventHandler for DioxusEventHandler<'_> {
             | DomEventData::MouseOver(mevent)
             | DomEventData::MouseOut(mevent)
             | DomEventData::Click(mevent)
+            | DomEventData::AuxClick(mevent)
             | DomEventData::ContextMenu(mevent)
             | DomEventData::DoubleClick(mevent) => {
                 Some(wrap_event_data(NativePointerData(mevent.clone())))
@@ -337,8 +343,27 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(NativeTouchData(tevent.clone())))
             }
 
-            DomEventData::Scroll(sevent) => Some(wrap_event_data(NativeScrollData(sevent.clone()))),
+            DomEventData::Scroll(sevent) | DomEventData::ScrollEnd(sevent) => {
+                Some(wrap_event_data(NativeScrollData(sevent.clone())))
+            }
+            DomEventData::AnimationStart(aevent)
+            | DomEventData::AnimationIteration(aevent)
+            | DomEventData::AnimationEnd(aevent)
+            | DomEventData::AnimationCancel(aevent) => {
+                Some(wrap_event_data(NativeAnimationData(aevent.clone())))
+            }
+            DomEventData::TransitionRun(tevent)
+            | DomEventData::TransitionStart(tevent)
+            | DomEventData::TransitionEnd(tevent)
+            | DomEventData::TransitionCancel(tevent) => {
+                Some(wrap_event_data(NativeTransitionData(tevent.clone())))
+            }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
+            DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
+            DomEventData::SelectStart
+            | DomEventData::WindowResize(_)
+            | DomEventData::WindowFocus
+            | DomEventData::WindowBlur => None,
 
             DomEventData::Focus(_) => Some(wrap_event_data(NativeFocusData)),
             DomEventData::Blur(_) => Some(wrap_event_data(NativeFocusData)),
@@ -351,16 +376,86 @@ impl EventHandler for DioxusEventHandler<'_> {
                 Some(wrap_event_data(BlitzKeyboardData(kevent.clone())))
             }
 
-            DomEventData::Input(data) => Some(wrap_event_data(NativeFormData {
-                value: data.value.clone(),
-                values: vec![],
-            })),
+            DomEventData::BeforeInput(data) => {
+                let value = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.editor.raw_text().to_string())
+                    .unwrap_or_default();
+                Some(wrap_event_data(NativeBeforeInputData {
+                    event: data.clone(),
+                    value,
+                }))
+            }
 
-            // TODO: Implement IME handling
+            DomEventData::Input(data) | DomEventData::Change(data) => {
+                Some(wrap_event_data(NativeFormData {
+                    value: data.value.clone(),
+                    values: vec![],
+                }))
+            }
+
+            DomEventData::Select(data) => {
+                Some(wrap_event_data(NativeSelectionData(Some(data.clone()))))
+            }
+            DomEventData::SelectionChange => {
+                let selection = doc
+                    .inner()
+                    .get_node(event.target)
+                    .and_then(|node| node.element_data())
+                    .and_then(|el| el.text_input_data())
+                    .map(|input| input.selection_data());
+                Some(wrap_event_data(NativeSelectionData(selection)))
+            }
+
+            DomEventData::Submit(_) | DomEventData::Reset(_) => {
+                let submitter = match &event.data {
+                    DomEventData::Submit(data) => data.submitter,
+                    _ => None,
+                };
+                let entries = doc
+                    .inner()
+                    .construct_form_entry_list(event.target, submitter);
+                let values = entries
+                    .iter()
+                    .map(|Entry { name, value }| {
+                        let form_value = match value {
+                            EntryValue::String(s) => FormValue::Text(s.clone()),
+                            EntryValue::File(_) | EntryValue::EmptyFile => FormValue::File(None),
+                        };
+                        (name.clone(), form_value)
+                    })
+                    .collect();
+                Some(wrap_event_data(NativeFormData {
+                    value: String::new(),
+                    values,
+                }))
+            }
+
+            DomEventData::CompositionStart(event)
+            | DomEventData::CompositionUpdate(event)
+            | DomEventData::CompositionEnd(event) => {
+                Some(wrap_event_data(NativeCompositionData(event.clone())))
+            }
+
             DomEventData::Ime(_) => None,
 
             // AppleStandardKeybinding events are not exposed to script
             DomEventData::AppleStandardKeybinding(_) => None,
+
+            DomEventData::DragEnter(devent)
+            | DomEventData::DragOver(devent)
+            | DomEventData::DragLeave(devent)
+            | DomEventData::Drop(devent) => Some(wrap_event_data(NativeDragData(devent.clone()))),
+            DomEventData::Copy(event) | DomEventData::Cut(event) | DomEventData::Paste(event) => {
+                Some(wrap_event_data(NativeClipboardData {
+                    event: event.clone(),
+                }))
+            }
+            DomEventData::Load => Some(wrap_event_data(NativeLoadData { load_error: false })),
+            DomEventData::Error => Some(wrap_event_data(NativeLoadData { load_error: true })),
         };
 
         let Some(event_data) = event_data else {
@@ -395,8 +490,8 @@ impl EventHandler for DioxusEventHandler<'_> {
 mod tests {
     use super::*;
     use blitz_dom::DocumentConfig;
-    use dioxus::prelude::*;
-    use dioxus_core::ScopeId;
+    use dioxus_core::prelude::*;
+    use dioxus_vdom::ScopeId;
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -727,7 +822,7 @@ mod tests {
         let mut doc = DioxusDocument::new(VirtualDom::new(app), config);
         doc.initial_build();
         poll_until_idle(&mut doc);
-        doc.inner.borrow_mut().resolve(0.0);
+        doc.inner.borrow_mut().resolve_at_frame_time();
 
         assert!(doc.inner.borrow().get_focussed_node_id().is_some());
         assert!(shell_provider.0.load(Ordering::SeqCst));
@@ -789,12 +884,12 @@ mod tests {
         #[component]
         fn Child() -> Element {
             let state = consume_context::<Rc<State>>();
-            state.child.set(Some(dioxus_core::current_scope_id()));
+            state.child.set(Some(dioxus_vdom::current_scope_id()));
             if !state.show.get() {
                 return rsx!(span {});
             }
             state.hide_child.set(true);
-            dioxus_core::schedule_update_any()(ScopeId::APP);
+            dioxus_vdom::schedule_update_any()(ScopeId::APP);
             rsx!(div {
                 onmounted: move |_| state.mounted.set(state.mounted.get() + 1),
             })

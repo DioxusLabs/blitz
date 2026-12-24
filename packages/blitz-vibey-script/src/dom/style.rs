@@ -6,7 +6,10 @@ use boa_engine::value::JsValue;
 use boa_engine::{Context, JsResult};
 
 use super::element::attr_name;
-use super::{define_accessor, define_method, dom_ctx, js_str, this_node_id, to_rust_string};
+use super::{
+    ComputedStyleRef, StyleTarget, define_accessor, define_method, dom_ctx, js_str, this_node_id,
+    to_rust_string,
+};
 
 pub(crate) fn init_style_proto(proto: &JsObject, context: &mut Context) {
     define_accessor(
@@ -46,6 +49,19 @@ fn noop(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
 
+fn style_target(this: &JsValue) -> JsResult<(NodeId, StyleTarget)> {
+    this.as_object()
+        .and_then(|o| {
+            o.downcast_ref::<ComputedStyleRef>()
+                .map(|r| (r.owner, r.target))
+        })
+        .ok_or_else(|| {
+            boa_engine::JsNativeError::typ()
+                .with_message("Invalid computed style receiver")
+                .into()
+        })
+}
+
 fn get_resolved_length(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::from(
         blitz_dom::resolved_style_property_names().len() as u32,
@@ -72,7 +88,7 @@ fn get_resolved_property_value(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let (owner, target) = style_target(this)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .trim()
         .to_ascii_lowercase();
@@ -80,7 +96,15 @@ fn get_resolved_property_value(
     let mut doc = ctx.doc.borrow_mut();
     // Resolved values of layout-dependent properties are used values, so make
     // sure style and layout are up to date before reading.
-    doc.resolve(0.0);
+    doc.resolve_at_frame_time();
+    let node_id = match target {
+        StyleTarget::Element => Some(owner),
+        StyleTarget::Before => doc.get_node(owner).and_then(|n| n.before()),
+        StyleTarget::After => doc.get_node(owner).and_then(|n| n.after()),
+    };
+    let Some(node_id) = node_id else {
+        return Ok(js_str(""));
+    };
     let value = doc.resolved_style_value(node_id, &name);
     Ok(js_str(&value))
 }

@@ -10,7 +10,7 @@
 
 use blitz_traits::node_id::NodeId;
 use std::cell::Cell;
-use std::ops::Range;
+use std::range::Range;
 use stylo_taffy::CopyStyleGetters;
 use thin_vec::ThinVec;
 
@@ -40,9 +40,9 @@ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: Nod
     // positioned against the viewport and does not scroll with it: cancel the
     // scroll the walk below (or the stacking-context root itself) applies.
     // A fixed box contained by a transformed ancestor scrolls with it.
-    if child.taffy_position() == taffy::Position::Fixed
+    if child.position() == Position::Fixed
         && let Some(cb) = current.and_then(|id| tree.get(id))
-        && cb.containing_block().is_none()
+        && cb.is_root_element()
     {
         let scroll_offset = *cb.scroll_offset();
         let viewport_scroll = tree.viewport_scroll();
@@ -182,11 +182,11 @@ impl StackingContext {
     }
 
     pub fn neg_z_range(&self) -> Range<usize> {
-        0..(self.negative_z_count as usize)
+        Range::from(0..self.negative_z_count as usize)
     }
 
     pub fn pos_z_range(&self) -> Range<usize> {
-        (self.negative_z_count as usize)..self.children.len()
+        Range::from(self.negative_z_count as usize..self.children.len())
     }
 
     pub fn neg_z_hoisted_children(
@@ -276,8 +276,10 @@ impl BaseDocument {
 
         let children = self.nodes[node_id].layout_children.borrow_mut().take();
         if let Some(children) = children {
-            let is_flex_or_grid =
-                matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+            let is_flex_or_grid = matches!(
+                display.inside(),
+                DisplayInside::Flex | DisplayInside::Grid | DisplayInside::GridLanes
+            );
 
             // Out-of-flow boxes are laid out (and painted) relative to their
             // containing block, as recorded by Taffy's out-of-flow pass in the

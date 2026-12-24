@@ -1,8 +1,8 @@
-use blitz_traits::net::Url;
+use blitz_traits::net::{Request, Url};
 use dioxus_native::prelude::*;
 use dioxus_native::use_window_event;
-use winit::event::WindowEvent;
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use dioxus_native::winit::event::WindowEvent;
+use dioxus_native::winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
 use crate::tab::{Favicon, Tab, TabId, TabStoreExt, TabStoreImplExt, tab_display_title};
 
@@ -16,7 +16,7 @@ pub fn TabStrip(
     mut tabs: Store<Vec<Tab>>,
     active_tab_id: Signal<TabId>,
     home_url: Url,
-    open_new_tab: Callback<Url>,
+    open_new_tab: Callback<Request>,
 ) -> Element {
     let switch_tab = use_callback(move |id: TabId| {
         active_tab_id.set(id);
@@ -58,7 +58,9 @@ pub fn TabStrip(
                     return;
                 }
                 match event.physical_key {
-                    PhysicalKey::Code(KeyCode::KeyT) => open_new_tab(home_url.clone()),
+                    PhysicalKey::Code(KeyCode::KeyT) => {
+                        open_new_tab(Request::get(home_url.clone()))
+                    }
                     // Keep at least one tab open, matching the close button.
                     PhysicalKey::Code(KeyCode::KeyW) if tabs.len() > 1 => {
                         close_tab(active_tab_id())
@@ -101,7 +103,7 @@ pub fn TabStrip(
             }
             div {
                 class: "tab-new",
-                onclick: move |_| open_new_tab(home_url.clone()),
+                onclick: move |_| open_new_tab(Request::get(home_url.clone())),
                 "+"
             }
         }

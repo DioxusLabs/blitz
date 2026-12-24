@@ -38,7 +38,7 @@ fn widget_size(html: &str, widget: Box<dyn Widget>) -> (f32, f32) {
         .unwrap()
         .expect("#widget not found");
     doc.mutate().set_custom_widget(node_id, widget);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let layout = doc.get_node(node_id).unwrap().final_layout();
     (layout.size.width, layout.size.height)

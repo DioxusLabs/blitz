@@ -6,6 +6,7 @@ use std::{fs, sync::Arc, time::Instant};
 use blitz_dom::traversal::TreeTraverser;
 use blitz_dom::{BaseDocument, Document as _, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_traits::time::Timestamp;
 use blitz_vibey_script::ScriptDocument;
 use log::{debug, warn};
 use regex::Regex;
@@ -143,6 +144,26 @@ pub fn run_document_scripts(ctx: &ThreadCtx, document: BaseDocument) -> ScriptDo
 pub fn pump_timers<T>(
     document: &mut ScriptDocument,
     budget: Duration,
+    check: impl FnMut(&mut ScriptDocument) -> Option<T>,
+) -> Option<T> {
+    pump(document, budget, ScriptDocument::next_timer_deadline, check)
+}
+
+/// Like [`pump_timers`], but `check` is expected to resolve a frame of the document, and the
+/// pump also keeps going while the document needs frames (see
+/// [`ScriptDocument::next_frame_deadline`]) even if it has no timers.
+pub fn pump_timers_and_frames<T>(
+    document: &mut ScriptDocument,
+    budget: Duration,
+    check: impl FnMut(&mut ScriptDocument) -> Option<T>,
+) -> Option<T> {
+    pump(document, budget, ScriptDocument::next_deadline, check)
+}
+
+fn pump<T>(
+    document: &mut ScriptDocument,
+    budget: Duration,
+    next_deadline: impl Fn(&ScriptDocument) -> Option<Timestamp>,
     mut check: impl FnMut(&mut ScriptDocument) -> Option<T>,
 ) -> Option<T> {
     let real_deadline = Instant::now() + budget;
@@ -151,14 +172,12 @@ pub fn pump_timers<T>(
         if let Some(result) = check(document) {
             return Some(result);
         }
-        match document.next_timer_deadline() {
-            Some(timer_deadline)
-                if timer_deadline <= virtual_deadline && Instant::now() < real_deadline =>
-            {
-                document.advance_clock_to(timer_deadline);
+        match next_deadline(document) {
+            Some(deadline) if deadline <= virtual_deadline && Instant::now() < real_deadline => {
+                document.advance_clock_to(deadline);
                 document.poll(None);
             }
-            // Timer budget expired, or no pending timers
+            // Budget expired, or nothing pending
             _ => return None,
         }
     }
@@ -317,7 +336,7 @@ fn parse_and_resolve_document(
     };
 
     document.as_mut().set_viewport(ctx.viewport.clone());
-    document.as_mut().resolve(0.0);
+    document.as_mut().resolve_at_time_origin();
     pump_net_provider(ctx, document.as_mut());
 
     document.into()
@@ -330,7 +349,7 @@ pub fn pump_net_provider(ctx: &ThreadCtx, document: &mut BaseDocument) {
     let start = Instant::now();
     while ctx.net_provider.pending_item_count() > 0 {
         ctx.net_provider.for_each(|_| {});
-        document.resolve(0.0);
+        document.resolve_at_frame_time();
         if Instant::now().duration_since(start).as_millis() > 500 {
             ctx.net_provider.log_pending_items();
             panic!(
@@ -340,7 +359,7 @@ pub fn pump_net_provider(ctx: &ThreadCtx, document: &mut BaseDocument) {
         }
     }
 
-    document.resolve(0.0);
+    document.resolve_at_frame_time();
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ fn inline_flex_scroller_reports_overflowing_items() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let scroll_size = |sel: &str| {
         let id = doc.query_selector(sel).unwrap().expect(sel);
@@ -53,7 +53,7 @@ fn reverse_scroll_doc(style: &str, items: &str) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 

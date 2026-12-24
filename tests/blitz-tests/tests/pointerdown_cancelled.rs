@@ -4,10 +4,12 @@
 use blitz_dom::{Document, DocumentConfig, EventDriver, EventHandler, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::mouse_pointer_event;
-use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
+use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent, UiEventData};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Cancels every `pointerdown` and records the names of the events it sees.
 #[derive(Default)]
@@ -40,15 +42,31 @@ fn a_cancelled_pointerdown_counts_towards_a_double_click_without_selecting() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let mut handler = CancelPointerDown::default();
     let mut driver = EventDriver::new(&mut doc, &mut handler);
-    for _ in 0..2 {
-        driver.handle_ui_event(UiEvent::PointerDown(mouse_pointer_event(50.0, 20.0)));
-        driver.handle_ui_event(UiEvent::PointerUp(mouse_pointer_event(50.0, 20.0)));
+    let event = mouse_pointer_event(50.0, 20.0);
+    // All clicks land in the same frame, but input time separates them into two pairs.
+    for time in [0, 100, 700, 800] {
+        let timestamp = Timestamp::from_duration(Duration::from_millis(time));
+        driver.handle_ui_event(UiEvent::new(
+            UiEventData::PointerDown(event.clone()),
+            timestamp,
+        ));
+        driver.handle_ui_event(UiEvent::new(
+            UiEventData::PointerUp(event.clone()),
+            timestamp,
+        ));
     }
 
-    assert!(handler.events.iter().any(|name| name == "dblclick"));
+    assert_eq!(
+        handler
+            .events
+            .iter()
+            .filter(|name| name.as_str() == "dblclick")
+            .count(),
+        2
+    );
     assert!(!doc.has_text_selection());
 }

@@ -26,6 +26,57 @@ fn selection_identity_and_empty_state() {
 }
 
 #[test]
+fn selectionchange_coalesces_per_target_and_requeues_during_dispatch() {
+    let mut doc = ScriptDocument::from_html(
+        "<p id='para'>abc</p><input id='field' value='abc'><textarea id='area'>abc</textarea>",
+        DocumentConfig::default(),
+    );
+    doc.eval(
+        r#"
+        const s = getSelection(), text = para.firstChild;
+        const describe = (event, target) =>
+            event.constructor === Event && event.target === target &&
+            event.isTrusted && event.bubbles === (target !== document) && !event.cancelable;
+        document.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("document:" + describe(event, document) + ":" + s);
+            if (String(s) === "ab") s.removeAllRanges();
+        });
+        field.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("input:" + describe(event, field) + ":" + field.selectionEnd);
+            if (field.selectionEnd === 2) field.setSelectionRange(3, 3);
+        });
+        area.addEventListener("selectionchange", (event) => {
+            __blitz_send_message("textarea:" + describe(event, area) + ":" + area.selectionEnd);
+        });
+        s.setBaseAndExtent(text, 0, text, 1);
+        field.setSelectionRange(0, 1);
+        area.setSelectionRange(0, 1);
+        s.setBaseAndExtent(text, 0, text, 2);
+        field.type = "checkbox";
+        void field.selectionStart; // Resolve layout and discard the text editor.
+        field.type = "text";
+        field.selectionEnd = 2;
+        area.setSelectionRange(1, 2);
+        setTimeout(() => __blitz_send_message("timer"));
+        "#,
+    );
+    assert!(doc.take_messages().is_empty());
+    doc.poll(None);
+    assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+    assert_eq!(
+        doc.take_messages(),
+        [
+            "document:true:ab",
+            "input:true:2",
+            "textarea:true:2",
+            "document:true:",
+            "input:true:3",
+            "timer",
+        ]
+    );
+}
+
+#[test]
 fn selects_math_auto_transformed_character() {
     assert_eq!(
         select(
@@ -93,6 +144,58 @@ fn maps_collapsed_whitespace_and_case_expansions() {
     "#
         ),
         ["SS", "A SS B"]
+    );
+}
+
+#[test]
+fn selects_composed_text_transforms() {
+    assert_eq!(
+        select(
+            "<div id='test' style='text-transform:uppercase full-width'>aßb</div>",
+            r#"
+        const text = test.firstChild;
+        getSelection().setBaseAndExtent(text, 1, text, 2);
+        __blitz_send_message(String(getSelection()));
+    "#
+        ),
+        ["ＳＳ"]
+    );
+}
+
+#[test]
+fn empty_inline_element_is_a_selection_endpoint() {
+    assert_eq!(
+        select(
+            "<div id='test'>a<span id='empty'></span>b</div>",
+            r#"
+        const s = getSelection();
+        s.setBaseAndExtent(empty, 0, test.lastChild, 1);
+        __blitz_send_message(String(s));
+        s.setBaseAndExtent(test.firstChild, 0, empty, 0);
+        __blitz_send_message(String(s));
+    "#
+        ),
+        ["b", "a"]
+    );
+}
+
+#[test]
+fn deeply_nested_inline_elements() {
+    // Each level must search its subtree once, not once per ancestor.
+    let html = format!(
+        "<div id='test'>{}x{}</div>",
+        "<span>".repeat(40),
+        "</span>".repeat(40)
+    );
+    assert_eq!(
+        select(
+            &html,
+            r#"
+        getSelection().setBaseAndExtent(test, 0, test, 1);
+        __blitz_send_message(String(getSelection()));
+    "#
+        ),
+        ["x"]
     );
 }
 
@@ -259,7 +362,7 @@ fn retains_dom_endpoints_when_anonymous_inline_roots_are_rebuilt() {
     let mut doc =
         ScriptDocument::from_html("<div id='test'>h<p>x</p>y</div>", DocumentConfig::default());
     doc.eval("const s = getSelection(); s.setBaseAndExtent(test.firstChild, 0, test.firstChild, 1); test.style.textTransform = 'math-auto';");
-    doc.inner_mut().resolve(0.0);
+    doc.inner_mut().resolve_at_time_origin();
     doc.eval("__blitz_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), ["ℎ"]);

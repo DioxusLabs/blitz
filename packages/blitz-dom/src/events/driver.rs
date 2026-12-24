@@ -1,9 +1,11 @@
 use crate::Document;
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData, EventDispatchSource, EventState,
-    Point, PointerCoords, UiEvent,
+    BlitzClipboardEvent, BlitzDragDataStoreMode, BlitzDragEvent, BlitzDragOperation,
+    BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, EventState, Point,
+    PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 
 pub trait EventHandler {
     fn handle_event(
@@ -38,11 +40,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         EventDriver { doc, handler }
     }
 
-    pub fn handle_pointer_move(&mut self, event: &BlitzPointerEvent) -> Option<NodeId> {
+    pub fn handle_pointer_move(
+        &mut self,
+        event: &BlitzPointerEvent,
+        timestamp: Timestamp,
+    ) -> Option<NodeId> {
         let mut doc = self.doc.inner_mut();
 
         let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_hover_to(event.page_x(), event.page_y());
+        let changed = doc.set_pointer_hover_to(event.id, event.client_x(), event.client_y());
         let hover_node_id = doc.hover_node_id;
 
         drop(doc);
@@ -51,20 +57,20 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             return prev_hover_node_id;
         }
 
-        self.dispatch_hover_change(prev_hover_node_id, hover_node_id, event);
+        self.dispatch_hover_change(prev_hover_node_id, hover_node_id, event, timestamp);
 
         hover_node_id
     }
 
     /// End hover when the pointer leaves the document, dispatching out/leave
     /// events to the previously hovered chain
-    pub fn handle_pointer_leave(&mut self, event: &BlitzPointerEvent) {
+    pub fn handle_pointer_leave(&mut self, event: &BlitzPointerEvent, timestamp: Timestamp) {
         let mut doc = self.doc.inner_mut();
         let prev_hover_node_id = doc.hover_node_id;
         doc.clear_hover();
         drop(doc);
 
-        self.dispatch_hover_change(prev_hover_node_id, None, event);
+        self.dispatch_hover_change(prev_hover_node_id, None, event, timestamp);
     }
 
     fn dispatch_hover_change(
@@ -72,6 +78,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         prev_hover_node_id: Option<NodeId>,
         hover_node_id: Option<NodeId>,
         event: &BlitzPointerEvent,
+        timestamp: Timestamp,
     ) {
         let doc = self.doc.inner();
         let mut old_chain = prev_hover_node_id
@@ -98,17 +105,9 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let is_mouse = event.is_mouse();
 
         if let Some(target) = prev_hover_node_id {
-            self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::PointerOut(event.clone()),
-                EventDispatchSource::Input,
-            ));
+            self.dispatch_input_event(target, DomEventData::PointerOut(event.clone()), timestamp);
             if is_mouse {
-                self.handle_dom_event(DomEvent::new(
-                    target,
-                    DomEventData::MouseOut(event.clone()),
-                    EventDispatchSource::Input,
-                ));
+                self.dispatch_input_event(target, DomEventData::MouseOut(event.clone()), timestamp);
             }
 
             // Send an mouseleave event to all old elements on the chain
@@ -117,34 +116,30 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 .unwrap_or(&[])
                 .iter()
             {
-                self.handle_dom_event(DomEvent::new(
+                self.dispatch_input_event(
                     *node_id,
                     DomEventData::PointerLeave(event.clone()),
-                    EventDispatchSource::Input,
-                ));
+                    timestamp,
+                );
                 if is_mouse {
-                    self.handle_dom_event(DomEvent::new(
+                    self.dispatch_input_event(
                         *node_id,
                         DomEventData::MouseLeave(event.clone()),
-                        EventDispatchSource::Input,
-                    ));
+                        timestamp,
+                    );
                 }
             }
         }
 
         if let Some(target) = hover_node_id {
-            self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::PointerOver(event.clone()),
-                EventDispatchSource::Input,
-            ));
+            self.dispatch_input_event(target, DomEventData::PointerOver(event.clone()), timestamp);
 
             if is_mouse {
-                self.handle_dom_event(DomEvent::new(
+                self.dispatch_input_event(
                     target,
                     DomEventData::MouseOver(event.clone()),
-                    EventDispatchSource::Input,
-                ));
+                    timestamp,
+                );
             }
 
             // Send an mouseenter event to all new elements on the chain
@@ -153,20 +148,69 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 .unwrap_or(&[])
                 .iter()
             {
-                self.handle_dom_event(DomEvent::new(
+                self.dispatch_input_event(
                     *node_id,
                     DomEventData::PointerEnter(event.clone()),
-                    EventDispatchSource::Input,
-                ));
+                    timestamp,
+                );
 
                 if is_mouse {
-                    self.handle_dom_event(DomEvent::new(
+                    self.dispatch_input_event(
                         *node_id,
                         DomEventData::MouseEnter(event.clone()),
-                        EventDispatchSource::Input,
-                    ));
+                        timestamp,
+                    );
                 }
             }
+        }
+    }
+
+    /// Move the drag target to the node under a drag, dispatching `dragenter` to the new
+    /// target and then `dragleave` to the old one
+    fn handle_drag_move(&mut self, event: &BlitzDragEvent, timestamp: Timestamp) -> Option<NodeId> {
+        let mut doc = self.doc.inner_mut();
+        let prev_target = doc
+            .drag_target_node_id
+            .filter(|id| doc.get_node(*id).is_some());
+        let target = doc
+            .hit(event.client_x(), event.client_y())
+            .and_then(|hit| doc.nearest_non_anonymous_ancestor(hit.node_id))
+            .or_else(|| doc.try_root_element().map(|el| el.id));
+        doc.drag_target_node_id = target;
+        drop(doc);
+
+        if target != prev_target {
+            if let Some(target) = target {
+                self.dispatch_input_event(
+                    target,
+                    DomEventData::DragEnter(event.clone()),
+                    timestamp,
+                );
+            }
+            if let Some(prev_target) = prev_target {
+                self.dispatch_input_event(
+                    prev_target,
+                    DomEventData::DragLeave(event.clone()),
+                    timestamp,
+                );
+            }
+        }
+
+        target
+    }
+
+    /// End a drag over the document without a drop, dispatching `dragleave` to the
+    /// drag target
+    fn handle_drag_leave(&mut self, event: &BlitzDragEvent, timestamp: Timestamp) {
+        let mut doc = self.doc.inner_mut();
+        let target = doc
+            .drag_target_node_id
+            .take()
+            .filter(|id| doc.get_node(*id).is_some());
+        drop(doc);
+
+        if let Some(target) = target {
+            self.dispatch_input_event(target, DomEventData::DragLeave(event.clone()), timestamp);
         }
     }
 
@@ -174,66 +218,139 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         // Events queued on the document since a driver last ran come before the new event
         self.flush_pending_events();
 
+        let UiEvent { timestamp, data } = event;
+        self.dispatch_ui_event(data, timestamp);
+    }
+
+    fn dispatch_ui_event(&mut self, event: UiEventData, timestamp: Timestamp) {
+        if matches!(event, UiEventData::WindowFocus | UiEventData::WindowBlur) {
+            self.doc
+                .inner_mut()
+                .set_window_focused(matches!(event, UiEventData::WindowFocus), timestamp);
+            self.flush_pending_events();
+            return;
+        }
+
         let doc = self.doc.inner();
 
         // A non-hovering pointer (finger) ends hover once it is lifted or cancelled
         let mut hover_end_event = None;
+        // Lifting or cancelling a pointer ends its capture
+        let mut capture_end_event = None;
         let mut hover_node_id = doc.hover_node_id;
         let focussed_node_id = doc.focus_node_id;
+        let mut drag_target = None;
         let prev_hover = doc.hover_state();
         drop(doc);
 
         // A document the pointer has left has no say over the cursor
-        let is_leave = matches!(event, UiEvent::PointerLeave(_));
+        let is_leave = matches!(event, UiEventData::PointerLeave(_));
 
         // Update document input state (hover, focus, active, etc)
         match &event {
-            UiEvent::PointerMove(event) => {
-                hover_node_id = self.handle_pointer_move(event);
+            UiEventData::PointerMove(event) => {
+                hover_node_id = self.handle_pointer_move(event, timestamp);
             }
-            UiEvent::PointerDown(event) => {
-                hover_node_id = self.handle_pointer_move(event);
+            UiEventData::PointerDown(event) => {
+                hover_node_id = self.handle_pointer_move(event, timestamp);
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
+                if let Some(target) = hover_node_id
+                    && doc.focus_node_id == Some(target)
+                {
+                    doc.finish_pending_composition(target, timestamp);
+                }
             }
-            UiEvent::PointerUp(event) => {
-                hover_node_id = self.handle_pointer_move(event);
+            UiEventData::PointerUp(event) => {
+                hover_node_id = self.handle_pointer_move(event, timestamp);
                 let mut doc = self.doc.inner_mut();
                 doc.unactive_node();
+                capture_end_event = Some(event.clone());
 
-                if event.is_primary && matches!(event.id, BlitzPointerId::Finger(_)) {
+                if event.is_primary && event.is_finger() {
                     hover_end_event = Some(event.clone());
                 }
             }
-            UiEvent::PointerCancel(event) => {
-                hover_node_id = self.handle_pointer_move(event);
+            UiEventData::PointerCancel(event) => {
+                hover_node_id = self.handle_pointer_move(event, timestamp);
                 let mut doc = self.doc.inner_mut();
                 doc.unactive_node();
+                capture_end_event = Some(event.clone());
 
-                if event.is_primary && matches!(event.id, BlitzPointerId::Finger(_)) {
+                if event.is_primary && event.is_finger() {
                     hover_end_event = Some(event.clone());
                 }
             }
-            UiEvent::PointerLeave(event) => {
-                self.handle_pointer_leave(event);
+            // A captured pointer keeps hovering its capture target outside the document
+            UiEventData::PointerLeave(event)
+                if self.doc.inner().pointer_capture_target(event.id).is_some() =>
+            {
+                return;
+            }
+            UiEventData::PointerLeave(event) => {
+                self.handle_pointer_leave(event, timestamp);
                 hover_node_id = None;
+            }
+            UiEventData::DragOver(event) => {
+                // `dragenter` and `dragover` start out proposing the operation the
+                // source prefers. The data itself can't be read until the drop.
+                let mut data_transfer = event.data_transfer_mut();
+                data_transfer.set_mode(BlitzDragDataStoreMode::Protected);
+                let drop_effect = data_transfer.default_drop_effect(data_transfer.drop_effect());
+                data_transfer.set_drop_effect(drop_effect);
+                drop(data_transfer);
+
+                drag_target = self.handle_drag_move(event, timestamp);
+
+                // Nothing to drop on rejects the drop. Otherwise `dragover` starts from
+                // the same `dropEffect` that `dragenter` did.
+                let drop_effect = match drag_target {
+                    Some(_) => drop_effect,
+                    None => BlitzDragOperation::None,
+                };
+                event.data_transfer_mut().set_drop_effect(drop_effect);
+            }
+            // A drop goes to the node that the last `DragOver` accepted it for, not to
+            // whatever is under the pointer now
+            UiEventData::Drop(event) => {
+                let mut doc = self.doc.inner_mut();
+                drag_target = doc
+                    .drag_target_node_id
+                    .take()
+                    .filter(|id| doc.get_node(*id).is_some());
+                drop(doc);
+
+                if drag_target.is_none() {
+                    event
+                        .data_transfer_mut()
+                        .set_drop_effect(BlitzDragOperation::None);
+                    return;
+                }
+            }
+            UiEventData::DragLeave(event) => {
+                self.handle_drag_leave(event, timestamp);
+                return;
             }
             _ => {}
         };
 
         let target = match event {
-            UiEvent::PointerMove(_) => hover_node_id,
-            UiEvent::PointerUp(_) => hover_node_id,
-            UiEvent::PointerDown(_) => hover_node_id,
-            UiEvent::PointerCancel(_) => hover_node_id,
-            UiEvent::PointerLeave(_) => hover_node_id,
-            UiEvent::Wheel(_) => hover_node_id,
-            UiEvent::KeyUp(_) => focussed_node_id,
-            UiEvent::KeyDown(_) => focussed_node_id,
-            UiEvent::Ime(_) => focussed_node_id,
-            UiEvent::Paste(_) => focussed_node_id,
-            UiEvent::AppleStandardKeybinding(_) => focussed_node_id,
+            UiEventData::PointerMove(_) => hover_node_id,
+            UiEventData::PointerUp(_) => hover_node_id,
+            UiEventData::PointerDown(_) => hover_node_id,
+            UiEventData::PointerCancel(_) => hover_node_id,
+            UiEventData::PointerLeave(_) => hover_node_id,
+            UiEventData::Wheel(_) => hover_node_id,
+            UiEventData::KeyUp(_) => focussed_node_id,
+            UiEventData::KeyDown(_) => focussed_node_id,
+            UiEventData::Ime(_) => focussed_node_id,
+            UiEventData::Paste(_) => focussed_node_id,
+            UiEventData::AppleStandardKeybinding(_) => focussed_node_id,
+            UiEventData::DragOver(_) => drag_target,
+            UiEventData::DragLeave(_) => drag_target,
+            UiEventData::Drop(_) => drag_target,
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
         // Fall back to the root element. A document without a root element (e.g. an
         // empty iframe sub-document) has no event target, so there is nothing to do.
@@ -243,61 +360,101 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         };
 
         match event {
-            UiEvent::PointerMove(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerMove(data))
+            UiEventData::PointerMove(data) => {
+                self.handle_input_pointer_event(target, DomEventData::PointerMove(data), timestamp)
             }
-            UiEvent::PointerUp(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerUp(data))
+            UiEventData::PointerUp(data) => {
+                self.handle_input_pointer_event(target, DomEventData::PointerUp(data), timestamp)
             }
-            UiEvent::PointerDown(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerDown(data))
+            UiEventData::PointerDown(data) => {
+                self.handle_input_pointer_event(target, DomEventData::PointerDown(data), timestamp)
             }
-            UiEvent::PointerCancel(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerCancel(data))
-            }
+            UiEventData::PointerCancel(data) => self.handle_input_pointer_event(
+                target,
+                DomEventData::PointerCancel(data),
+                timestamp,
+            ),
             // Out/leave events were dispatched by `handle_pointer_leave`
-            UiEvent::PointerLeave(_) => {}
-            UiEvent::Wheel(data) => self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::Wheel(data),
-                EventDispatchSource::Input,
-            )),
-            UiEvent::KeyUp(data) => self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::KeyUp(data),
-                EventDispatchSource::Input,
-            )),
-            UiEvent::KeyDown(data) => self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::KeyDown(data),
-                EventDispatchSource::Input,
-            )),
-            UiEvent::Ime(data) => self.handle_dom_event(DomEvent::new(
-                target,
-                DomEventData::Ime(data),
-                EventDispatchSource::Input,
-            )),
-            UiEvent::Paste(text) => {
-                super::ime::handle_ime_event(
-                    &mut self.doc.inner_mut(),
-                    blitz_traits::events::BlitzImeEvent::Commit(text),
-                );
-                self.flush_pending_events();
+            UiEventData::PointerLeave(_) => {}
+            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
+            UiEventData::Wheel(data) => {
+                self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
             }
-            UiEvent::AppleStandardKeybinding(data) => {
+            UiEventData::KeyUp(mut data) => {
+                data.is_composing |= self.doc.inner().is_composing_node(target);
+                self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
+            }
+            UiEventData::KeyDown(mut data) => {
+                let mut doc = self.doc.inner_mut();
+                doc.finish_pending_composition(target, timestamp);
+                data.is_composing |= doc.is_composing_node(target);
+                drop(doc);
+                self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
+            }
+            UiEventData::Ime(data) => {
+                self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
+            }
+            UiEventData::Paste(text) => {
+                let mut doc = self.doc.inner_mut();
+                // The text input being pasted into may be focused in a focused sub-document
+                if let Some(sub_doc) = doc.subdoc_mut(target) {
+                    sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
+                } else {
+                    let target = focussed_node_id
+                        .or_else(|| doc.find_body_node().map(|body| body.id))
+                        .unwrap_or(target);
+                    drop(doc);
+                    self.dispatch_input_event(
+                        target,
+                        DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
+                        timestamp,
+                    );
+                }
+            }
+            UiEventData::AppleStandardKeybinding(data) => {
                 let mut dom_event = DomEvent::new(
                     target,
                     DomEventData::AppleStandardKeybinding(data),
                     EventDispatchSource::Input,
+                    timestamp,
                 );
                 self.run_default_action(&mut dom_event, false);
                 self.flush_pending_events();
             }
+            UiEventData::DragOver(data) => {
+                self.dispatch_input_event(target, DomEventData::DragOver(data), timestamp)
+            }
+            // `dragleave` was dispatched by `handle_drag_leave`
+            UiEventData::DragLeave(_) => {}
+            UiEventData::Drop(data) => {
+                // The last `dragover` left the operation a drop would perform in
+                // `dropEffect`. A drop that nothing accepted is a drag that left.
+                let accepted = data.data_transfer().drop_effect() != BlitzDragOperation::None;
+                let data = if accepted {
+                    data.data_transfer_mut()
+                        .set_mode(BlitzDragDataStoreMode::ReadOnly);
+                    DomEventData::Drop(data)
+                } else {
+                    DomEventData::DragLeave(data)
+                };
+                self.dispatch_input_event(target, data, timestamp);
+            }
         };
+
+        // The pointer goes back to hovering whatever is under it
+        if let Some(event) = capture_end_event
+            && self
+                .doc
+                .inner_mut()
+                .release_pointer_capture_at(event.id, None, timestamp)
+        {
+            self.handle_pointer_move(&event, timestamp);
+            self.flush_pending_events();
+        }
 
         // Update document input state (hover, focus, active, etc)
         if let Some(event) = hover_end_event {
-            self.handle_pointer_leave(&event);
+            self.handle_pointer_leave(&event, timestamp);
         }
 
         // Update the cursor once the event (including any forwarding to a
@@ -313,8 +470,13 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         self.flush_pending_events();
     }
 
-    fn handle_input_pointer_event(&mut self, target: NodeId, data: DomEventData) {
-        let event = DomEvent::new(target, data, EventDispatchSource::Input);
+    fn handle_input_pointer_event(
+        &mut self,
+        target: NodeId,
+        data: DomEventData,
+        timestamp: Timestamp,
+    ) {
+        let event = DomEvent::new(target, data, EventDispatchSource::Input, timestamp);
         self.doc.inner_mut().queue_event(event);
         self.flush_pending_events();
     }
@@ -351,32 +513,44 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
 
         let mut event_state = EventState::default();
         event_state = self.run_handler_event(&mut ptr_event, event_state);
+        let mut default_prevented = is_default_prevented(&ptr_event, &event_state);
 
         // Generate the corresponding compatibility event (mouse events for the
         // mouse, touch events for fingers and pen/stylus input) and expose it to
         // script. The default action is always run on the pointer event, after the
         // compatibility event's handlers (which can also prevent it), so that the
         // shell layer and default actions remain pointer-based.
-        if !event_state.is_cancelled() {
+        if !default_prevented {
             if data.is_mouse() {
                 if let Some(make_mouse_data) = make_mouse_data {
-                    let mut mouse_event =
-                        DomEvent::new(target, make_mouse_data(data), EventDispatchSource::Input);
+                    let mut mouse_event = DomEvent::new(
+                        target,
+                        make_mouse_data(data),
+                        EventDispatchSource::Input,
+                        ptr_event.timestamp,
+                    );
                     event_state = self.run_handler_event(&mut mouse_event, event_state);
+                    default_prevented = is_default_prevented(&mouse_event, &event_state);
                 }
             } else if data.is_finger() || data.is_pen() {
-                let mut touch_event =
-                    DomEvent::new(target, make_touch_data(data), EventDispatchSource::Input);
+                let mut touch_event = DomEvent::new(
+                    target,
+                    make_touch_data(data),
+                    EventDispatchSource::Input,
+                    ptr_event.timestamp,
+                );
                 event_state = self.run_handler_event(&mut touch_event, event_state);
+                default_prevented = is_default_prevented(&touch_event, &event_state);
             }
         }
 
-        self.run_default_action(&mut ptr_event, event_state.is_cancelled());
+        self.run_default_action(&mut ptr_event, default_prevented);
     }
 
     fn dispatch_event(&mut self, mut event: DomEvent) {
         let event_state = self.run_handler_event(&mut event, EventState::default());
-        self.run_default_action(&mut event, event_state.is_cancelled());
+        let default_prevented = is_default_prevented(&event, &event_state);
+        self.run_default_action(&mut event, default_prevented);
     }
 
     /// Dispatch the events queued on the document (see [`BaseDocument::queue_event`]) until
@@ -391,9 +565,22 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     pub fn flush_pending_events(&mut self) {
         const MAX_EVENTS_PER_FLUSH: usize = 1024;
 
-        for _ in 0..MAX_EVENTS_PER_FLUSH {
-            let Some(event) = self.doc.inner_mut().pop_pending_event() else {
-                return;
+        // Scrollers which settled since they last moved (e.g. after an instant
+        // programmatic scroll) fire scrollend after their final scroll event
+        self.doc.inner_mut().queue_scrollend_events();
+
+        // Observe an empty queue even when the last event used the entire budget.
+        for dispatched in 0..=MAX_EVENTS_PER_FLUSH {
+            if dispatched == MAX_EVENTS_PER_FLUSH && self.doc.inner().has_pending_events() {
+                break;
+            }
+            let event = {
+                let mut doc = self.doc.inner_mut();
+                let Some(event) = doc.pop_pending_event() else {
+                    doc.on_event_queue_drained();
+                    return;
+                };
+                event
             };
             match event.source {
                 EventDispatchSource::Input => self.dispatch_input_pointer_event(event),
@@ -454,11 +641,18 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             | DomEventData::TouchMove(data)
             | DomEventData::TouchCancel(data)
             | DomEventData::Click(data)
+            | DomEventData::AuxClick(data)
             | DomEventData::ContextMenu(data)
             | DomEventData::DoubleClick(data) => {
                 self.adjust_element_coords(event.target, &data.coords, &mut data.element)
             }
             DomEventData::Wheel(data) => {
+                self.adjust_element_coords(event.target, &data.coords, &mut data.element)
+            }
+            DomEventData::DragEnter(data)
+            | DomEventData::DragOver(data)
+            | DomEventData::DragLeave(data)
+            | DomEventData::Drop(data) => {
                 self.adjust_element_coords(event.target, &data.coords, &mut data.element)
             }
             _ => {}
@@ -471,6 +665,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         event_state
     }
 
+    fn dispatch_input_event(&mut self, target: NodeId, data: DomEventData, timestamp: Timestamp) {
+        self.handle_dom_event(DomEvent::new(
+            target,
+            data,
+            EventDispatchSource::Input,
+            timestamp,
+        ));
+    }
+
     /// Hand an event to the document once its handlers have run. This happens for every
     /// event, including one whose default action was prevented: the document decides what,
     /// if anything, it still has to do with it.
@@ -479,4 +682,9 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             .inner_mut()
             .handle_dom_event(event, default_prevented);
     }
+}
+
+/// `preventDefault()` does nothing on an event that isn't cancelable
+fn is_default_prevented(event: &DomEvent, event_state: &EventState) -> bool {
+    event.cancelable && event_state.is_cancelled()
 }

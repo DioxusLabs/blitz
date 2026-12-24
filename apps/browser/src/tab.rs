@@ -84,11 +84,10 @@ impl<Lens> Store<Tab, Lens> {
 
 pub fn open_tab(
     mut tabs: Store<Vec<Tab>>,
-    url: Url,
+    initial_request: Request,
     net_provider: Arc<StdNetProvider>,
 ) -> Store<Tab, impl Writable<Target = Tab> + Copy> {
     let id = next_tab_id();
-    let initial_request = Request::get(url);
     let history: SyncStore<History> = Store::new_maybe_sync(History::new(initial_request));
 
     tabs.push(Tab {
@@ -294,9 +293,77 @@ pub fn Favicon(url: Option<Url>, class: &'static str) -> Element {
 
 #[cfg(test)]
 mod tests {
-    use dioxus_core::Properties;
+    use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
+    use blitz_traits::net::{Body, Bytes, Method};
+    use dioxus_vdom::Properties;
+    use tokio::sync::mpsc::{self, error::TryRecvError};
 
     use super::*;
+    use crate::history::{BrowserNavProvider, NewTabRequests};
+
+    #[test]
+    fn navigation_targets_route_requests_to_the_correct_tab() {
+        fn app() -> Element {
+            let tabs = use_store(Vec::new);
+            let net_provider = Arc::new(StdNetProvider::new(None));
+            let initial_url = Url::parse("https://example.com/start").unwrap();
+            let tab = open_tab(
+                tabs,
+                Request::get(initial_url.clone()),
+                net_provider.clone(),
+            );
+            let history = tab.nav_history();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let provider = BrowserNavProvider {
+                history,
+                new_tab_requests: NewTabRequests(tx),
+            };
+
+            let url = Url::parse("https://example.com/submit").unwrap();
+            let body = Bytes::from_static(b"hello");
+            provider.navigate_to(
+                NavigationOptions::new(url.clone(), Some("text/plain".into()), 0)
+                    .with_method(Method::POST)
+                    .with_document_resource(Body::Bytes(body.clone()))
+                    .with_target(NavigationTarget::Blank),
+            );
+
+            assert_eq!(history.current_url().read().url, initial_url);
+            let new_tab = open_tab(tabs, rx.try_recv().unwrap(), net_provider);
+            let new_history = new_tab.nav_history();
+            let request = new_history.current_url().read().clone();
+            assert_eq!(request.url, url);
+            assert_eq!(request.method, Method::POST);
+            assert_eq!(request.content_type.as_deref(), Some("text/plain"));
+            assert!(matches!(request.body, Body::Bytes(bytes) if bytes == body));
+            assert!(!new_history.has_back());
+
+            for (target, path) in [
+                (NavigationTarget::Self_, "self"),
+                (NavigationTarget::Parent, "parent"),
+                (NavigationTarget::Top, "top"),
+            ] {
+                let url = initial_url.join(path).unwrap();
+                provider
+                    .navigate_to(NavigationOptions::new(url.clone(), None, 0).with_target(target));
+                assert_eq!(history.current_url().read().url, url);
+                assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+            }
+
+            drop(rx);
+            provider.navigate_to(
+                NavigationOptions::new(initial_url.clone(), None, 0)
+                    .with_target(NavigationTarget::Blank),
+            );
+            assert_eq!(
+                history.current_url().read().url,
+                initial_url.join("top").unwrap()
+            );
+            VNode::empty()
+        }
+
+        VirtualDom::new(app).rebuild_in_place();
+    }
 
     #[test]
     fn tab_lens_survives_webview_props_replacement() {

@@ -395,5 +395,7 @@ fn main() {
     };
 
     let event_loop = EventLoop::new().unwrap();
-    event_loop.run_app(app).expect("Event loop failed");
+    event_loop
+        .run_app(Box::new(app))
+        .expect("Event loop failed");
 }
