@@ -69,6 +69,12 @@ pub struct ScrollbarRef {
     pub axis: AbsoluteAxis,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScrollbarHit {
+    pub(crate) scrollbar: ScrollbarRef,
+    pub(crate) on_thumb: bool,
+}
+
 /// The computed value of `scrollbar-width` (css-scrollbars-1).
 pub use style::properties::generated::longhands::scrollbar_width::computed_value::T as ScrollbarWidth;
 
@@ -233,28 +239,54 @@ impl Node {
         scroll_extent / track_play
     }
 
-    /// The scrollbar thumb containing the given point (in this node's
-    /// border-box coordinates), if any. The `scrollbars` feature's single
-    /// behavioral gate: returning `None` keeps unpainted thumbs from ever
-    /// claiming pointer events.
-    pub(crate) fn scrollbar_at_local(&self, x: f64, y: f64) -> Option<ScrollbarRef> {
+    pub fn scrollbar_track(&self, axis: AbsoluteAxis) -> Option<KurboRect> {
+        if !self.wants_scrollbar(axis) {
+            return None;
+        }
+        let thumb = self.scrollbar_thumb(axis)?;
+        let port = self.scrollport();
+        Some(match axis {
+            AbsoluteAxis::Horizontal => KurboRect::new(port.x0, thumb.y0, port.x1, port.y1),
+            AbsoluteAxis::Vertical => KurboRect::new(thumb.x0, port.y0, port.x1, port.y1),
+        })
+    }
+
+    pub(crate) fn scrollbar_at_local(&self, x: f64, y: f64) -> Option<ScrollbarHit> {
         if !cfg!(feature = "scrollbars") {
             return None;
         }
+        let pt = kurbo::Point::new(x, y);
+        let mut track_hit = None;
         for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
             if !self.wants_scrollbar(axis) {
                 continue;
             }
-            if let Some(thumb) = self.scrollbar_thumb(axis)
-                && thumb.contains(kurbo::Point::new(x, y))
+            let Some(thumb) = self.scrollbar_thumb(axis) else {
+                continue;
+            };
+            if thumb.contains(pt) {
+                return Some(ScrollbarHit {
+                    scrollbar: ScrollbarRef {
+                        node_id: self.id,
+                        axis,
+                    },
+                    on_thumb: true,
+                });
+            }
+            if track_hit.is_none()
+                && let Some(track) = self.scrollbar_track(axis)
+                && track.contains(pt)
             {
-                return Some(ScrollbarRef {
-                    node_id: self.id,
-                    axis,
+                track_hit = Some(ScrollbarHit {
+                    scrollbar: ScrollbarRef {
+                        node_id: self.id,
+                        axis,
+                    },
+                    on_thumb: false,
                 });
             }
         }
-        None
+        track_hit
     }
 }
 
