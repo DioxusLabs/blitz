@@ -6,7 +6,7 @@ use stylo_taffy::CopyStyleGetters;
 use blitz_traits::{
     events::{
         BlitzInputEvent, BlitzPointerEvent, DomEventData, MouseEventButton, MouseEventButtons,
-        PointerKind,
+        PointerKind, UiEventData,
     },
     navigation::{NavigationOptions, NavigationTarget},
     time::Timestamp,
@@ -17,9 +17,12 @@ use style_dom::ElementState;
 use taffy::AbsoluteAxis;
 
 use crate::{
-    BaseDocument,
+    BaseDocument, ScrollBehavior,
     node::{ScrollbarRef, SpecialElementData},
-    scrolling::{FlingState, ScrollAnimationState},
+    scrolling::{
+        FlingState, ScrollAmount, ScrollAnimationState, ScrollOverflow, ScrollRequest,
+        ScrollSource, ScrollTarget,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -214,6 +217,161 @@ fn touch_action_pan_axes(doc: &BaseDocument, node_id: NodeId) -> (bool, bool) {
     (allow_x, allow_y)
 }
 
+impl BaseDocument {
+    pub(crate) fn end_scrollbar_drag(&mut self, clear_hover: bool) {
+        if let DragMode::ScrollbarDrag(state) = self.drag_mode.take() {
+            if self
+                .nodes
+                .get(state.scrollbar.node_id)
+                .is_some_and(|node| node.flags.is_in_document())
+            {
+                self.show_scrollbars(state.scrollbar.node_id);
+            }
+            if clear_hover {
+                self.hovered_scrollbar = None;
+            }
+            self.shell_provider.request_redraw();
+        }
+    }
+
+    pub(crate) fn handle_scrollbar_ui_event(
+        &mut self,
+        event: &UiEventData,
+        timestamp: Timestamp,
+    ) -> bool {
+        match event {
+            UiEventData::PointerDown(ev) => {
+                if matches!(self.drag_mode, DragMode::ScrollbarDrag(_)) {
+                    if ev.button != MouseEventButton::Main || !ev.is_primary {
+                        return true;
+                    }
+                    self.end_scrollbar_drag(true);
+                }
+
+                if ev.button != MouseEventButton::Main
+                    || !ev.is_primary
+                    || self.pointer_capture_target(ev.id).is_some()
+                {
+                    return false;
+                }
+
+                let (x, y) = (ev.client_x(), ev.client_y());
+                let (_, Some(scrollbar)) = self.hit_with_scrollbar(x, y) else {
+                    return false;
+                };
+                if self.scrollbar_opacity(scrollbar.node_id) <= 0.0 {
+                    return false;
+                }
+
+                self.scroll_animation = ScrollAnimationState::None;
+                self.mousedown_node_id = None;
+                self.last_client_pointer_position = Some(taffy::Point { x, y });
+                self.hovered_scrollbar = Some(scrollbar);
+                self.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
+                    scrollbar,
+                    last_pos: match scrollbar.axis {
+                        AbsoluteAxis::Horizontal => ev.page_x(),
+                        AbsoluteAxis::Vertical => ev.page_y(),
+                    },
+                });
+                self.show_scrollbars(scrollbar.node_id);
+                self.shell_provider.request_redraw();
+                true
+            }
+            UiEventData::PointerMove(ev) => {
+                let DragMode::ScrollbarDrag(state) = self.drag_mode else {
+                    return false;
+                };
+                if !ev.is_primary {
+                    return true;
+                }
+
+                let ScrollbarRef { node_id, axis } = state.scrollbar;
+                let node_alive = self
+                    .nodes
+                    .get(node_id)
+                    .is_some_and(|node| node.flags.is_in_document());
+                if !node_alive {
+                    self.end_scrollbar_drag(true);
+                    return false;
+                }
+
+                if ev.is_mouse() && !ev.buttons.contains(MouseEventButtons::Primary) {
+                    self.end_scrollbar_drag(true);
+                    return false;
+                }
+
+                let (x, y) = (ev.client_x(), ev.client_y());
+                self.last_client_pointer_position = Some(taffy::Point { x, y });
+
+                let pos = match axis {
+                    AbsoluteAxis::Horizontal => ev.page_x(),
+                    AbsoluteAxis::Vertical => ev.page_y(),
+                };
+                let delta_px = (pos - state.last_pos) as f64;
+                if let DragMode::ScrollbarDrag(active) = &mut self.drag_mode {
+                    active.last_pos = pos;
+                }
+
+                let ratio = self.nodes[node_id].scrollbar_drag_ratio(axis);
+                let delta = match axis {
+                    AbsoluteAxis::Horizontal => crate::util::Point {
+                        x: delta_px * ratio,
+                        y: 0.0,
+                    },
+                    AbsoluteAxis::Vertical => crate::util::Point {
+                        x: 0.0,
+                        y: delta_px * ratio,
+                    },
+                };
+                if self.scroll(ScrollRequest {
+                    target: ScrollTarget::Node(node_id),
+                    amount: ScrollAmount::By(delta),
+                    overflow: ScrollOverflow::Clamp,
+                    source: ScrollSource::User,
+                    behavior: ScrollBehavior::Instant,
+                    interrupt_animation: true,
+                    timestamp,
+                }) {
+                    self.shell_provider.request_redraw();
+                }
+                true
+            }
+            UiEventData::PointerUp(ev) => {
+                if !matches!(self.drag_mode, DragMode::ScrollbarDrag(_)) {
+                    return false;
+                }
+                if ev.button != MouseEventButton::Main || !ev.is_primary {
+                    return true;
+                }
+                self.mousedown_node_id = None;
+                self.end_scrollbar_drag(ev.is_finger());
+                if !ev.is_finger() {
+                    let prev_hover = self.hover_state();
+                    self.set_hover_to(ev.client_x(), ev.client_y());
+                    if self.hover_state() != prev_hover {
+                        self.update_cursor();
+                    }
+                }
+                true
+            }
+            UiEventData::PointerCancel(ev) => {
+                if !matches!(self.drag_mode, DragMode::ScrollbarDrag(_)) {
+                    return false;
+                }
+                if !ev.is_primary {
+                    return true;
+                }
+                self.mousedown_node_id = None;
+                self.end_scrollbar_drag(true);
+                true
+            }
+            UiEventData::PointerLeave(_) => matches!(self.drag_mode, DragMode::ScrollbarDrag(_)),
+            _ => false,
+        }
+    }
+}
+
 pub(crate) fn handle_pointermove(
     doc: &mut BaseDocument,
     target: NodeId,
@@ -278,26 +436,6 @@ pub(crate) fn handle_pointermove(
         let (dx, dy) = state.update(timestamp, event.screen_x(), event.screen_y());
 
         let has_changed = doc.scroll_chain_by(Some(target), dx, dy, timestamp);
-        return has_changed;
-    }
-
-    if let DragMode::ScrollbarDrag(state) = &mut doc.drag_mode {
-        let ScrollbarRef { node_id, axis } = state.scrollbar;
-        let pos = match axis {
-            AbsoluteAxis::Horizontal => event.page_x(),
-            AbsoluteAxis::Vertical => event.page_y(),
-        };
-        let delta_px = (pos - state.last_pos) as f64;
-        state.last_pos = pos;
-
-        // Thumb px -> content px. scroll_by uses wheel-delta semantics
-        // (positive delta decreases the offset), so negate.
-        let ratio = doc.nodes[node_id].scrollbar_drag_ratio(axis);
-        let (dx, dy) = match axis {
-            AbsoluteAxis::Horizontal => (-delta_px * ratio, 0.0),
-            AbsoluteAxis::Vertical => (0.0, -delta_px * ratio),
-        };
-        let has_changed = doc.scroll_chain_by(Some(node_id), dx, dy, timestamp);
         return has_changed;
     }
 
@@ -439,25 +577,6 @@ pub(crate) fn handle_pointerdown(
         }
         return;
     };
-
-    // Scrollbar thumb drags take precedence over content interactions and
-    // are not dispatched to the page (matching native scrollbars). A
-    // faded-out thumb doesn't capture: the click goes to the content.
-    if button == MouseEventButton::Main {
-        if let (_, Some(scrollbar)) = doc.hit_with_scrollbar(x, y)
-            && doc.scrollbar_opacity(scrollbar.node_id) > 0.0
-        {
-            doc.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
-                scrollbar,
-                last_pos: match scrollbar.axis {
-                    AbsoluteAxis::Horizontal => event.page_x(),
-                    AbsoluteAxis::Vertical => event.page_y(),
-                },
-            });
-            doc.shell_provider.request_redraw();
-            return;
-        }
-    }
 
     // Use hit.node_id for determining the actual clicked element.
     // This may differ from `target` for anonymous blocks (which are layout children
