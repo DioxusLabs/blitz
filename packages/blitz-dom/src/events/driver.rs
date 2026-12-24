@@ -231,6 +231,15 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             return;
         }
 
+        if self
+            .doc
+            .inner_mut()
+            .handle_scrollbar_ui_event(&event, timestamp)
+        {
+            self.flush_pending_events();
+            return;
+        }
+
         let doc = self.doc.inner();
 
         // A non-hovering pointer (finger) ends hover once it is lifted or cancelled

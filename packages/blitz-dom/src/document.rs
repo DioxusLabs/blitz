@@ -881,7 +881,7 @@ impl BaseDocument {
         } else {
             self.unactive_node();
             self.mousedown_node_id = None;
-            self.drag_mode = DragMode::None;
+            self.end_scrollbar_drag(true);
             if let Some(id) = self.focus_node_id {
                 self.cancel_ime_composition(id, timestamp);
             }
@@ -2633,8 +2633,10 @@ impl BaseDocument {
         let Some(pos) = self.last_client_pointer_position else {
             return false;
         };
-        // A captured pointer hovers its capture target, whatever is under it
-        if !self.pointer_captures.is_empty() {
+        // A captured pointer or active scrollbar drag keeps its implicit
+        // target, whatever is under it
+        if !self.pointer_captures.is_empty() || matches!(self.drag_mode, DragMode::ScrollbarDrag(_))
+        {
             return false;
         }
         let prev_hover = self.hover_state();
