@@ -12,7 +12,7 @@ fn sets_the_placeholder_from_the_native_property() -> TestResult<()> {
         r#"<html><input placeholder="Arbitrary placeholder"></input></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -34,7 +34,7 @@ fn sets_the_placeholder_from_the_aria_property() -> TestResult<()> {
         r#"<html><input aria-placeholder="Arbitrary placeholder"></input></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -56,7 +56,7 @@ fn native_placeholder_overrides_aria_placeholder() -> TestResult<()> {
         r#"<html><input placeholder="Correct placeholder" aria-placeholder="Incorrect placeholder"></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -78,7 +78,7 @@ fn normalizes_the_placeholder_text() -> TestResult<()> {
         r#"<html><input aria-placeholder="Arbitrary  placeholder"></input></html>"#,
         default_document_config(),
     );
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -117,7 +117,7 @@ fn normalizes_the_placeholder_text() -> TestResult<()> {
 )]
 fn ignores_blank_placeholder(#[case] html: &str, #[case] html_tag: &str) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -147,7 +147,7 @@ fn falls_back_to_aria_placeholder_when_native_placeholder_is_blank(
     #[case] html: &str,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -206,7 +206,7 @@ fn ignores_native_placeholder_of_element_which_does_not_support_it(
     #[case] html_tag: &str,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -233,7 +233,7 @@ fn sets_the_native_placeholder_of_element_which_supports_it(
     #[case] html_tag: &str,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -283,7 +283,7 @@ fn sets_aria_placeholder_of_element_with_role_which_supports_it(
     #[case] role: Role,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -345,7 +345,7 @@ fn ignores_aria_placeholder_of_element_with_role_which_does_not_support_it(
     #[case] html_tag: &str,
 ) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
@@ -807,7 +807,7 @@ fn ignores_aria_placeholder_of_element_whose_role_attribute_resolves_to_other_ro
 
 fn tree_of(html: &str) -> accesskit::TreeUpdate {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
     document.build_accessibility_tree()
 }
 

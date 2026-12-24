@@ -2654,7 +2654,7 @@ fn labels_of_elements_with_tag<'a>(
 
 fn tree_of(html: &str) -> TreeUpdate {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
     document.build_accessibility_tree()
 }
 

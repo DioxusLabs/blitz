@@ -833,7 +833,7 @@ fn button_has_description(
 )]
 fn does_not_use_placeholder_as_description(#[case] html: &str) -> TestResult<()> {
     let mut document = HtmlDocument::from_html(html, default_document_config());
-    document.resolve(0.0);
+    document.resolve_at_time_origin();
 
     let tree_update = document.build_accessibility_tree();
 
