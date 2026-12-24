@@ -1520,7 +1520,7 @@ impl Node {
         x: f32,
         y: f32,
         scale: f64,
-        scrollbar: &mut Option<crate::node::ScrollbarRef>,
+        scrollbar: &mut Option<crate::node::ScrollbarHit>,
     ) -> Option<HitResult> {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;

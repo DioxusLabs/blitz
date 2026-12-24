@@ -45,10 +45,24 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         event: &BlitzPointerEvent,
         timestamp: Timestamp,
     ) -> Option<NodeId> {
+        self.handle_pointer_move_inner(event, timestamp, true)
+    }
+
+    fn handle_pointer_move_inner(
+        &mut self,
+        event: &BlitzPointerEvent,
+        timestamp: Timestamp,
+        wake_scrollbars: bool,
+    ) -> Option<NodeId> {
         let mut doc = self.doc.inner_mut();
 
         let prev_hover_node_id = doc.hover_node_id;
-        let changed = doc.set_pointer_hover_to(event.id, event.client_x(), event.client_y());
+        let changed = doc.set_pointer_hover_to_inner(
+            event.id,
+            event.client_x(),
+            event.client_y(),
+            wake_scrollbars,
+        );
         let hover_node_id = doc.hover_node_id;
 
         drop(doc);
@@ -249,10 +263,10 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         // Update document input state (hover, focus, active, etc)
         match &event {
             UiEventData::PointerMove(event) => {
-                hover_node_id = self.handle_pointer_move(event, timestamp);
+                hover_node_id = self.handle_pointer_move_inner(event, timestamp, true);
             }
             UiEventData::PointerDown(event) => {
-                hover_node_id = self.handle_pointer_move(event, timestamp);
+                hover_node_id = self.handle_pointer_move_inner(event, timestamp, false);
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
                 doc.set_mousedown_node_id(hover_node_id);
@@ -263,7 +277,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 }
             }
             UiEventData::PointerUp(event) => {
-                hover_node_id = self.handle_pointer_move(event, timestamp);
+                hover_node_id = self.handle_pointer_move_inner(event, timestamp, false);
                 let mut doc = self.doc.inner_mut();
                 doc.unactive_node();
                 capture_end_event = Some(event.clone());
@@ -273,7 +287,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 }
             }
             UiEventData::PointerCancel(event) => {
-                hover_node_id = self.handle_pointer_move(event, timestamp);
+                hover_node_id = self.handle_pointer_move_inner(event, timestamp, false);
                 let mut doc = self.doc.inner_mut();
                 doc.unactive_node();
                 capture_end_event = Some(event.clone());
