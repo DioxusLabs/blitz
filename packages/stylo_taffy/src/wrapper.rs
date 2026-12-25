@@ -34,6 +34,10 @@ bitflags! {
         const IS_BUTTON = 1 << 3;
         /// Whether the node is a button-type input whose label always uses block layout
         const IS_BUTTON_INPUT = 1 << 4;
+        /// Whether the node is an HTML `<fieldset>` element
+        const IS_FIELDSET = 1 << 5;
+        /// Whether the node is the anonymous fieldset-content box of an HTML `<fieldset>`
+        const IS_FIELDSET_CONTENT = 1 << 6;
     }
 }
 
@@ -44,6 +48,9 @@ pub struct TaffyStyloStyle<T: Deref<Target = ComputedValues>> {
     pub style: T,
     /// Extra node-derived flags that are not part of the stylo style
     pub flags: StyleFlags,
+    /// For an anonymous fieldset-content box (`StyleFlags::IS_FIELDSET_CONTENT`), the
+    /// parent `<fieldset>`'s computed styles from which container properties are forwarded.
+    pub fieldset_style: Option<T>,
     /// The writing mode of the algorithm laying this box out, whose inline/block axes the Taffy
     /// getters are expressed in (see [`crate::writing_mode`]). Defaults to the style's own.
     #[cfg(feature = "writing-mode")]
@@ -61,12 +68,25 @@ pub struct TaffyStyloStyle<T: Deref<Target = ComputedValues>> {
 }
 
 impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
-    /// The display used for contents layout, including button-input fixups.
+    /// The style from which container layout properties (inner display, padding, overflow,
+    /// gap, alignment, flex/grid) are read: the parent `<fieldset>`'s style for an anonymous
+    /// fieldset-content box, or `self.style` otherwise.
+    #[inline]
+    pub fn container_style(&self) -> &ComputedValues {
+        self.fieldset_style.as_deref().unwrap_or(&self.style)
+    }
+
+    /// The display used for contents layout, including button-input and fieldset fixups.
     #[inline]
     pub fn effective_display(&self) -> stylo::Display {
+        if self.flags.contains(StyleFlags::IS_FIELDSET_CONTENT) {
+            return convert::fieldset_content_display(self.container_style().clone_display());
+        }
         let display = self.style.clone_display();
         if self.flags.contains(StyleFlags::IS_BUTTON_INPUT) {
             convert::button_input_display(display)
+        } else if self.flags.contains(StyleFlags::IS_FIELDSET) {
+            convert::fieldset_outer_display(display)
         } else {
             display
         }
@@ -80,6 +100,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
         Self {
             style,
             flags,
+            fieldset_style: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -96,6 +117,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
         Self {
             style,
             flags,
+            fieldset_style: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -183,8 +205,10 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn is_block(&self) -> bool {
-        // Button inputs always establish an independent formatting context.
-        !self.flags.contains(StyleFlags::IS_BUTTON_INPUT)
+        // Button inputs and `<fieldset>` always establish an independent formatting context.
+        !self
+            .flags
+            .intersects(StyleFlags::IS_BUTTON_INPUT | StyleFlags::IS_FIELDSET)
             && convert::is_block(self.effective_display())
     }
 
@@ -210,7 +234,13 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn overflow(&self) -> taffy::Point<taffy::Overflow> {
-        let box_styles = self.style.get_box();
+        if self.flags.contains(StyleFlags::IS_FIELDSET) {
+            return taffy::Point {
+                x: taffy::Overflow::Visible,
+                y: taffy::Overflow::Visible,
+            };
+        }
+        let box_styles = self.container_style().get_box();
         let overflow = taffy::Point {
             x: convert::overflow(box_styles.overflow_x),
             y: convert::overflow(box_styles.overflow_y),
@@ -282,6 +312,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn margin(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
+        if self.flags.contains(StyleFlags::IS_FIELDSET_CONTENT) {
+            return taffy::style_helpers::zero();
+        }
         let margin_styles = self.style.get_margin();
         self.rect(taffy::Rect {
             left: convert::margin(&margin_styles.margin_left),
@@ -293,7 +326,10 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn padding(&self) -> taffy::Rect<taffy::LengthPercentage> {
-        let padding_styles = self.style.get_padding();
+        if self.flags.contains(StyleFlags::IS_FIELDSET) {
+            return taffy::style_helpers::zero();
+        }
+        let padding_styles = self.container_style().get_padding();
         if let Some(basis) = self.percent_basis() {
             let resolve = |value: &stylo::LengthPercentage| {
                 taffy::LengthPercentage::length(
@@ -318,6 +354,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn border(&self) -> taffy::Rect<taffy::LengthPercentage> {
+        if self.flags.contains(StyleFlags::IS_FIELDSET_CONTENT) {
+            return taffy::style_helpers::zero();
+        }
         let border_styles = self.style.get_border();
         self.rect(taffy::Rect {
             left: convert::border(
@@ -345,15 +384,17 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 impl<T: Deref<Target = ComputedValues>> taffy::BlockContainerStyle for TaffyStyloStyle<T> {
     #[inline]
     fn text_align(&self) -> taffy::TextAlign {
-        let align = convert::text_align(self.style.clone_text_align());
+        let align = convert::text_align(self.container_style().clone_text_align());
         self.layout_wm().logical_text_align(align)
     }
 
     #[inline]
     fn align_content(&self) -> taffy::AlignContent {
         let display = self.effective_display();
-        let align_content =
-            convert::content_alignment(self.style.get_position().align_content, display);
+        let align_content = convert::content_alignment(
+            self.container_style().get_position().align_content,
+            display,
+        );
         if align_content.keyword() == taffy::AlignContentKeyword::Normal
             && self
                 .flags
@@ -375,8 +416,16 @@ impl<T: Deref<Target = ComputedValues>> taffy::BlockContainerStyle for TaffyStyl
 
     #[inline]
     fn justify_items(&self) -> taffy::AlignItems {
-        self.inline_item_alignment((self.style.get_position().justify_items.computed.0).0)
-            .unwrap_or(taffy::AlignItems::NORMAL)
+        self.inline_item_alignment(
+            (self
+                .container_style()
+                .get_position()
+                .justify_items
+                .computed
+                .0)
+                .0,
+        )
+        .unwrap_or(taffy::AlignItems::NORMAL)
     }
 }
 
@@ -527,22 +576,22 @@ impl<T: Deref<Target = ComputedValues>> taffy::BlockItemStyle for TaffyStyloStyl
 impl<T: Deref<Target = ComputedValues>> taffy::FlexboxContainerStyle for TaffyStyloStyle<T> {
     #[inline]
     fn flex_direction(&self) -> taffy::FlexDirection {
-        convert::flex_direction(self.style.get_position().flex_direction)
+        convert::flex_direction(self.container_style().get_position().flex_direction)
     }
 
     #[inline]
     fn flex_wrap(&self) -> taffy::FlexWrap {
-        convert::flex_wrap(self.style.get_position().flex_wrap)
+        convert::flex_wrap(self.container_style().get_position().flex_wrap)
     }
 
     #[inline]
     fn flex_line_count(&self) -> u16 {
-        convert::flex_line_count(self.style.get_position().flex_line_count)
+        convert::flex_line_count(self.container_style().get_position().flex_line_count)
     }
 
     #[inline]
     fn gap(&self) -> taffy::Size<taffy::LengthPercentage> {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         taffy::Size {
             width: convert::gap(&position_styles.column_gap),
             height: convert::gap(&position_styles.row_gap),
@@ -552,19 +601,19 @@ impl<T: Deref<Target = ComputedValues>> taffy::FlexboxContainerStyle for TaffySt
     #[inline]
     fn align_content(&self) -> taffy::AlignContent {
         convert::content_alignment(
-            self.style.get_position().align_content,
-            self.style.clone_display(),
+            self.container_style().get_position().align_content,
+            self.effective_display(),
         )
     }
 
     #[inline]
     fn align_items(&self) -> taffy::AlignItems {
-        convert::default_item_alignment(self.style.get_position().align_items.0, false)
+        convert::default_item_alignment(self.container_style().get_position().align_items.0, false)
     }
 
     #[inline]
     fn justify_content(&self) -> taffy::JustifyContent {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         {
             let main_is_inline = matches!(
                 position_styles.flex_direction,
@@ -573,7 +622,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::FlexboxContainerStyle for TaffySt
             convert::justify_content_in(
                 position_styles.justify_content,
                 self.content_left_is_end(main_is_inline),
-                self.style.clone_display(),
+                self.effective_display(),
             )
         }
     }
@@ -702,7 +751,7 @@ impl taffy::GenericRepetition for RepetitionWrapper<'_> {
 impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
     #[inline]
     fn template_rows_source(&self) -> &stylo::GenericGridTemplateComponent<LengthPercentage, i32> {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         &position_styles.grid_template_rows
     }
 
@@ -710,19 +759,19 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
     fn template_columns_source(
         &self,
     ) -> &stylo::GenericGridTemplateComponent<LengthPercentage, i32> {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         &position_styles.grid_template_columns
     }
 
     #[inline]
     fn auto_rows_source(&self) -> &stylo::ImplicitGridTracks {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         &position_styles.grid_auto_rows
     }
 
     #[inline]
     fn auto_columns_source(&self) -> &stylo::ImplicitGridTracks {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         &position_styles.grid_auto_columns
     }
 
@@ -827,7 +876,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
     }
 
     fn grid_template_areas(&self) -> Option<Self::GridTemplateAreas<'_>> {
-        match &self.style.get_position().grid_template_areas {
+        match &self.container_style().get_position().grid_template_areas {
             GridTemplateAreas::Areas(areas) => {
                 Some(areas.0.areas.iter().map(convert::grid_template_area))
             }
@@ -836,14 +885,14 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
     }
 
     fn grid_template_area_row_count(&self) -> u16 {
-        match &self.style.get_position().grid_template_areas {
+        match &self.container_style().get_position().grid_template_areas {
             GridTemplateAreas::Areas(areas) => convert::saturating_u16(areas.0.strings.len()),
             GridTemplateAreas::None => 0,
         }
     }
 
     fn grid_template_area_column_count(&self) -> u16 {
-        match &self.style.get_position().grid_template_areas {
+        match &self.container_style().get_position().grid_template_areas {
             GridTemplateAreas::Areas(areas) => convert::saturating_u16(areas.0.width),
             GridTemplateAreas::None => 0,
         }
@@ -873,25 +922,26 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
 
     #[inline]
     fn grid_auto_flow(&self) -> taffy::GridAutoFlow {
-        convert::grid_auto_flow(self.style.get_position().grid_auto_flow)
+        convert::grid_auto_flow(self.container_style().get_position().grid_auto_flow)
     }
 
     #[cfg(feature = "grid-lanes")]
     #[inline]
     fn grid_lanes_direction(&self) -> taffy::GridLanesDirection {
-        convert::grid_lanes_direction(self.style.get_position())
+        convert::grid_lanes_direction(self.container_style().get_position())
     }
 
     #[cfg(feature = "grid-lanes")]
     #[inline]
     fn fit_tolerance(&self) -> taffy::FitTolerance {
-        let font_size = self.style.get_font().font_size.used_size().px();
-        convert::fit_tolerance(&self.style.get_box().fit_tolerance, font_size)
+        let container_style = self.container_style();
+        let font_size = container_style.get_font().font_size.used_size().px();
+        convert::fit_tolerance(&container_style.get_box().fit_tolerance, font_size)
     }
 
     #[inline]
     fn gap(&self) -> taffy::Size<taffy::LengthPercentage> {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         taffy::Size {
             width: convert::gap(&position_styles.column_gap),
             height: convert::gap(&position_styles.row_gap),
@@ -901,14 +951,14 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
     #[inline]
     fn align_content(&self) -> taffy::AlignContent {
         convert::content_alignment(
-            self.style.get_position().align_content,
-            self.style.clone_display(),
+            self.container_style().get_position().align_content,
+            self.effective_display(),
         )
     }
 
     #[inline]
     fn justify_content(&self) -> taffy::JustifyContent {
-        let position_styles = self.style.get_position();
+        let position_styles = self.container_style().get_position();
         {
             let main_is_inline = matches!(
                 position_styles.flex_direction,
@@ -917,20 +967,28 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
             convert::justify_content_in(
                 position_styles.justify_content,
                 self.content_left_is_end(main_is_inline),
-                self.style.clone_display(),
+                self.effective_display(),
             )
         }
     }
 
     #[inline]
     fn align_items(&self) -> taffy::AlignItems {
-        convert::default_item_alignment(self.style.get_position().align_items.0, false)
+        convert::default_item_alignment(self.container_style().get_position().align_items.0, false)
     }
 
     #[inline]
     fn justify_items(&self) -> taffy::AlignItems {
-        self.inline_item_alignment((self.style.get_position().justify_items.computed.0).0)
-            .unwrap_or(taffy::AlignItems::NORMAL)
+        self.inline_item_alignment(
+            (self
+                .container_style()
+                .get_position()
+                .justify_items
+                .computed
+                .0)
+                .0,
+        )
+        .unwrap_or(taffy::AlignItems::NORMAL)
     }
 }
 
