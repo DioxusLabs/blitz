@@ -5,7 +5,7 @@ use html_aam::{
     Display, DisplayInside, DisplayOutside, DomDocument, DomElement, DomNode, NodeKind,
     build_accessibility_tree,
 };
-use markup5ever::{LocalName, QualName};
+use markup5ever::LocalName;
 use std::borrow::Cow;
 use style::{
     properties::longhands::visibility,
@@ -41,8 +41,8 @@ impl DomDocument for BaseDocument {
     type Node<'a> = &'a Node;
 
     #[inline]
-    fn root_id(&self) -> Self::Id {
-        self.root_node().id
+    fn root(&self) -> Self::Node<'_> {
+        self.root_node()
     }
 
     #[inline]
@@ -56,19 +56,21 @@ impl DomDocument for BaseDocument {
     }
 
     #[inline]
-    fn find_by_id(&self, id: &str) -> Option<Self::Id> {
-        self.get_element_by_id(id)
+    fn find_by_id(&self, id: &str) -> Option<Self::Node<'_>> {
+        self.get_element_by_id(id).map(|id| &self.nodes[id])
     }
 }
 
-impl DomElement for ElementData {
+impl<'doc> DomElement for &'doc ElementData {
+    type Str = &'doc str;
+
     #[inline]
-    fn name(&self) -> &QualName {
-        &self.name
+    fn local_name(&self) -> &LocalName {
+        &self.name.local
     }
 
     #[inline]
-    fn attr(&self, name: impl PartialEq<LocalName>) -> Option<&str> {
+    fn attr(&self, name: LocalName) -> Option<Self::Str> {
         ElementData::attr(self, name)
     }
 
@@ -78,9 +80,9 @@ impl DomElement for ElementData {
     }
 }
 
-impl DomNode for &Node {
+impl<'doc> DomNode for &'doc Node {
     type Id = NodeId;
-    type Element = ElementData;
+    type Element = &'doc ElementData;
 
     #[inline]
     fn id(&self) -> Self::Id {
@@ -88,28 +90,33 @@ impl DomNode for &Node {
     }
 
     #[inline]
-    fn with(&self, id: Self::Id) -> Self {
-        Node::with(self, id)
+    fn parent(&self) -> Option<Self> {
+        self.parent_node()
     }
 
     #[inline]
-    fn parent(&self) -> Option<Self::Id> {
+    fn children(&self) -> impl Iterator<Item = Self> {
+        self.children.iter().map(|&id| self.with(id))
+    }
+
+    #[inline]
+    fn before(&self) -> Option<Self> {
+        Node::before(self).map(|id| self.with(id))
+    }
+
+    #[inline]
+    fn after(&self) -> Option<Self> {
+        Node::after(self).map(|id| self.with(id))
+    }
+
+    #[inline]
+    fn parent_id(&self) -> Option<Self::Id> {
         self.parent
     }
 
     #[inline]
-    fn children(&self) -> &[Self::Id] {
-        self.children.as_slice()
-    }
-
-    #[inline]
-    fn before(&self) -> Option<Self::Id> {
-        Node::before(self)
-    }
-
-    #[inline]
-    fn after(&self) -> Option<Self::Id> {
-        Node::after(self)
+    fn child_ids(&self) -> impl DoubleEndedIterator<Item = Self::Id> {
+        self.children.iter().copied()
     }
 
     #[inline]
@@ -124,12 +131,12 @@ impl DomNode for &Node {
     }
 
     #[inline]
-    fn element_data(&self) -> Option<&Self::Element> {
+    fn element(&self) -> Option<Self::Element> {
         self.data.downcast_element()
     }
 
     #[inline]
-    fn text(&self) -> Option<&str> {
+    fn text(&self) -> Option<&'doc str> {
         match &self.data {
             NodeData::Text(data) => Some(data.content.as_str()),
             _ => None,

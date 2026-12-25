@@ -14,14 +14,14 @@ impl Document {
     }
 }
 
-/// Builds an AccessKit tree directly from a borrowed DOM implementation.
+/// Builds an AccessKit tree directly from a DOM implementation.
 pub fn build_accessibility_tree<D: DomDocument>(document: &D) -> TreeUpdate {
     TreeBuilder::new(document).build()
 }
 
 pub(crate) trait DocumentExt: DomDocument {
     /// The elements whose IDs appear in `nodes_reference`, in that order.
-    fn referenced_dom_ids_to_node_ids(&self, nodes_reference: &str) -> Vec<Self::Id> {
+    fn referenced_nodes(&self, nodes_reference: &str) -> Vec<Self::Node<'_>> {
         nodes_reference
             .split_ascii_whitespace()
             .filter_map(|dom_id| self.find_by_id(dom_id))
@@ -29,12 +29,10 @@ pub(crate) trait DocumentExt: DomDocument {
     }
 
     /// The element labelled by the given `<label>` element, if any.
-    fn label_control<N: DomNode<Id = Self::Id>>(&self, label: N) -> Option<Self::Id> {
+    fn label_control<'a>(&'a self, label: &Self::Node<'a>) -> Option<Self::Node<'a>> {
         match label.attr(local_name!("for")) {
             // The first element with the ID wins even when it is not labelable.
-            Some(for_id) => self
-                .find_by_id(for_id)
-                .filter(|&target| self.node(target).is_labelable()),
+            Some(for_id) => self.find_by_id(&for_id).filter(NodeExt::is_labelable),
             None => label.first_labelable_descendant(),
         }
     }
@@ -85,14 +83,4 @@ fn normalize(text: &str) -> Option<String> {
 /// The AccessKit ID of the DOM node with the given ID.
 fn to_accesskit_node_id<I: DomId>(node_id: I) -> accesskit::NodeId {
     node_id.to_accesskit()
-}
-
-/// The AccessKit IDs of the DOM nodes with the given IDs, in the same order.
-fn to_accesskit_node_id_vec<'a, I: DomId>(
-    node_ids: impl IntoIterator<Item = &'a I>,
-) -> Vec<accesskit::NodeId> {
-    node_ids
-        .into_iter()
-        .map(|node_id| to_accesskit_node_id(*node_id))
-        .collect()
 }

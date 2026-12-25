@@ -1,8 +1,8 @@
-//! HTML-AAM role mapping and AccName computation over borrowed DOM implementations.
+//! HTML-AAM role mapping and AccName computation over any DOM implementation.
 //!
-//! The algorithms are adapted from Blitz's `blitz-dom` accessibility implementation. Blitz supplies
-//! borrowed node cursors and computed inputs directly. Browser adapters may cache owned JavaScript
-//! values. The snapshot types remain available as a reference implementation and for tests.
+//! The algorithms are adapted from Blitz's `blitz-dom` accessibility implementation. A document
+//! takes part by implementing [DomDocument], [DomNode] and [DomElement]. The snapshot types remain
+//! available as a reference implementation and for tests.
 
 mod accessibility;
 mod document;

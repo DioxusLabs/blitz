@@ -1,5 +1,5 @@
 use markup5ever::{LocalName, QualName, local_name, ns};
-use std::{collections::HashMap, ops::Deref};
+use std::{borrow::Cow, collections::HashMap, ops::Deref};
 
 /// The ID of a node in a [`Document`] snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -455,6 +455,10 @@ pub struct Node<'doc> {
 }
 
 impl<'doc> Node<'doc> {
+    fn entry(&self) -> &'doc NodeEntry {
+        &self.document.nodes[self.document.index(self.id)]
+    }
+
     pub fn with(&self, id: NodeId) -> Node<'doc> {
         Node {
             document: self.document,
@@ -483,45 +487,32 @@ impl Deref for Node<'_> {
     type Target = NodeEntry;
 
     fn deref(&self) -> &Self::Target {
-        &self.document.nodes[self.document.index(self.id)]
+        self.entry()
     }
 }
 
-impl crate::DomNode for Node<'_> {
+impl<'doc> crate::DomNode for Node<'doc> {
     type Id = NodeId;
-    type Element = ElementData;
+    type Element = &'doc ElementData;
 
     fn id(&self) -> Self::Id {
         self.id
     }
 
-    fn with(&self, id: Self::Id) -> Self {
-        Node {
-            document: self.document,
-            id,
-        }
+    fn parent(&self) -> Option<Self> {
+        self.parent.map(|id| self.with(id))
     }
 
-    fn parent(&self) -> Option<Self::Id> {
-        self.parent
+    fn children(&self) -> impl Iterator<Item = Self> {
+        self.children.iter().map(|&id| self.with(id))
     }
 
-    fn children(&self) -> &[Self::Id] {
-        self.children.as_slice()
+    fn before(&self) -> Option<Self> {
+        Node::before(self).map(|id| self.with(id))
     }
 
-    fn before(&self) -> Option<Self::Id> {
-        match &self.data {
-            NodeData::Element(data) | NodeData::AnonymousBlock(data) => data.before,
-            _ => None,
-        }
-    }
-
-    fn after(&self) -> Option<Self::Id> {
-        match &self.data {
-            NodeData::Element(data) | NodeData::AnonymousBlock(data) => data.after,
-            _ => None,
-        }
+    fn after(&self) -> Option<Self> {
+        Node::after(self).map(|id| self.with(id))
     }
 
     fn kind(&self) -> crate::NodeKind {
@@ -534,15 +525,12 @@ impl crate::DomNode for Node<'_> {
         }
     }
 
-    fn element_data(&self) -> Option<&Self::Element> {
-        match &self.data {
-            NodeData::Element(data) | NodeData::AnonymousBlock(data) => Some(data.as_ref()),
-            _ => None,
-        }
+    fn element(&self) -> Option<Self::Element> {
+        self.entry().element_data()
     }
 
-    fn text(&self) -> Option<&str> {
-        match &self.data {
+    fn text(&self) -> Option<&'doc str> {
+        match &self.entry().data {
             NodeData::Text(data) => Some(data.content.as_str()),
             _ => None,
         }
@@ -564,12 +552,29 @@ impl crate::DomNode for Node<'_> {
     }
 }
 
+impl<'doc> crate::DomElement for &'doc ElementData {
+    type Str = &'doc str;
+
+    fn local_name(&self) -> &LocalName {
+        &self.name.local
+    }
+
+    fn attr(&self, name: LocalName) -> Option<&'doc str> {
+        ElementData::attr(self, name)
+    }
+
+    fn control_value(&self) -> Option<Cow<'_, str>> {
+        self.text_input_data()
+            .map(|input| Cow::Borrowed(input.editor.text()))
+    }
+}
+
 impl crate::DomDocument for Document {
     type Id = NodeId;
     type Node<'a> = Node<'a>;
 
-    fn root_id(&self) -> Self::Id {
-        self.root_node_id
+    fn root(&self) -> Self::Node<'_> {
+        self.node(self.root_node_id)
     }
 
     fn focus_id(&self) -> Option<Self::Id> {
@@ -577,10 +582,10 @@ impl crate::DomDocument for Document {
     }
 
     fn node(&self, id: Self::Id) -> Self::Node<'_> {
-        Node { document: self, id }
+        Document::node(self, id)
     }
 
-    fn find_by_id(&self, id: &str) -> Option<Self::Id> {
-        self.get_element_by_id(id)
+    fn find_by_id(&self, id: &str) -> Option<Self::Node<'_>> {
+        self.get_element_by_id(id).map(|id| self.node(id))
     }
 }
