@@ -824,7 +824,28 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.update_wakeup_deadline();
             }
             WindowEvent::TouchpadPressure { .. } => {}
-            WindowEvent::PinchGesture { .. } => {},
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                if delta.is_finite() && delta != 0.0 {
+                    let event = BlitzWheelEvent {
+                        delta: BlitzWheelDelta::Pixels(0.0, 100.0 * delta),
+                        phase: match phase {
+                            winit_core::event::TouchPhase::Started => BlitzWheelPhase::Started,
+                            winit_core::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
+                            winit_core::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
+                            winit_core::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
+                        },
+                        source: BlitzWheelSource::Finger,
+                        coords: self.pointer_coords(self.input_state.pointer_pos().into()),
+                        buttons: self.input_state.buttons(),
+                        mods: self.input_state.modifiers() | Modifiers::CONTROL,
+                        element: Default::default(),
+                    };
+
+                    self.doc
+                        .handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
+                    self.update_wakeup_deadline();
+                }
+            }
             WindowEvent::PanGesture { .. } => {},
             WindowEvent::DoubleTapGesture { .. } => {},
             WindowEvent::RotationGesture { .. } => {},
