@@ -8943,6 +8943,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "wasm-bindgen",
 ]
@@ -10483,6 +10484,7 @@ dependencies = [
  "thread_local",
  "url",
  "wpt_manifest",
+ "wpt_serve",
  "wptreport",
 ]
 
@@ -10502,6 +10504,18 @@ dependencies = [
  "sha1 0.10.7",
  "url",
  "xml5ever",
+]
+
+[[package]]
+name = "wpt_serve"
+version = "0.2.0"
+source = "git+https://github.com/nicoburns/wpt-rs?rev=3f7bbb65f157d25d63b853e79912c6bcff1786cd#3f7bbb65f157d25d63b853e79912c6bcff1786cd"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "log",
+ "url",
+ "uuid",
 ]
 
 [[package]]
