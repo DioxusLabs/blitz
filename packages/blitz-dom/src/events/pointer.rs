@@ -18,7 +18,7 @@ use taffy::AbsoluteAxis;
 
 use crate::{
     BaseDocument,
-    node::{ScrollbarRef, SpecialElementData},
+    node::{ElementData, ScrollbarRef, SpecialElementData},
     scrolling::{FlingState, ScrollAnimationState},
 };
 
@@ -633,6 +633,45 @@ pub(crate) fn handle_pointerup(
     }
 }
 
+fn is_disabled_control(doc: &BaseDocument, node_id: NodeId) -> bool {
+    let Some(node) = doc.nodes.get(node_id) else {
+        return false;
+    };
+    if node.element_state().contains(ElementState::DISABLED) {
+        return true;
+    }
+    if !node
+        .element_data()
+        .is_some_and(ElementData::can_be_disabled)
+    {
+        return false;
+    }
+
+    let mut child_id = node_id;
+    while let Some(parent_id) = doc.nodes.get(child_id).and_then(|n| n.parent) {
+        let Some(parent) = doc.nodes.get(parent_id) else {
+            break;
+        };
+        if parent
+            .data
+            .is_element_with_tag_name(&local_name!("fieldset"))
+            && parent.data.has_attr(local_name!("disabled"))
+        {
+            let first_legend_id = parent.children.iter().copied().find(|&cid| {
+                doc.nodes
+                    .get(cid)
+                    .is_some_and(|n| n.data.is_element_with_tag_name(&local_name!("legend")))
+            });
+            if Some(child_id) != first_legend_id {
+                return true;
+            }
+        }
+        child_id = parent_id;
+    }
+
+    false
+}
+
 pub(crate) fn handle_click(
     doc: &mut BaseDocument,
     target: NodeId,
@@ -640,6 +679,7 @@ pub(crate) fn handle_click(
     timestamp: Timestamp,
 ) {
     let double_click_event = event.clone();
+    let is_double_click = doc.click_count == 2;
 
     let mut maybe_node_id = Some(target);
     'matched: {
@@ -771,14 +811,15 @@ pub(crate) fn handle_click(
                             current = doc.nodes[id].parent;
                         }
 
-                        let target_node = doc.get_node_mut(target_node_id).unwrap();
-                        let syn_event = target_node.synthetic_click_event_data(event.mods);
-                        handle_click(doc, target_node_id, &syn_event, timestamp);
-                        let target_node = &doc.nodes[target_node_id];
-                        if target_node.is_focussable()
-                            && !target_node.element_state().contains(ElementState::DISABLED)
-                        {
-                            doc.set_focus_to_at(target_node_id, timestamp);
+                        if !is_disabled_control(doc, target_node_id) {
+                            if doc.click_count == 2 {
+                                doc.click_count = 0;
+                            }
+                            let click = doc.nodes[target_node_id].synthetic_click_event(event.mods);
+                            if doc.nodes[target_node_id].is_focussable() {
+                                doc.set_focus_to_at(target_node_id, timestamp);
+                            }
+                            doc.queue_ua_event(target_node_id, click, timestamp);
                         }
                         break 'matched;
                     }
@@ -864,7 +905,7 @@ pub(crate) fn handle_click(
 
     // Dispatch double-click event if this is the second click in quick succession
     // (click_count was already computed in handle_mousedown)
-    if doc.click_count == 2 {
+    if is_double_click {
         doc.queue_ua_event(
             target,
             DomEventData::DoubleClick(double_click_event),
