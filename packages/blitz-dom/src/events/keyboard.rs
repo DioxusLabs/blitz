@@ -1,4 +1,8 @@
-use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
+use crate::{
+    BaseDocument,
+    node::GeneratedTextInputEvent,
+    util::{ACTION_MOD, action_key},
+};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::{
     SmolStr,
@@ -39,12 +43,12 @@ pub(crate) fn handle_key_or_input_event(
 
         if event.state.is_pressed()
             && event.modifiers.contains(ACTION_MOD)
-            && let Key::Character(key) = &event.key
+            && let Some(key) = action_key(event)
         {
-            let data = match key.as_str() {
-                "c" | "C" => Some(DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut())),
-                "x" | "X" => Some(DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut())),
-                "v" | "V" => {
+            let data = match key {
+                'c' => Some(DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut())),
+                'x' => Some(DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut())),
+                'v' => {
                     let _ = doc.shell_provider.request_clipboard_text();
                     return;
                 }
@@ -70,6 +74,32 @@ pub(crate) fn handle_key_or_input_event(
     if let Some(node_id) = doc.focus_node_id {
         if target != node_id {
             return;
+        }
+
+        if let KeyboardOrTextInputEvent::AppleStandardKeyBinding(command) = &event {
+            match command.as_str() {
+                "copy:" => {
+                    doc.queue_ua_event(
+                        node_id,
+                        DomEventData::Copy(BlitzClipboardEvent::for_copy_or_cut()),
+                        timestamp,
+                    );
+                    return;
+                }
+                "cut:" => {
+                    doc.queue_ua_event(
+                        node_id,
+                        DomEventData::Cut(BlitzClipboardEvent::for_copy_or_cut()),
+                        timestamp,
+                    );
+                    return;
+                }
+                "paste:" => {
+                    let _ = doc.shell_provider.request_clipboard_text();
+                    return;
+                }
+                _ => {}
+            }
         }
 
         let node = &mut doc.nodes[node_id];
