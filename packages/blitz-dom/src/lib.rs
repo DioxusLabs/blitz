@@ -39,6 +39,7 @@ mod document;
 /// The nodes themsleves, and their data.
 pub mod node;
 
+mod caret;
 mod config;
 /// CSSOM stylesheet access (`document.styleSheets`, `CSSStyleSheet`, `CSSRule`)
 mod cssom;
@@ -94,6 +95,7 @@ pub use parley_web::{full_size_kana, full_width};
 pub use blitz_traits::node_id::NodeId;
 // Re-export taffy: it is part of blitz-dom's public API (e.g. `Node::style`,
 // `Node::final_layout`)
+pub use caret::DEFAULT_CARET_BLINK_INTERVAL;
 pub use config::{DocumentConfig, StyleThreading};
 pub use document::{BaseDocument, BoundingRect, DocGuard, DocGuardMut, Document, PlainDocument};
 pub use markup5ever::{
