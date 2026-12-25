@@ -26,6 +26,54 @@ fn named(key: NamedKey) -> UiEvent {
     key_down(Key::Named(key), Modifiers::empty())
 }
 
+fn move_left() -> UiEvent {
+    #[cfg(target_os = "macos")]
+    {
+        UiEvent::untimed(UiEventData::AppleStandardKeybinding("moveLeft:".into()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        named(NamedKey::ArrowLeft)
+    }
+}
+
+fn move_right() -> UiEvent {
+    #[cfg(target_os = "macos")]
+    {
+        UiEvent::untimed(UiEventData::AppleStandardKeybinding("moveRight:".into()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        named(NamedKey::ArrowRight)
+    }
+}
+
+fn select_left() -> UiEvent {
+    #[cfg(target_os = "macos")]
+    {
+        UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "moveLeftAndModifySelection:".into(),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        key_down(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT)
+    }
+}
+
+fn delete_forward() -> UiEvent {
+    #[cfg(target_os = "macos")]
+    {
+        UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "deleteForward:".into(),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        named(NamedKey::Delete)
+    }
+}
+
 fn shortcut(key: &str) -> [UiEvent; 2] {
     [
         UiEvent::untimed(UiEventData::KeyDown(key_event(
@@ -108,10 +156,10 @@ fn password_displays_bullets_and_keeps_its_value() {
 
     // Between '🔑' and 'b': insert 'X', then forward-delete 'b'.
     harness.dispatch_recorded([
-        named(NamedKey::ArrowLeft),
-        named(NamedKey::ArrowLeft),
+        move_left(),
+        move_left(),
         key_down(Key::Character("X".into()), Modifiers::empty()),
-        named(NamedKey::Delete),
+        delete_forward(),
     ]);
     assert_eq!(
         value_and_displayed(&harness),
@@ -120,7 +168,7 @@ fn password_displays_bullets_and_keeps_its_value() {
 
     // Pasting replaces the selection.
     harness.dispatch_recorded([
-        key_down(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT),
+        select_left(),
         UiEvent::untimed(UiEventData::Paste("é".into())),
     ]);
     assert_eq!(
@@ -132,7 +180,7 @@ fn password_displays_bullets_and_keeps_its_value() {
 #[test]
 fn password_ime_preedit_is_masked_and_kept_out_of_the_value() {
     let mut harness = password_input("ab");
-    harness.dispatch_recorded([named(NamedKey::Home), named(NamedKey::ArrowRight)]);
+    harness.dispatch_recorded([named(NamedKey::Home), move_right()]);
 
     let preedit = |text: &str, cursor| {
         UiEvent::untimed(UiEventData::Ime(BlitzImeEvent::Preedit(
@@ -178,12 +226,12 @@ fn password_has_one_bullet_per_grapheme_cluster() {
     // The caret cannot stop inside a cluster, and deleting removes all of it.
     harness.dispatch_recorded([
         named(NamedKey::Home),
-        named(NamedKey::ArrowRight),
+        move_right(),
         key_down(Key::Character("y".into()), Modifiers::empty()),
     ]);
     assert_eq!(state(&harness).0, "👨‍👩‍👧yxe\u{301}");
 
-    harness.dispatch_recorded([named(NamedKey::Home), named(NamedKey::Delete)]);
+    harness.dispatch_recorded([named(NamedKey::Home), delete_forward()]);
     assert_eq!(
         value_and_displayed(&harness),
         ("yxe\u{301}".into(), "•••".into())
