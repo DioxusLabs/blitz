@@ -1,7 +1,11 @@
 use anyrender::{Paint, Scene, recording::RenderCommand};
 use blitz_paint::paint_scene;
 use blitz_test_harness::Harness;
-use keyboard_types::{Key, Modifiers, NamedKey};
+#[cfg(target_os = "macos")]
+use blitz_traits::events::{UiEvent, UiEventData};
+#[cfg(not(target_os = "macos"))]
+use keyboard_types::Modifiers;
+use keyboard_types::{Key, NamedKey};
 
 fn assert_caret_paint(field: &str) {
     let mut harness = Harness::from_html(&format!(
@@ -27,6 +31,14 @@ fn assert_caret_paint(field: &str) {
     harness.press(Key::Named(NamedKey::End));
     assert_eq!(paint(&mut harness), (true, false), "collapsed selection");
 
+    #[cfg(target_os = "macos")]
+    {
+        harness.dispatch(UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "moveLeftAndModifySelection:".into(),
+        )));
+        harness.pump();
+    }
+    #[cfg(not(target_os = "macos"))]
     harness.press_with(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
     assert_eq!(paint(&mut harness), (false, true), "range selection");
 }
