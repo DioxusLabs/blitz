@@ -112,7 +112,10 @@ fn map_dom_event_to_ui_event(
         DomEventData::CompositionStart(_)
         | DomEventData::CompositionUpdate(_)
         | DomEventData::CompositionEnd(_) => None,
-        DomEventData::Wheel(data) => Some(UiEventData::Wheel(data)),
+        DomEventData::Wheel(mut data) => {
+            adjust_coords_for_subdocument(&mut data.coords, node_offset, viewport_scroll);
+            Some(UiEventData::Wheel(data))
+        }
         DomEventData::Scroll(_) => None,
         DomEventData::ScrollEnd(_) => None,
         DomEventData::AnimationStart(_) => None,
@@ -264,9 +267,9 @@ pub(crate) fn handle_dom_event(
                 .set_drop_effect(BlitzDragOperation::None);
         }
 
-        if let Some(ui_event) = &ui_event {
-            widget_data.widget.handle_event(ui_event);
-        }
+        let handled = ui_event
+            .as_ref()
+            .is_some_and(|ui_event| widget_data.widget.handle_ui_event(ui_event));
 
         if let Some(UiEventData::DragOver(event)) = ui_event.as_ref().map(|event| &event.data) {
             let mut data_transfer = event.data_transfer_mut();
@@ -278,7 +281,14 @@ pub(crate) fn handle_dom_event(
             doc.set_focus_to_at(target_node_id, event.timestamp);
         }
 
-        return;
+        match &event.data {
+            DomEventData::Wheel(data) if handled => {
+                doc.wheel_gesture.track(data, event.timestamp);
+                return;
+            }
+            DomEventData::Wheel(_) => {}
+            _ => return,
+        }
     }
 
     let timestamp = event.timestamp;
