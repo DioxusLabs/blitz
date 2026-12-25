@@ -3088,7 +3088,24 @@ impl BaseDocument {
             return subdoc.get_cursor();
         }
 
-        let style = node.primary_styles()?;
+        // Anonymous boxes (such as anonymous blocks wrapping inline text) cannot
+        // have author styles of their own and aren't restyled when only `cursor`
+        // changes on an ancestor. Resolve `cursor` and `user-select` from the
+        // first non-anonymous DOM ancestor instead.
+        let style_node = if node.is_anonymous() {
+            let mut ancestor = node.parent.map(|id| node.with(id));
+            while let Some(current) = ancestor {
+                if !current.is_anonymous() {
+                    break;
+                }
+                ancestor = current.parent.map(|id| current.with(id));
+            }
+            ancestor.unwrap_or(node)
+        } else {
+            node
+        };
+
+        let style = style_node.primary_styles()?;
         let user_select = style.clone_user_select();
         let keyword = style.get_cursor().keyword;
 
@@ -3112,7 +3129,7 @@ impl BaseDocument {
                 UserSelect::Auto => {
                     // `cursor: auto; user-select: auto` over button text resolves to the
                     // default arrow cursor rather than an I-beam, matching browsers.
-                    let mut maybe_node = Some(node);
+                    let mut maybe_node = Some(style_node);
                     while let Some(node) = maybe_node {
                         if node
                             .data
@@ -3783,7 +3800,7 @@ mod hover_state_tests {
     /// The bare text next to a block sibling gets wrapped in an anonymous
     /// block, which becomes the inline root: text hits report the anonymous
     /// block as the hit node.
-    fn make_doc() -> (BaseDocument, NodeId) {
+    fn make_doc_with_container_style(container_style: &str) -> (BaseDocument, NodeId) {
         let mut doc = BaseDocument::new(DocumentConfig {
             viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
             ..Default::default()
@@ -3797,7 +3814,7 @@ mod hover_state_tests {
         let mut mutator = doc.mutate();
         let html = mutator.create_element(qual_name!("html"), vec![]);
         let body = mutator.create_element(qual_name!("body"), vec![style("margin:0")]);
-        let container = mutator.create_element(qual_name!("div"), vec![style("width:300px")]);
+        let container = mutator.create_element(qual_name!("div"), vec![style(container_style)]);
         let text = mutator.create_text_node("some text");
         let block = mutator.create_element(qual_name!("div"), vec![style("height:50px")]);
         mutator.append_children(container, &[text, block]);
@@ -3808,6 +3825,10 @@ mod hover_state_tests {
 
         doc.resolve_at_frame_time();
         (doc, container)
+    }
+
+    fn make_doc() -> (BaseDocument, NodeId) {
+        make_doc_with_container_style("width:300px")
     }
 
     /// Whether text laid out with a real (non-zero-metric) font. Without the
@@ -3859,6 +3880,21 @@ mod hover_state_tests {
         assert!(!doc.hover_node_is_text);
         assert_eq!(doc.get_hover_node_id(), Some(container));
         assert_eq!(doc.get_cursor(), Some(CursorIcon::Default));
+    }
+
+    #[test]
+    fn hovering_text_in_anonymous_block_inherits_ancestor_cursor() {
+        let (mut doc, container) = make_doc_with_container_style("width:300px;cursor:not-allowed");
+        if !text_has_size(&doc, container) {
+            eprintln!("skipping: no usable font (text measures 0x0)");
+            return;
+        }
+
+        doc.set_hover_to(5.0, 8.0);
+        assert_eq!(doc.get_cursor(), Some(CursorIcon::NotAllowed));
+
+        doc.set_hover_to(250.0, 8.0);
+        assert_eq!(doc.get_cursor(), Some(CursorIcon::NotAllowed));
     }
 
     /// Hovering below the content hits no box: default cursor (`None` would hide it).
