@@ -27,7 +27,11 @@ pub(crate) fn handle_key_or_input_event(
         if event.is_composing {
             return;
         }
-        if event.key == Key::Named(NamedKey::Tab) {
+        if event.key == Key::Named(NamedKey::Tab)
+            && !event
+                .modifiers
+                .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
+        {
             let backwards = event.modifiers.contains(Modifiers::SHIFT);
             if backwards {
                 doc.focus_prev_node_at(timestamp);
