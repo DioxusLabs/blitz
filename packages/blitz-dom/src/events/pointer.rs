@@ -375,6 +375,9 @@ pub(crate) fn handle_pointermove(
         if selection_changed {
             doc.queue_selectionchange(target, timestamp);
         }
+        if doc.focus_node_id == Some(target) {
+            doc.reset_caret_blink();
+        }
 
         changed = true;
     } else if (event.is_mouse() || event.is_pen())
@@ -558,6 +561,10 @@ pub(crate) fn handle_pointerdown(
                 };
 
             doc.set_focus_to_at(hit.node_id, timestamp);
+            if doc.focus_node_id == Some(actual_target) {
+                doc.reset_caret_blink();
+                doc.shell_provider.request_redraw();
+            }
             if let Some(selection) = selection {
                 doc.queue_ua_event(actual_target, DomEventData::Select(selection), timestamp);
             }
@@ -593,6 +600,9 @@ pub(crate) fn handle_pointerup(
     // Reset Document's drag state to DragMode::None, storing the state
     // locally for use within this function
     let drag_mode = doc.drag_mode.take();
+    if matches!(drag_mode, DragMode::Selecting) && doc.focus_node_id.is_some() {
+        doc.reset_caret_blink();
+    }
 
     // Don't dispatch click if we were doing a text selection drag or panning
     // the document with a touch. Nor for a prevented touch or pen: that may be a

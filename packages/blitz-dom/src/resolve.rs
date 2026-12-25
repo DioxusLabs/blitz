@@ -166,6 +166,7 @@ impl BaseDocument {
         // restyle is picked up on the next resolve pass; a redraw is requested
         // if the hovered node actually changes.
         self.refresh_hover();
+        self.resolve_caret_blink(self.frame_time);
 
         let mut subdoc_is_animating = false;
         for &node_id in &self.sub_document_nodes {

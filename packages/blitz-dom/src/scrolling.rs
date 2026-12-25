@@ -508,12 +508,28 @@ impl BaseDocument {
         ) || !matches!(self.wheel_gesture, WheelGesture::Idle)
     }
 
-    /// When the document next needs a frame resolved, if no further input arrives first.
-    /// Currently this is when a wheel gesture with no end event is taken to have ended. The
+    /// When the document next needs a frame resolved, if no further input arrives first
+    /// (for example, when a wheel gesture ends or a focused text input caret blinks). The
     /// embedder should schedule a frame for then, checking this after handling input and
     /// after each resolve.
     pub fn needs_wakeup_at(&self) -> Option<Timestamp> {
-        self.wheel_gesture.ends_at()
+        let mut earliest = [self.wheel_gesture.ends_at(), self.caret_wakeup_at()]
+            .into_iter()
+            .flatten()
+            .min();
+
+        for &node_id in &self.sub_document_nodes {
+            if let Some(sub_at) = self
+                .nodes
+                .get(node_id)
+                .and_then(|node| node.subdoc())
+                .and_then(|doc| doc.inner().needs_wakeup_at())
+            {
+                earliest = Some(earliest.map_or(sub_at, |cur| cur.min(sub_at)));
+            }
+        }
+
+        earliest
     }
 
     /// Record that a scroller moved, so that it gets a `scrollend` event once it settles

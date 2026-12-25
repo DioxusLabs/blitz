@@ -1,4 +1,5 @@
 use crate::NodeTree;
+use crate::caret::CaretBlinkState;
 use crate::events::{DragMode, EventQueue, ImeComposition, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
@@ -346,6 +347,8 @@ pub struct BaseDocument {
     pub(crate) window_focused: bool,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
+    /// Caret blinking phase for focused text inputs.
+    pub(crate) caret_blink: CaretBlinkState,
     /// The last committed value of the currently focused text input (if any), used to
     /// decide whether to dispatch a `change` event on Enter or blur.
     pub(crate) focused_input_committed_value: Option<String>,
@@ -594,6 +597,7 @@ impl BaseDocument {
             last_client_pointer_position: None,
             window_focused: true,
             focus_node_id: None,
+            caret_blink: CaretBlinkState::default(),
             focused_input_committed_value: None,
             ime_composition: None,
             active_node_id: None,
@@ -871,14 +875,30 @@ impl BaseDocument {
     }
 
     pub(crate) fn set_window_focused(&mut self, focused: bool, timestamp: Timestamp) {
+        for &node_id in &self.sub_document_nodes {
+            if let Some(mut sub_doc) = self
+                .nodes
+                .get_mut(node_id)
+                .and_then(|node| node.subdoc_mut())
+                .map(|doc| doc.inner_mut())
+            {
+                sub_doc.set_window_focused(focused, timestamp);
+            }
+        }
+
         if self.window_focused == focused {
             return;
         }
         self.window_focused = focused;
 
         let data = if focused {
+            self.reset_caret_blink();
+            if self.has_focused_text_input() {
+                self.shell_provider.request_redraw();
+            }
             DomEventData::WindowFocus
         } else {
+            self.caret_blink.anchor_time = None;
             self.unactive_node();
             self.mousedown_node_id = None;
             self.drag_mode = DragMode::None;
@@ -1225,7 +1245,12 @@ impl BaseDocument {
     }
 
     pub fn set_sub_document(&mut self, node_id: NodeId, mut sub_document: Box<dyn Document>) {
-        sub_document.inner_mut().rebase_clock(self.frame_time);
+        {
+            let mut inner = sub_document.inner_mut();
+            inner.rebase_clock(self.frame_time);
+            inner.set_caret_blink_interval(self.caret_blink.interval);
+            inner.sync_window_focused(self.window_focused);
+        }
         self.nodes[node_id]
             .element_data_mut()
             .unwrap()
@@ -1403,6 +1428,7 @@ impl BaseDocument {
             }
             self.focus_node_id = None;
             self.focused_input_committed_value = None;
+            self.reset_caret_blink();
         }
         if self.mousedown_node_id == Some(node_id) {
             self.mousedown_node_id = None;
@@ -2228,6 +2254,7 @@ impl BaseDocument {
             self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
             self.focused_input_committed_value = None;
+            self.reset_caret_blink();
             self.has_changes = true;
             self.shell_provider.request_redraw();
 
@@ -2291,6 +2318,13 @@ impl BaseDocument {
             return false;
         };
         if Some(focus_node_id) == self.focus_node_id {
+            if self.has_focused_text_input() {
+                let was_hidden = !self.caret_blink.visible;
+                self.reset_caret_blink();
+                if was_hidden {
+                    self.shell_provider.request_redraw();
+                }
+            }
             return false;
         }
         // A node that is not in the document cannot be focused
@@ -2343,6 +2377,7 @@ impl BaseDocument {
         }
 
         self.focus_node_id = Some(focus_node_id);
+        self.reset_caret_blink();
         self.snapshot_focused_input_value();
         self.has_changes = true;
 
@@ -2876,6 +2911,12 @@ impl BaseDocument {
     pub fn rebase_clock(&mut self, now: Timestamp) {
         let elapsed = self.frame_time - self.time_origin;
         self.time_origin = Timestamp::from_duration(now.since_origin().saturating_sub(elapsed));
+        if let Some(anchor) = self.caret_blink.anchor_time {
+            let since_anchor = self.frame_time - anchor;
+            self.caret_blink.anchor_time = Some(Timestamp::from_duration(
+                now.since_origin().saturating_sub(since_anchor),
+            ));
+        }
         self.frame_time = now;
     }
 
@@ -3353,7 +3394,7 @@ impl BaseDocument {
             return;
         };
 
-        if let Some(text_input) = node
+        let edited = if let Some(text_input) = node
             .element_data_mut()
             .and_then(|el| el.text_input_data_mut())
         {
@@ -3368,6 +3409,13 @@ impl BaseDocument {
             if text_input.selection_endpoints() != previous {
                 self.queue_selectionchange(node_id, self.frame_time());
             }
+            true
+        } else {
+            false
+        };
+
+        if edited && self.focus_node_id == Some(node_id) {
+            self.reset_caret_blink();
         }
     }
 

@@ -414,6 +414,7 @@ impl DocumentMutator<'_> {
                     if self.doc.focus_node_id == Some(node_id) {
                         self.doc.focused_input_committed_value =
                             Some(input_data.editor.raw_text().to_string());
+                        self.doc.caret_blink.reset();
                     }
                     if input_data.selection_endpoints() != previous {
                         self.doc
@@ -568,6 +569,7 @@ impl DocumentMutator<'_> {
                     if self.doc.focus_node_id == Some(node_id) {
                         self.doc.focused_input_committed_value =
                             Some(input_data.editor.raw_text().to_string());
+                        self.doc.caret_blink.reset();
                     }
                     selection_changed = input_data.selection_endpoints() != previous;
                 }
