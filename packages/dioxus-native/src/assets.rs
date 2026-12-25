@@ -202,7 +202,8 @@ mod tests {
             dispatched: Arc::clone(&dispatched),
         });
 
-        let url = Url::parse(&format!("dioxus://{}", test_file.to_str().unwrap())).unwrap();
+        let file_path_str = test_file.to_str().unwrap().trim_start_matches('/');
+        let url = Url::parse(&format!("dioxus:///{file_path_str}")).unwrap();
         provider.fetch(0, Request::get(url), handler);
 
         let result = dispatched.lock().unwrap().take();
