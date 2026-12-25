@@ -3197,14 +3197,36 @@ impl BaseDocument {
         let node = self.get_node(node_id)?;
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
-        let scroll = self.client_scroll_offset(node);
+        let rect = kurbo::Rect::from_origin_size(
+            (pos.x as f64, pos.y as f64),
+            (size.width as f64, size.height as f64),
+        );
+        Some(BoundingRect::from_rect(
+            self.client_transform(node).transform_rect_bbox(rect),
+        ))
+    }
 
-        Some(BoundingRect {
-            x: snap_to_layout_unit(pos.x as f64 - scroll.x),
-            y: snap_to_layout_unit(pos.y as f64 - scroll.y),
-            width: snap_to_layout_unit(size.width as f64),
-            height: snap_to_layout_unit(size.height as f64),
-        })
+    /// Map untransformed document coordinates to viewport CSS pixels.
+    fn client_transform(&self, node: &Node) -> kurbo::Affine {
+        let mut transform = kurbo::Affine::IDENTITY;
+        let scale = self.viewport.scale() as f64;
+        let mut current = Some(node.id);
+        while let Some(id) = current {
+            let node = &self.nodes[id];
+            if let Some(local) = node.transform().as_deref() {
+                let (origin, _) = self.physical_unrounded_geometry(id);
+                let origin = kurbo::Vec2::new(origin.x as f64, origin.y as f64);
+                let css_transform =
+                    kurbo::Affine::scale(1.0 / scale) * *local * kurbo::Affine::scale(scale);
+                transform = kurbo::Affine::translate(origin)
+                    * css_transform
+                    * kurbo::Affine::translate(-origin)
+                    * transform;
+            }
+            current = node.containing_block();
+        }
+        let scroll = self.client_scroll_offset(node);
+        kurbo::Affine::translate((-scroll.x, -scroll.y)) * transform
     }
 
     /// CSSOM View's `offsetLeft`/`offsetTop`/`offsetWidth`/`offsetHeight` as a single rect:
@@ -3219,7 +3241,7 @@ impl BaseDocument {
         let node = self.get_node(node_id)?;
 
         // Nodes with their own layout box: use it directly
-        let Some(rects) = self.inline_fragment_rects(node_id) else {
+        let Some(rects) = self.inline_rects(node_id, false) else {
             let pos = node.offset_top_left();
             let size = node.unrounded_layout().size;
             #[cfg(feature = "writing-mode")]
@@ -3243,10 +3265,8 @@ impl BaseDocument {
         // Resolve the offsetParent from the inline root (the root itself if it is positioned)
         let inline_root = node.inline_root_ancestor()?;
 
-        // Fragment rects are viewport-relative; convert to document-relative
-        let scroll = self.client_scroll_offset(inline_root);
-        let mut x = bounds.x + scroll.x;
-        let mut y = bounds.y + scroll.y;
+        let mut x = bounds.x;
+        let mut y = bounds.y;
         let offset_parent = if inline_root.is_offset_parent() {
             Some(inline_root)
         } else {
@@ -3286,25 +3306,51 @@ impl BaseDocument {
         &self,
         node_id: NodeId,
     ) -> Option<impl Iterator<Item = BoundingRect> + '_> {
+        self.inline_rects(node_id, true)
+    }
+
+    fn inline_rects(
+        &self,
+        node_id: NodeId,
+        client: bool,
+    ) -> Option<impl Iterator<Item = BoundingRect> + '_> {
         let node = self.get_node(node_id)?;
+        let mut fragments = node.inline_fragment_boxes()?;
+        let root = node.inline_root_ancestor()?;
+        let (pos, layout) = self.physical_unrounded_geometry(root.id);
+        // offset* uses layout coordinates. Only client rects include transforms
+        // and viewport scrolling. Compose the chain once for all lines.
+        let origin = kurbo::Affine::translate((pos.x as f64, pos.y as f64));
+        let transform = if client {
+            self.client_transform(root) * origin
+        } else {
+            origin
+        };
 
-        // Only non-atomic inline elements lack their own layout box: they are
-        // flattened into the containing inline root's text layout as style spans.
-        let fragments = node.inline_fragment_boxes()?;
-        let inline_root = node.inline_root_ancestor()?;
-
-        // Fragment boxes are relative to the inline root's border box.
-        let (root_pos, _) = self.physical_unrounded_geometry(inline_root.id);
-        let scroll = self.client_scroll_offset(inline_root);
-        let origin_x = root_pos.x as f64 - scroll.x;
-        let origin_y = root_pos.y as f64 - scroll.y;
-
-        Some(fragments.map(move |rect| BoundingRect {
-            x: snap_to_layout_unit(origin_x + rect.left as f64),
-            y: snap_to_layout_unit(origin_y + rect.top as f64),
-            width: snap_to_layout_unit((rect.right - rect.left) as f64),
-            height: snap_to_layout_unit((rect.bottom - rect.top) as f64),
-        }))
+        // An empty inline has no Parley runs. Anchor its zero-sized box at
+        // the inline root's content edge, before applying the transform.
+        let first = fragments.next().unwrap_or_else(|| {
+            let inset = layout.border + layout.padding;
+            taffy::Rect {
+                left: inset.left,
+                right: inset.left,
+                top: inset.top,
+                bottom: inset.top,
+            }
+        });
+        Some(
+            std::iter::once(first)
+                .chain(fragments)
+                .map(move |fragment| {
+                    let rect = kurbo::Rect::new(
+                        fragment.left as f64,
+                        fragment.top as f64,
+                        fragment.right as f64,
+                        fragment.bottom as f64,
+                    );
+                    BoundingRect::from_rect(transform.transform_rect_bbox(rect))
+                }),
+        )
     }
 
     /// The first element in tree order with the given tag name. The root element and
@@ -3694,6 +3740,15 @@ pub struct BoundingRect {
 }
 
 impl BoundingRect {
+    fn from_rect(rect: kurbo::Rect) -> Self {
+        Self {
+            x: snap_to_layout_unit(rect.x0),
+            y: snap_to_layout_unit(rect.y0),
+            width: snap_to_layout_unit(rect.width()),
+            height: snap_to_layout_unit(rect.height()),
+        }
+    }
+
     /// The smallest rect containing both `self` and `other`.
     pub fn union(self, other: BoundingRect) -> BoundingRect {
         let x = self.x.min(other.x);
