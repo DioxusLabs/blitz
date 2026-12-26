@@ -186,17 +186,9 @@ impl<D: Document> Harness<D> {
         recorded.borrow().clone()
     }
 
-    /// Resize the viewport, keeping the current scale and color scheme
+    /// Resize the viewport, keeping the current scale, zoom, color scheme, and reduced-motion preference
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
-        let mut doc = self.doc.inner_mut();
-        let viewport = doc.get_viewport();
-        doc.set_viewport(Viewport::new(
-            width,
-            height,
-            viewport.hidpi_scale,
-            viewport.color_scheme,
-        ));
-        drop(doc);
+        self.doc.inner_mut().viewport_mut().window_size = (width, height);
         self.pump();
     }
 }

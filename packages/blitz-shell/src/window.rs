@@ -183,7 +183,8 @@ impl<Rend: WindowRenderer> View<Rend> {
         let theme = winit_window.theme().unwrap_or(Theme::Light);
         let color_scheme = theme_to_color_scheme(theme);
         let (viewport_width, viewport_height) = content_size(size, safe_area_insets);
-        let viewport = Viewport::new(viewport_width, viewport_height, scale, color_scheme);
+        let mut viewport = Viewport::new(viewport_width, viewport_height, scale, color_scheme);
+        viewport.prefers_reduced_motion = crate::platform_prefs::system_reduced_motion();
 
         // Create shell provider
         let shell_provider =
@@ -815,6 +816,8 @@ impl<Rend: WindowRenderer> View<Rend> {
             }
             WindowEvent::Focused(focused) => {
                 let event = if focused {
+                    self.doc.inner_mut().viewport_mut().prefers_reduced_motion =
+                        crate::platform_prefs::system_reduced_motion();
                     UiEventData::WindowFocus
                 } else {
                     self.input_state.set_modifiers(Modifiers::empty());

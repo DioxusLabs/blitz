@@ -8,7 +8,7 @@ use std::hash::BuildHasher;
 use std::sync::{Arc, Mutex};
 
 use bitflags::bitflags;
-use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::shell::{ColorScheme, ReducedMotion, Viewport};
 use parley::FontContext;
 use selectors::matching::QuirksMode;
 use style::device::Device;
@@ -43,6 +43,8 @@ bitflags! {
         const COLOR_SCHEME = 0b0000_0100;
         /// The media type (e.g. screen/print) changed.
         const MEDIA_TYPE = 0b0000_1000;
+        /// The preferred reduced-motion setting changed.
+        const REDUCED_MOTION = 0b0001_0000;
     }
 }
 
@@ -59,6 +61,9 @@ impl DeviceChanges {
         }
         if old.color_scheme != new.color_scheme {
             changes |= Self::COLOR_SCHEME;
+        }
+        if old.prefers_reduced_motion != new.prefers_reduced_motion {
+            changes |= Self::REDUCED_MOTION;
         }
         changes
     }
@@ -102,7 +107,10 @@ pub(crate) fn make_media_data(viewport: &Viewport, media_type: MediaType) -> Med
             ColorScheme::Dark => PrefersColorScheme::Dark,
         },
         prefers_contrast: PrefersContrast::NoPreference,
-        prefers_reduced_motion: PrefersReducedMotion::NoPreference,
+        prefers_reduced_motion: match viewport.prefers_reduced_motion {
+            ReducedMotion::NoPreference => PrefersReducedMotion::NoPreference,
+            ReducedMotion::Reduce => PrefersReducedMotion::Reduce,
+        },
         prefers_reduced_transparency: PrefersReducedTransparency::NoPreference,
         primary_pointer_capabilities: PointerCapabilities::default(),
         all_pointer_capabilities: PointerCapabilities::default(),

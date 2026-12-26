@@ -913,6 +913,8 @@ dependencies = [
  "dpi",
  "futures-util",
  "keyboard-types",
+ "objc2-app-kit 0.3.2",
+ "objc2-ui-kit 0.3.2",
  "raw-window-handle",
  "rfd",
  "tracing",
@@ -921,6 +923,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "webbrowser",
+ "windows-sys 0.61.2",
  "winit",
  "winit-core",
 ]
