@@ -13,6 +13,7 @@ rust-version.workspace = true
 [dev-dependencies]
 # Blitz dependencies
 blitz-test-harness = { workspace = true }
+html-aam = { workspace = true }
 blitz-dom = { workspace = true, features = ["accessibility", "autofocus", "floats", "system-fonts", "text-transform-icu", "woff"] }
 blitz-html = { workspace = true }
 blitz-traits = { workspace = true }
@@ -33,6 +34,7 @@ cursor-icon = { workspace = true }
 keyboard-types = { workspace = true }
 taffy = { workspace = true }
 test-that = { workspace = true }
+rstest = { workspace = true }
 usvg = { workspace = true }
 
 [lib]
