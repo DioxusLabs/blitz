@@ -1,4 +1,5 @@
-//! HTML-AAM role mapping and AccName computation over any DOM implementation.
+//! [HTML-AAM 1.0](https://www.w3.org/TR/html-aam-1.0/) role mapping and
+//! [AccName 1.2](https://www.w3.org/TR/accname-1.2/) computation over any DOM implementation.
 //!
 //! The algorithms are adapted from Blitz's `blitz-dom` accessibility implementation. A document
 //! takes part by implementing [DomDocument], [DomNode] and [DomElement]. The snapshot types remain
