@@ -178,6 +178,7 @@ impl BaseDocument {
                 sub_viewport.hidpi_scale = self.viewport.hidpi_scale;
                 sub_viewport.zoom = self.viewport.zoom;
                 sub_viewport.color_scheme = self.viewport.color_scheme;
+                sub_viewport.prefers_reduced_motion = self.viewport.prefers_reduced_motion;
 
                 let viewport_scale = self.viewport.scale();
                 sub_viewport.window_size = (

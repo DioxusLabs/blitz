@@ -14,6 +14,7 @@ mod convert_events;
 mod dnd;
 mod event;
 mod input;
+mod platform_prefs;
 mod window;
 
 #[cfg(feature = "accessibility")]
