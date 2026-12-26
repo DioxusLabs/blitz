@@ -24,7 +24,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::task::Waker;
 use web_time::Instant;
-use winit_core::event::{ButtonSource, ElementState, MouseButton, PointerKind};
+use winit_core::event::{ButtonSource, ElementState, MouseButton, PointerKind, TouchPhase};
 use winit_core::event_loop::{ActiveEventLoop, DndAction};
 use winit_core::window::{Theme, WindowAttributes, WindowId};
 use winit_core::{event::WindowEvent, keyboard::KeyCode, window::Window};
@@ -85,6 +85,8 @@ pub struct View<Rend: WindowRenderer> {
     pub waker: Option<Waker>,
 
     pub proxy: BlitzShellProxy,
+    #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+    pub(crate) trackpad: Option<crate::trackpad::Trackpad>,
     pub window: Arc<dyn Window>,
 
     pub theme_override: Option<Theme>,
@@ -211,6 +213,8 @@ impl<Rend: WindowRenderer> View<Rend> {
             input_state: ViewInputState::default(),
             incoming_drag: None,
             proxy: proxy.clone(),
+            #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+            trackpad: crate::trackpad::attach(&winit_window, proxy),
             window: winit_window.clone(),
             doc,
             theme_override: None,
@@ -383,6 +387,10 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn suspend(&mut self) {
+        #[cfg(all(feature = "forcepad", windows))]
+        if let Some(pad) = &mut self.trackpad {
+            pad.cancel();
+        }
         self.waker = None;
         self.renderer.suspend();
 
@@ -615,6 +623,33 @@ impl<Rend: WindowRenderer> View<Rend> {
         }
     }
 
+    fn dispatch_wheel(
+        &mut self,
+        delta: BlitzWheelDelta,
+        phase: TouchPhase,
+        source: BlitzWheelSource,
+        mods: Modifiers,
+        now: Timestamp,
+    ) {
+        let event = BlitzWheelEvent {
+            delta,
+            phase: match phase {
+                TouchPhase::Started => BlitzWheelPhase::Started,
+                TouchPhase::Moved => BlitzWheelPhase::Moved,
+                TouchPhase::Ended => BlitzWheelPhase::Ended,
+                TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
+            },
+            source,
+            coords: self.pointer_coords(self.input_state.pointer_pos().into()),
+            buttons: self.input_state.buttons(),
+            mods,
+            element: Default::default(),
+        };
+        self.doc
+            .handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
+        self.update_wakeup_deadline();
+    }
+
     pub fn handle_winit_event(&mut self, event_loop: &dyn ActiveEventLoop, event: WindowEvent) {
         // Update accessibility focus and window size state in response to a Winit WindowEvent
         #[cfg(feature = "accessibility")]
@@ -626,7 +661,10 @@ impl<Rend: WindowRenderer> View<Rend> {
         let now = self.now();
 
         match event {
-            WindowEvent::Destroyed => {}
+            WindowEvent::Destroyed => {
+                #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+                self.trackpad.take();
+            }
             WindowEvent::ActivationTokenDone { .. } => {},
             WindowEvent::CloseRequested => {
                 // Currently handled at the level above in application.rs
@@ -642,6 +680,10 @@ impl<Rend: WindowRenderer> View<Rend> {
                 }
             },
             WindowEvent::SurfaceResized(physical_size) => {
+                #[cfg(all(feature = "forcepad", windows))]
+                if let Some(pad) = &mut self.trackpad {
+                    pad.resize(physical_size);
+                }
                 self.safe_area_insets = get_safe_area_insets(&*self.window);
                 // On WASM, defer the apply: wgpu's surface.configure clears the canvas,
                 // so running it every frame flickers during a drag. The browser stretches
@@ -790,33 +832,22 @@ impl<Rend: WindowRenderer> View<Rend> {
                     }
                 };
 
-                let event = BlitzWheelEvent {
-                    delta: blitz_delta,
-                    phase: match phase {
-                        winit_core::event::TouchPhase::Started => BlitzWheelPhase::Started,
-                        winit_core::event::TouchPhase::Moved => BlitzWheelPhase::Moved,
-                        winit_core::event::TouchPhase::Ended => BlitzWheelPhase::Ended,
-                        winit_core::event::TouchPhase::Cancelled => BlitzWheelPhase::Cancelled,
-                    },
-                    source: match source {
-                        winit_core::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
-                        winit_core::event::ScrollSource::Finger => BlitzWheelSource::Finger,
-                        winit_core::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
-                        _ => BlitzWheelSource::Unknown,
-                    },
-                    coords: self.pointer_coords(self.input_state.pointer_pos().into()),
-                    buttons: self.input_state.buttons(),
-                    mods: self.input_state.modifiers(),
-                    element: Default::default(),
+                let source = match source {
+                    winit_core::event::ScrollSource::Wheel => BlitzWheelSource::Wheel,
+                    winit_core::event::ScrollSource::Finger => BlitzWheelSource::Finger,
+                    winit_core::event::ScrollSource::Momentum => BlitzWheelSource::Momentum,
+                    _ => BlitzWheelSource::Unknown,
                 };
-
-                self.doc.handle_ui_event(UiEvent::new(UiEventData::Wheel(event), now));
-                self.update_wakeup_deadline();
+                self.dispatch_wheel(blitz_delta, phase, source, self.input_state.modifiers(), now);
             }
             WindowEvent::Focused(focused) => {
                 let event = if focused {
                     UiEventData::WindowFocus
                 } else {
+                    #[cfg(all(feature = "forcepad", windows))]
+                    if let Some(pad) = &mut self.trackpad {
+                        pad.cancel();
+                    }
                     self.input_state.set_modifiers(Modifiers::empty());
                     UiEventData::WindowBlur
                 };
@@ -824,8 +855,32 @@ impl<Rend: WindowRenderer> View<Rend> {
                 self.update_wakeup_deadline();
             }
             WindowEvent::TouchpadPressure { .. } => {}
-            WindowEvent::PinchGesture { .. } => {},
-            WindowEvent::PanGesture { .. } => {},
+            #[cfg(feature = "forcepad")]
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                // The first and last event often carry only the phase.
+                if delta.is_finite() && (delta != 0.0 || phase != TouchPhase::Moved) {
+                    self.dispatch_wheel(
+                        BlitzWheelDelta::Pixels(0.0, 100.0 * delta),
+                        phase,
+                        BlitzWheelSource::Pinch,
+                        self.input_state.modifiers() | Modifiers::CONTROL,
+                        now,
+                    );
+                }
+            }
+            // On Windows a pan is the scroll itself. X11 and Wayland report pan
+            // alongside pinch and rotation; winit already handles scrolling there.
+            #[cfg(all(feature = "forcepad", windows))]
+            WindowEvent::PanGesture { delta, phase, .. } => {
+                let delta = delta.to_logical::<f64>(self.doc.inner().viewport().scale_f64());
+                self.dispatch_wheel(
+                    BlitzWheelDelta::Pixels(delta.x, delta.y),
+                    phase,
+                    BlitzWheelSource::Touchpad,
+                    self.input_state.modifiers(),
+                    now,
+                );
+            }
             WindowEvent::DoubleTapGesture { .. } => {},
             WindowEvent::RotationGesture { .. } => {},
             WindowEvent::DragEntered { id, position } => {

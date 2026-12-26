@@ -12,6 +12,7 @@ rust-version.workspace = true
 [features]
 default = ["winit", "accessibility", "file-dialog"]
 winit = ["dep:winit", "dep:android-activity"]
+forcepad = ["dep:forcepad", "dep:raw-window-handle", "dep:x11rb", "dep:rustix"]
 accessibility = [
     "dep:accesskit",
     "dep:accesskit_xplat",
@@ -64,6 +65,13 @@ wasm-bindgen = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.0", optional = true }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+forcepad = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", features = ["xinput"], optional = true }
+rustix = { version = "1", features = ["net"], optional = true }
 
 [target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }

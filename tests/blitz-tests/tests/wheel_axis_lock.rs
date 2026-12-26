@@ -4,7 +4,7 @@
 
 use blitz_test_harness::Harness;
 use blitz_traits::events::BlitzWheelPhase::{self, Ended, Moved, Started};
-use blitz_traits::events::BlitzWheelSource::{self, Finger, Momentum, Unknown};
+use blitz_traits::events::BlitzWheelSource::{self, Finger, Momentum, Pinch, Touchpad, Unknown};
 
 /// A page that scrolls vertically, holding a 100px tall row that scrolls horizontally.
 fn page() -> Harness {
@@ -65,6 +65,19 @@ fn a_small_first_movement_does_not_decide_the_axis() {
             (-2.0, -30.0, Moved, Finger),
         ]),
         (1.0, 60.0)
+    );
+}
+
+#[test]
+fn a_pinch_neither_scrolls_nor_changes_a_touchpad_axis_lock() {
+    assert_eq!(
+        gesture(&[
+            (-30.0, -2.0, Started, Touchpad),
+            (0.0, -50.0, Started, Pinch),
+            (-10.0, -10.0, Moved, Touchpad),
+            (0.0, 0.0, Ended, Touchpad),
+        ]),
+        (40.0, 0.0)
     );
 }
 

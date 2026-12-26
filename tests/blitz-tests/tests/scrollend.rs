@@ -167,6 +167,20 @@ fn trackpad_scrollend_waits_for_momentum_to_start() {
 }
 
 #[test]
+fn combined_touchpad_scroll_ends_without_waiting_for_separate_momentum() {
+    use BlitzWheelPhase::*;
+    let (mut harness, x, y) = wheel_harness();
+    let events = dispatch(
+        &mut harness,
+        [
+            wheel(x, y, -10.0, Started, BlitzWheelSource::Touchpad),
+            wheel(x, y, 0.0, Ended, BlitzWheelSource::Touchpad),
+        ],
+    );
+    assert_eq!(events.last(), Some(&"scrollend"));
+}
+
+#[test]
 fn trackpad_scrollend_fires_after_lift_without_momentum() {
     use BlitzWheelPhase::*;
     use BlitzWheelSource::*;
