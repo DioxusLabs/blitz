@@ -183,7 +183,11 @@ impl BaseDocument {
 
 impl BlitzDomNode {
     // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
+    // https://html.spec.whatwg.org/multipage/interaction.html#inert
     fn is_hidden_from_accessibility_tree(&self) -> bool {
+        if self.has_inert_attr() {
+            return true;
+        }
         self.try_stylo_element_data()
             .as_ref()
             .and_then(|s| s.get())

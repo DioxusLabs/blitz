@@ -82,6 +82,9 @@ impl BaseDocument {
         let Some(target) = self.focus_node_id else {
             return;
         };
+        if self.is_node_inert(target) {
+            return;
+        }
         for event in self.apply_ime_event(target, event) {
             self.apply_generated_text_input_event(target, event, timestamp);
         }

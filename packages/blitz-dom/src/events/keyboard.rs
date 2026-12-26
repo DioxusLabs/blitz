@@ -53,9 +53,16 @@ pub(crate) fn handle_key_or_input_event(
             if let Some(data) = data {
                 let target = doc
                     .focus_node_id
-                    .or_else(|| doc.find_body_node().map(|body| body.id))
+                    .filter(|&id| !doc.is_node_inert(id))
+                    .or_else(|| {
+                        doc.find_body_node()
+                            .filter(|body| !body.is_inert())
+                            .map(|body| body.id)
+                    })
                     .unwrap_or(target);
-                doc.queue_ua_event(target, data, timestamp);
+                if !doc.is_node_inert(target) {
+                    doc.queue_ua_event(target, data, timestamp);
+                }
                 return;
             }
         }
@@ -68,7 +75,7 @@ pub(crate) fn handle_key_or_input_event(
     }
 
     if let Some(node_id) = doc.focus_node_id {
-        if target != node_id {
+        if target != node_id || doc.is_node_inert(node_id) {
             return;
         }
 
@@ -157,7 +164,7 @@ pub(crate) fn handle_before_input_event(
 
 impl BaseDocument {
     pub(super) fn handle_clipboard_event(&mut self, event: &DomEvent, default_prevented: bool) {
-        if !event.is_trusted() {
+        if !event.is_trusted() || self.is_node_inert(event.target) {
             return;
         }
 
