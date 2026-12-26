@@ -205,6 +205,7 @@ pub(crate) fn handle_dom_event(
     }
 
     let target_node_id = event.target;
+    let target_is_inert = doc.is_node_inert(target_node_id);
     let node = &mut doc.nodes[target_node_id];
     let pos = node.absolute_position(0.0, 0.0);
 
@@ -224,7 +225,7 @@ pub(crate) fn handle_dom_event(
     };
 
     // Handle event forwarding for sub-document
-    if let Some(sub_doc) = node.subdoc_mut() {
+    if !target_is_inert && let Some(sub_doc) = node.subdoc_mut() {
         let viewport_scroll = sub_doc.inner().viewport_scroll();
 
         let set_focus = matches!(
@@ -246,9 +247,10 @@ pub(crate) fn handle_dom_event(
 
     // Handle event forwarding for custom widget
     #[cfg(feature = "custom-widget")]
-    if let Some(widget_data) = node
-        .element_data_mut()
-        .and_then(|el| el.custom_widget_data_mut())
+    if !target_is_inert
+        && let Some(widget_data) = node
+            .element_data_mut()
+            .and_then(|el| el.custom_widget_data_mut())
     {
         let set_focus = matches!(
             &event.data,
@@ -308,8 +310,8 @@ pub(crate) fn handle_dom_event(
         DomEventData::PointerCancel(_) => {
             // Do nothing (active state is reset in the event driver)
         }
-        DomEventData::Click(event) => {
-            handle_click(doc, target_node_id, event, timestamp);
+        DomEventData::Click(click) => {
+            handle_click(doc, target_node_id, click, event.source, timestamp);
         }
         DomEventData::KeyDown(event) => {
             handle_key_or_input_event(

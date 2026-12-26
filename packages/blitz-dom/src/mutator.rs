@@ -373,6 +373,7 @@ impl DocumentMutator<'_> {
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
+            || (name.ns == ns!() && &*name.local == "inert")
         {
             element.flush_is_focussable();
         }
@@ -432,6 +433,13 @@ impl DocumentMutator<'_> {
 
         if *attr == local_name!("disabled") && element.can_be_disabled() {
             node.disable();
+            return;
+        }
+
+        if name.ns == ns!() && &*name.local == "inert" {
+            if node_is_in_document && element.has_inert_attr() {
+                self.doc.clear_inert_interaction_state();
+            }
             return;
         }
 
@@ -542,6 +550,7 @@ impl DocumentMutator<'_> {
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
+            || (name.ns == ns!() && &*name.local == "inert")
         {
             element.flush_is_focussable();
         }
@@ -994,6 +1003,10 @@ impl DocumentMutator<'_> {
             }
         }
 
+        if new_parent_is_in_document && self.doc.is_node_inert(parent_id) {
+            self.doc.clear_inert_interaction_state();
+        }
+
         // Transfer :focus-within from the old ancestor chain to the new one (the
         // shared prefix stays). If the subtree left the document, the focus was
         // cleared with it and only the old chain needs the state removed.
@@ -1288,7 +1301,7 @@ impl<'doc> DocumentMutator<'doc> {
             }
 
             #[cfg(feature = "autofocus")]
-            if node.is_focussable() {
+            if node.is_focussable() && !node.is_inert() {
                 if let NodeData::Element(ref element) = node.data {
                     // `autofocus` is a boolean attribute, so presence alone enables it
                     // (`<input autofocus>`). "false" is still ignored, because Dioxus

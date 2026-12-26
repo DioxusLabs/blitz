@@ -633,6 +633,26 @@ impl Node {
             .unwrap_or(false)
     }
 
+    /// Whether this node is an HTML element carrying the `inert` attribute.
+    pub fn has_inert_attr(&self) -> bool {
+        self.data
+            .downcast_element()
+            .is_some_and(ElementData::has_inert_attr)
+    }
+
+    /// Whether this node is inert: either it or an inclusive HTML ancestor
+    /// carries the `inert` attribute.
+    pub fn is_inert(&self) -> bool {
+        let mut current = Some(self);
+        while let Some(node) = current {
+            if node.has_inert_attr() {
+                return true;
+            }
+            current = node.parent_node();
+        }
+        false
+    }
+
     pub fn set_restyle_hint(&mut self, hint: RestyleHint) {
         if let Some(stylo_element_data) = self.try_stylo_element_data_mut() {
             if let Some(mut element_data) = stylo_element_data.get_mut() {
@@ -1525,6 +1545,10 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
+        if self.is_inert() {
+            return None;
+        }
+
         // Don't hit on visbility:hidden elements
         if let Some(style) = self.primary_styles() {
             if matches!(
@@ -1732,6 +1756,7 @@ impl Node {
                 {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
+                        && !text_node.is_inert()
                         && !text_node.primary_styles().is_some_and(|style| {
                             style.clone_pointer_events() == PointerEvents::None
                         })
@@ -1777,7 +1802,7 @@ impl Node {
     /// to be relative to this inline root's content box.
     /// Returns Some(byte_offset) if the point hits text, None otherwise.
     pub fn text_offset_at_point(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.flags.is_inline_root() {
+        if !self.flags.is_inline_root() || self.is_inert() {
             return None;
         }
 
@@ -1789,6 +1814,13 @@ impl Node {
 
         // Use Parley's cluster hit testing (from_point is more forgiving than from_point_exact)
         let (cluster, side) = Cluster::from_point(layout, x * scale, y * scale)?;
+        if self
+            .tree()
+            .get(cluster.style().brush.id)
+            .is_some_and(Node::is_inert)
+        {
+            return None;
+        }
 
         // Determine byte offset based on which side of the cluster was clicked
         // For LTR text: left side = start of cluster, right side = end of cluster

@@ -5,8 +5,8 @@ use stylo_taffy::CopyStyleGetters;
 
 use blitz_traits::{
     events::{
-        BlitzInputEvent, BlitzPointerEvent, DomEventData, MouseEventButton, MouseEventButtons,
-        PointerKind,
+        BlitzInputEvent, BlitzPointerEvent, DomEventData, EventDispatchSource, MouseEventButton,
+        MouseEventButtons, PointerKind,
     },
     navigation::{NavigationOptions, NavigationTarget},
     time::Timestamp,
@@ -238,11 +238,13 @@ pub(crate) fn handle_pointermove(
                 PointerKind::Mouse | PointerKind::Pen => {
                     let selection_target = doc.mousedown_node_id.filter(|&id| {
                         let node = &doc.nodes[id];
-                        !node.element_data().is_some_and(|el| {
-                            matches!(el.special_data, SpecialElementData::TextInput(_))
-                        }) && node
-                            .primary_styles()
-                            .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
+                        !node.is_inert()
+                            && !node.element_data().is_some_and(|el| {
+                                matches!(el.special_data, SpecialElementData::TextInput(_))
+                            })
+                            && node
+                                .primary_styles()
+                                .is_some_and(|style| style.clone_user_select() == UserSelect::Auto)
                             && node.parent.is_some_and(|parent| {
                                 doc.nodes[parent].primary_styles().is_some_and(|style| {
                                     style.clone_user_select() != UserSelect::None
@@ -637,6 +639,7 @@ pub(crate) fn handle_click(
     doc: &mut BaseDocument,
     target: NodeId,
     event: &BlitzPointerEvent,
+    event_source: EventDispatchSource,
     timestamp: Timestamp,
 ) {
     let double_click_event = event.clone();
@@ -644,6 +647,10 @@ pub(crate) fn handle_click(
     let mut maybe_node_id = Some(target);
     'matched: {
         while let Some(node_id) = maybe_node_id {
+            if event_source != EventDispatchSource::Script && doc.is_node_inert(node_id) {
+                break 'matched;
+            }
+
             let maybe_element = {
                 let node = &mut doc.nodes[node_id];
                 node.data.downcast_element_mut()
@@ -758,15 +765,19 @@ pub(crate) fn handle_click(
                     if let Some(target_node_id) =
                         doc.label_bound_input_element(node_id).map(|n| n.id)
                     {
-                        // Apply default click event action for target node
-                        let target_node = doc.get_node_mut(target_node_id).unwrap();
-                        let disabled = target_node
-                            .element_data()
-                            .is_some_and(|el| el.has_attr(local_name!("disabled")));
-                        let syn_event = target_node.synthetic_click_event_data(event.mods);
-                        handle_click(doc, target_node_id, &syn_event, timestamp);
-                        if !disabled {
-                            doc.set_focus_to_at(target_node_id, timestamp);
+                        if event_source == EventDispatchSource::Script
+                            || !doc.is_node_inert(target_node_id)
+                        {
+                            // Apply default click event action for target node
+                            let target_node = doc.get_node_mut(target_node_id).unwrap();
+                            let disabled = target_node
+                                .element_data()
+                                .is_some_and(|el| el.has_attr(local_name!("disabled")));
+                            let syn_event = target_node.synthetic_click_event_data(event.mods);
+                            handle_click(doc, target_node_id, &syn_event, event_source, timestamp);
+                            if !disabled {
+                                doc.set_focus_to_at(target_node_id, timestamp);
+                            }
                         }
                         break 'matched;
                     }

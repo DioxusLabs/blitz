@@ -1434,6 +1434,97 @@ impl BaseDocument {
         self.scrollbar_activity.remove(&node_id);
     }
 
+    /// Whether the given node is inert (either it or an inclusive HTML ancestor
+    /// carries the `inert` attribute).
+    pub fn is_node_inert(&self, node_id: NodeId) -> bool {
+        self.get_node(node_id).is_some_and(Node::is_inert)
+    }
+
+    pub(crate) fn clear_inert_interaction_state(&mut self) {
+        if self.focus_node_id.is_some_and(|id| self.is_node_inert(id)) {
+            self.clear_focus();
+        }
+        if self.active_node_id.is_some_and(|id| self.is_node_inert(id)) {
+            self.unactive_node();
+        }
+        let mousedown_was_inert = self
+            .mousedown_node_id
+            .is_some_and(|id| self.is_node_inert(id));
+        if mousedown_was_inert {
+            self.mousedown_node_id = None;
+        }
+        if self
+            .hovered_scrollbar
+            .is_some_and(|scrollbar| self.is_node_inert(scrollbar.node_id))
+        {
+            self.hovered_scrollbar = None;
+        }
+        if self
+            .drag_target_node_id
+            .is_some_and(|id| self.is_node_inert(id))
+        {
+            self.drag_target_node_id = None;
+        }
+
+        let selection_endpoint_inert = self
+            .text_selection
+            .anchor
+            .node_or_parent
+            .is_some_and(|id| self.is_node_inert(id))
+            || self
+                .text_selection
+                .focus
+                .node_or_parent
+                .is_some_and(|id| self.is_node_inert(id));
+        if selection_endpoint_inert {
+            self.clear_text_selection();
+        }
+
+        let drag_is_inert = match &self.drag_mode {
+            DragMode::Panning(state) => self.is_node_inert(state.target),
+            DragMode::ScrollbarDrag(state) => self.is_node_inert(state.scrollbar.node_id),
+            DragMode::PendingSelection { .. } | DragMode::Selecting => {
+                mousedown_was_inert || selection_endpoint_inert
+            }
+            DragMode::SelectionCancelled | DragMode::None => false,
+        };
+        if drag_is_inert {
+            self.drag_mode = DragMode::None;
+        }
+
+        // Release inert pointer captures before refreshing hover so
+        // `refresh_hover()` is not suppressed by a stale inert capture.
+        let inert_captures: SmallVec<[BlitzPointerId; 2]> = self
+            .pointer_captures
+            .iter()
+            .filter(|(_, target)| self.is_node_inert(*target))
+            .map(|(pointer_id, _)| *pointer_id)
+            .collect();
+        let timestamp = self.frame_time();
+        for pointer_id in inert_captures {
+            self.release_pointer_capture_at(pointer_id, None, timestamp);
+        }
+
+        let hover_is_inert = self.hover_node_id.is_some_and(|id| self.is_node_inert(id))
+            || self
+                .hover_hit_node_id
+                .is_some_and(|id| self.is_node_inert(id));
+        if hover_is_inert {
+            if self.last_client_pointer_position.is_some() {
+                self.refresh_hover();
+            }
+            if self.hover_node_id.is_some_and(|id| self.is_node_inert(id))
+                || self
+                    .hover_hit_node_id
+                    .is_some_and(|id| self.is_node_inert(id))
+            {
+                let saved_pos = self.last_client_pointer_position;
+                self.clear_hover();
+                self.last_client_pointer_position = saved_pos;
+            }
+        }
+    }
+
     pub(crate) fn drop_node_ignoring_parent(&mut self, node_id: NodeId) -> Option<Node> {
         self.drop_node_ignoring_parent_with(node_id, &mut |_| {})
     }
@@ -2119,7 +2210,11 @@ impl BaseDocument {
         let Some(hit) = self.hit(x, y) else {
             // The point is within the viewport but over no box: the root element
             // (which covers the viewport in an HTML document) is the hit target
-            return self.try_root_element().map(|root| root.id);
+            // unless the root element itself is inert.
+            return self
+                .try_root_element()
+                .filter(|root| !root.is_inert())
+                .map(|root| root.id);
         };
 
         // Resolve anonymous boxes / pseudo-elements, then text nodes, to elements
@@ -2191,7 +2286,9 @@ impl BaseDocument {
 
     pub(crate) fn focus_next_node_at(&mut self, timestamp: Timestamp) -> Option<NodeId> {
         let focussed_node_id = self.get_focussed_node_id()?;
-        let id = self.next_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
+        let id = self.next_node(&self.nodes[focussed_node_id], |node| {
+            node.is_focussable() && !node.is_inert()
+        })?;
         self.set_focus_to_at(id, timestamp);
         Some(id)
     }
@@ -2203,7 +2300,9 @@ impl BaseDocument {
 
     pub(crate) fn focus_prev_node_at(&mut self, timestamp: Timestamp) -> Option<NodeId> {
         let focussed_node_id = self.get_focussed_node_id()?;
-        let id = self.prev_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
+        let id = self.prev_node(&self.nodes[focussed_node_id], |node| {
+            node.is_focussable() && !node.is_inert()
+        })?;
         self.set_focus_to_at(id, timestamp);
         Some(id)
     }
@@ -2293,8 +2392,9 @@ impl BaseDocument {
         if Some(focus_node_id) == self.focus_node_id {
             return false;
         }
-        // A node that is not in the document cannot be focused
-        if !self.nodes[focus_node_id].flags.is_in_document() {
+        let node = &self.nodes[focus_node_id];
+        // A node that is not in the document or is inert cannot be focused
+        if !node.flags.is_in_document() || node.is_inert() {
             return false;
         }
 
@@ -2386,6 +2486,9 @@ impl BaseDocument {
             let Some(node_id) = maybe_node_id else {
                 break None;
             };
+            if self.is_node_inert(node_id) {
+                return;
+            }
             let node = &self.nodes[node_id];
             if let Some(el) = node.element_data() {
                 if el.has_attr(local_name!("disabled")) {
@@ -2684,7 +2787,7 @@ impl BaseDocument {
     pub fn set_pointer_capture(&mut self, node_id: NodeId, pointer_id: BlitzPointerId) -> bool {
         if !self
             .get_node(node_id)
-            .is_some_and(|node| node.flags.is_in_document())
+            .is_some_and(|node| node.flags.is_in_document() && !node.is_inert())
         {
             return false;
         }
@@ -3406,7 +3509,13 @@ impl BaseDocument {
     pub fn find_text_position(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
         let hit = self.hit(x, y)?;
         let hit_node = self.get_node(hit.node_id)?;
+        if hit_node.is_inert() {
+            return None;
+        }
         let inline_root = hit_node.inline_root_ancestor()?;
+        if inline_root.is_inert() {
+            return None;
+        }
         let byte_offset = inline_root.text_offset_at_point(hit.x, hit.y)?;
         Some((inline_root.id, byte_offset))
     }
@@ -3588,14 +3697,14 @@ impl BaseDocument {
             None => return Vec::new(),
         };
 
-        // Guard against stale selection endpoints: nodes may have been removed from
-        // the document (e.g. by script) since the selection was made.
-        let node_is_in_doc = |node_id: NodeId| {
+        // Guard against stale or inert selection endpoints: nodes may have been
+        // removed from the document or made inert since the selection was made.
+        let node_is_selectable_endpoint = |node_id: NodeId| {
             self.nodes
                 .get(node_id)
-                .is_some_and(|node| node.flags.is_in_document())
+                .is_some_and(|node| node.flags.is_in_document() && !node.is_inert())
         };
-        if !node_is_in_doc(anchor_node) || !node_is_in_doc(focus_node) {
+        if !node_is_selectable_endpoint(anchor_node) || !node_is_selectable_endpoint(focus_node) {
             return Vec::new();
         }
 
@@ -3653,6 +3762,9 @@ impl BaseDocument {
             let Some(node) = self.get_node(node_id) else {
                 continue;
             };
+            if node.is_inert() {
+                continue;
+            }
             let Some(element_data) = node.element_data() else {
                 continue;
             };
