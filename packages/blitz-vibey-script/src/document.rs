@@ -515,6 +515,10 @@ impl Document for ScriptDocument {
         }
 
         ran |= self.flush_pending_dom_events();
+        if self.runtime.report_media_query_changes() {
+            ran = true;
+            ran |= self.flush_pending_dom_events();
+        }
         if self.runtime.run_due_timers() {
             ran = true;
             ran |= self.flush_pending_dom_events();

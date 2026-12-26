@@ -269,6 +269,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.theme_override = theme;
         let theme = theme.or(self.window.theme()).unwrap_or(Theme::Light);
         self.with_viewport(|v| v.color_scheme = theme_to_color_scheme(theme));
+        self.poll();
     }
 
     pub fn downcast_doc_mut<T: 'static>(&mut self) -> &mut T {
@@ -669,6 +670,9 @@ impl<Rend: WindowRenderer> View<Rend> {
                 let color_scheme = theme_to_color_scheme(self.theme_override.unwrap_or(theme));
                 let mut inner = self.doc.inner_mut();
                 inner.viewport_mut().color_scheme = color_scheme;
+                drop(inner);
+                // Unlike a resize, this queues no event that would lead to a poll
+                self.poll();
             }
             WindowEvent::Ime(ime_event) => {
                 self.doc.handle_ui_event(UiEvent::new(UiEventData::Ime(winit_ime_to_blitz(ime_event)), now));

@@ -84,6 +84,9 @@ pub(crate) struct RuntimeState {
     /// `__blitz_send_message` native function. Drained with
     /// [`ScriptDocument::take_messages`](crate::ScriptDocument::take_messages).
     pub outbound_messages: Vec<String>,
+    /// Reports changed media query results to `MediaQueryList` listeners. Set only
+    /// while a list has a listener.
+    pub media_query_reporter: Option<JsObject>,
     /// The value exposed as `document.readyState`
     pub ready_state: ReadyState,
     /// Uncaught JavaScript errors (from script loading/evaluation, event
