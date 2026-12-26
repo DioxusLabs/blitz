@@ -6,7 +6,7 @@ use blitz_dom::{Document, DocumentConfig};
 use blitz_traits::events::{DomEvent, EventDispatchSource, UiEvent, UiEventData};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use blitz_traits::time::Timestamp;
-use blitz_vibey_script::ScriptDocument;
+use blitz_vibey_script::{CookieProvider, ScriptDocument};
 use keyboard_types::Modifiers;
 
 fn doc_from_html(html: &str) -> ScriptDocument {
@@ -1476,4 +1476,73 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
             "true|true|true|true|true|true|true|pasted|true|text/plain;",
         )
     );
+}
+
+fn cookies_after(base_url: Option<&str>, script: &str) -> String {
+    let config = DocumentConfig {
+        base_url: base_url.map(str::to_string),
+        ..Default::default()
+    };
+    let mut doc = ScriptDocument::from_html("<body></body>", config);
+    doc.eval(script);
+    doc.eval("__blitz_send_message(document.cookie)");
+    assert!(doc.take_js_errors().is_empty());
+    doc.take_messages().remove(0)
+}
+
+#[test]
+fn document_cookie_stores_replaces_and_expires() {
+    let url = Some("https://www.example.com/shop/cart");
+    assert_eq!(cookies_after(url, ""), "");
+    assert_eq!(
+        cookies_after(
+            url,
+            r#"
+            document.cookie = "b=1; Path=/; SameSite=Lax";
+            document.cookie = "a=x=y; Domain=example.com; Path=/";
+            document.cookie = "deep=1";
+            document.cookie = "b=2; Path=/";
+            document.cookie = "gone=1; Path=/";
+            document.cookie = "gone=; Path=/; Max-Age=0";
+            "#
+        ),
+        "deep=1; a=x=y; b=2"
+    );
+}
+
+#[test]
+fn document_cookie_ignores_what_a_script_may_not_set() {
+    let writes = r#"
+        document.cookie = "http=1; HttpOnly";
+        document.cookie = "foreign=1; Domain=example.org";
+        document.cookie = "path=1; Path=/other";
+        document.cookie = "secure=1; Secure";
+        document.cookie = "";
+    "#;
+    assert_eq!(cookies_after(Some("http://example.com/"), writes), "");
+    // Documents that were not loaded over HTTP(S) have no cookies
+    let write = r#"document.cookie = "a=1";"#;
+    assert_eq!(cookies_after(None, write), "");
+    assert_eq!(cookies_after(Some("file:///page.html"), write), "");
+}
+
+#[test]
+fn document_cookie_uses_the_embedders_provider() {
+    struct Recorder(Vec<String>);
+    impl CookieProvider for Recorder {
+        fn cookies(&self, url: &url::Url) -> String {
+            format!("{url} {}", self.0.join(","))
+        }
+        fn set_cookie(&mut self, _: &url::Url, cookie: &str) {
+            self.0.push(cookie.to_string());
+        }
+    }
+    let config = DocumentConfig {
+        base_url: Some("https://example.com/".to_string()),
+        ..Default::default()
+    };
+    let mut doc = ScriptDocument::from_html("<body></body>", config)
+        .with_cookie_provider(Recorder(vec!["first".to_string()]));
+    doc.eval("document.cookie = 'a=1'; __blitz_send_message(document.cookie)");
+    assert_eq!(doc.take_messages(), ["https://example.com/ first,a=1"]);
 }

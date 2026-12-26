@@ -10,6 +10,7 @@ use super::{
     define_accessor, define_method, dom_ctx, node_or_null, node_wrapper, qual_name, qual_name_ns,
     this_node_id, to_rust_string,
 };
+use crate::state::DomCtx;
 
 /// `document.styleSheets`: the `StyleSheetList` (built by the JS bootstrap)
 /// of the document's author stylesheets
@@ -38,6 +39,7 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
     define_accessor(proto, "activeElement", Some(active_element), None, context);
     define_accessor(proto, "defaultView", Some(default_view), None, context);
     define_accessor(proto, "title", Some(title), None, context);
+    define_accessor(proto, "cookie", Some(cookie), Some(set_cookie), context);
     define_accessor(proto, "readyState", Some(ready_state), None, context);
     define_accessor(proto, "styleSheets", Some(style_sheets), None, context);
     define_accessor(
@@ -168,6 +170,38 @@ fn title(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsVal
         .map(|node| node.text_content())
         .unwrap_or_default();
     Ok(super::js_str(&title))
+}
+
+/// The URL whose cookies the document can access. Documents that were not loaded
+/// over HTTP(S) are "cookie-averse": they read an empty string and ignore writes.
+fn cookie_url(ctx: &DomCtx) -> Option<url::Url> {
+    let state = ctx.state.borrow();
+    state
+        .base_url
+        .clone()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn cookie(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let _ = this_node_id(this)?;
+    let cookies = cookie_url(&ctx).and_then(|url| {
+        let state = ctx.state.borrow();
+        Some(state.cookies.as_ref()?.cookies(&url))
+    });
+    Ok(super::js_str(&cookies.unwrap_or_default()))
+}
+
+fn set_cookie(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let _ = this_node_id(this)?;
+    let cookie = super::to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+    if let Some(url) = cookie_url(&ctx)
+        && let Some(provider) = ctx.state.borrow_mut().cookies.as_mut()
+    {
+        provider.set_cookie(&url, &cookie);
+    }
+    Ok(JsValue::undefined())
 }
 
 fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
