@@ -140,6 +140,7 @@ svgtypes = "0.16.2" # Should match usvg's version
 # Windowing & Input
 winit = { version = "=0.31.0-beta.5" }
 winit-core = { version = "=0.31.0-beta.5" }
+forcepad = { version = "0.2.1", default-features = false, features = ["native"] }
 dpi = "0.1.2"
 raw-window-handle = { version = "0.6.2", features = ["std"] }
 accesskit = "0.25"

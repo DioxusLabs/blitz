@@ -5,6 +5,8 @@
 //! ## Feature flags
 //!  - `default`: Enables the features listed below.
 //!  - `winit`: Enables `winit` integration (default event loop, Android activity helpers, X11 drag-and-drop workaround, and WASM canvas sizing fallback). Disable to depend only on `winit-core`.
+//!  - `forcepad`: Dispatch trackpad pinches as Ctrl+wheel. Supplement winit with
+//!    Direct Manipulation on Windows and XInput 2.4 gestures on Linux/X11.
 //!  - `accessibility`: Enables `accesskit` accessibility support.
 //!  - `file-dialog`: Enables native file dialogs.
 //!  - `tracing`: Enables tracing support.
@@ -14,6 +16,8 @@ mod convert_events;
 mod dnd;
 mod event;
 mod input;
+#[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+mod trackpad;
 mod window;
 
 #[cfg(feature = "accessibility")]

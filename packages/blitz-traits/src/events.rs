@@ -1133,6 +1133,11 @@ pub enum BlitzWheelSource {
     Finger,
     /// The system continuing a finger scroll after the fingers lifted.
     Momentum,
+    /// A touchpad scroll whose finger movement and inertia share a single
+    /// phase sequence, as on Windows with Direct Manipulation.
+    Touchpad,
+    /// A native pinch delivered as Ctrl+wheel, distinct from a physical Ctrl+scroll.
+    Pinch,
 }
 
 #[derive(Clone, Debug)]

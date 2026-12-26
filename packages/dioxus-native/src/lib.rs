@@ -6,6 +6,8 @@
 //!  - `default`: Enables the features listed below.
 //!  - `accessibility`: Enables [`accesskit`](https://docs.rs/accesskit/latest/accesskit/) accessibility support.
 //!  - `hot-reload`: Enables hot-reloading of Dioxus RSX.
+//!  - `forcepad`: Enables native desktop trackpad gestures through [`use_window_event`]
+//!    and delivers pinch gestures to `onwheel` with the Control modifier.
 //!  - `menu`: Enables the [`muda`](https://docs.rs/muda/latest/muda/) menubar.
 //!  - `tracing`: Enables tracing support.
 
