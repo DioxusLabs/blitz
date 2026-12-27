@@ -1,6 +1,8 @@
 //! The `Node` (and `CharacterData`) prototypes: tree structure, tree mutation,
 //! text content and event listener registration.
 
+use std::collections::HashSet;
+
 use blitz_dom::NodeId;
 use blitz_dom::node::NodeData;
 use boa_engine::object::JsObject;
@@ -12,7 +14,10 @@ use super::{
     define_accessor, define_method, dom_ctx, js_str, node_id_of_value, node_or_null, node_wrapper,
     this_node_id, to_rust_string,
 };
-use crate::state::Listener;
+use crate::runtime::mutation_observer::{
+    detach, inclusive_ancestors, insert, replace, replace_all, set_character_data,
+};
+use crate::state::{DomCtx, Listener};
 
 pub(crate) fn init_node_proto(proto: &JsObject, context: &mut Context) {
     define_accessor(proto, "nodeType", Some(node_type), None, context);
@@ -125,7 +130,7 @@ fn parent_node(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
     Ok(node_or_null(&ctx, parent_id, context))
 }
 
-fn child_ids(ctx: &crate::state::DomCtx, node_id: NodeId) -> Vec<NodeId> {
+fn child_ids(ctx: &DomCtx, node_id: NodeId) -> Vec<NodeId> {
     ctx.doc
         .borrow()
         .get_node(node_id)
@@ -166,7 +171,7 @@ fn last_child(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<
     Ok(node_or_null(&ctx, child_id, context))
 }
 
-fn sibling(ctx: &crate::state::DomCtx, node_id: NodeId, offset: isize) -> Option<NodeId> {
+fn sibling(ctx: &DomCtx, node_id: NodeId, offset: isize) -> Option<NodeId> {
     let doc = ctx.doc.borrow();
     let node = doc.get_node(node_id)?;
     let parent = doc.get_node(node.parent?)?;
@@ -224,6 +229,13 @@ pub(crate) fn text_content(
     Ok(js_str(&text))
 }
 
+fn is_text_like(ctx: &DomCtx, node_id: NodeId) -> bool {
+    matches!(
+        ctx.doc.borrow().get_node(node_id).map(|node| &node.data),
+        Some(NodeData::Text(_)) | Some(NodeData::Comment { .. })
+    )
+}
+
 pub(crate) fn set_text_content(
     this: &JsValue,
     args: &[JsValue],
@@ -233,28 +245,15 @@ pub(crate) fn set_text_content(
     let node_id = this_node_id(this)?;
     let text = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
 
-    let is_text_like = {
-        let doc = ctx.doc.borrow();
-        matches!(
-            doc.get_node(node_id).map(|node| &node.data),
-            Some(NodeData::Text(_)) | Some(NodeData::Comment { .. })
-        )
-    };
-
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
-    if is_text_like {
-        mutr.set_node_text(node_id, &text);
+    if is_text_like(&ctx, node_id) {
+        set_character_data(&ctx, node_id, &text, context);
     } else {
-        // Detach (rather than drop) any existing children so that JS wrappers
-        // referencing them remain valid.
-        for child_id in mutr.child_ids(node_id) {
-            mutr.remove_node(child_id);
-        }
-        if !text.is_empty() {
-            let text_id = mutr.create_text_node(&text);
-            mutr.append_children(node_id, &[text_id]);
-        }
+        replace_all(&ctx, node_id, context, |mutr| {
+            if !text.is_empty() {
+                let text_id = mutr.create_text_node(&text);
+                mutr.append_children(node_id, &[text_id]);
+            }
+        });
     }
     Ok(JsValue::undefined())
 }
@@ -274,8 +273,9 @@ fn set_node_value(this: &JsValue, args: &[JsValue], context: &mut Context) -> Js
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let text = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().set_node_text(node_id, &text);
+    if is_text_like(&ctx, node_id) {
+        set_character_data(&ctx, node_id, &text, context);
+    }
     Ok(JsValue::undefined())
 }
 
@@ -289,22 +289,35 @@ fn arg_node_id(args: &[JsValue], index: usize) -> JsResult<NodeId> {
     })
 }
 
+/// A node can't be inserted into itself or a descendant
+fn check_not_ancestor(
+    ctx: &DomCtx,
+    node_id: NodeId,
+    parent_id: NodeId,
+    context: &mut Context,
+) -> JsResult<()> {
+    if inclusive_ancestors(ctx, parent_id).contains(&node_id) {
+        return Err(super::dom_exception(
+            context,
+            "HierarchyRequestError",
+            "the new child is an inclusive ancestor of this node",
+        ));
+    }
+    Ok(())
+}
+
 fn append_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
     let child_id = arg_node_id(args, 0)?;
+    check_not_ancestor(&ctx, child_id, parent_id, context)?;
     // Inserting a DocumentFragment moves its children
     let node_ids = insertable_node_ids(&ctx, child_id);
 
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
     // Detach from any current parent first. This also makes "move to end of
     // same parent" operations behave correctly.
-    detach_all(&mut mutr, &node_ids);
-    mutr.append_children(parent_id, &node_ids);
-    drop(mutr);
-    drop(doc);
-
+    detach(&ctx, &node_ids, context);
+    insert(&ctx, parent_id, None, &node_ids, context);
     Ok(args[0].clone())
 }
 
@@ -321,6 +334,15 @@ fn insert_before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
         Some(arg_node_id(args, 1)?)
     };
 
+    check_not_ancestor(&ctx, new_id, parent_id, context)?;
+    if ref_id.is_some_and(|ref_id| node_parent(&ctx, ref_id) != Some(parent_id)) {
+        return Err(super::dom_exception(
+            context,
+            "NotFoundError",
+            "the reference node is not a child of this node",
+        ));
+    }
+
     // Inserting a node before itself is a no-op
     if ref_id == Some(new_id) {
         return Ok(args[0].clone());
@@ -329,15 +351,8 @@ fn insert_before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
     // Inserting a DocumentFragment moves its children
     let node_ids = insertable_node_ids(&ctx, new_id);
 
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
-    detach_all(&mut mutr, &node_ids);
-    match ref_id {
-        Some(ref_id) if mutr.node_has_parent(ref_id) => {
-            mutr.insert_nodes_before(ref_id, &node_ids);
-        }
-        _ => mutr.append_children(parent_id, &node_ids),
-    }
+    detach(&ctx, &node_ids, context);
+    insert(&ctx, parent_id, ref_id, &node_ids, context);
     Ok(args[0].clone())
 }
 
@@ -346,10 +361,7 @@ fn remove_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
     let _parent_id = this_node_id(this)?;
     let child_id = arg_node_id(args, 0)?;
 
-    let mut doc = ctx.doc.borrow_mut();
-    // Note: the node is detached rather than dropped so that JS wrappers
-    // referencing it (or its descendants) remain valid.
-    doc.mutate().remove_node(child_id);
+    detach(&ctx, &[child_id], context);
     Ok(args[0].clone())
 }
 
@@ -359,37 +371,21 @@ fn replace_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
     let new_id = arg_node_id(args, 0)?;
     let old_id = arg_node_id(args, 1)?;
 
-    {
-        let doc = ctx.doc.borrow();
-        let mut ancestor_id = Some(parent_id);
-        while let Some(id) = ancestor_id {
-            if id == new_id {
-                return Err(super::dom_exception(
-                    context,
-                    "HierarchyRequestError",
-                    "the new child is an inclusive ancestor of this node",
-                ));
-            }
-            ancestor_id = doc.get_node(id).and_then(|node| node.parent);
-        }
-        if doc.get_node(old_id).and_then(|node| node.parent) != Some(parent_id) {
-            return Err(super::dom_exception(
-                context,
-                "NotFoundError",
-                "the node to be replaced is not a child of this node",
-            ));
-        }
+    check_not_ancestor(&ctx, new_id, parent_id, context)?;
+    if node_parent(&ctx, old_id) != Some(parent_id) {
+        return Err(super::dom_exception(
+            context,
+            "NotFoundError",
+            "the node to be replaced is not a child of this node",
+        ));
     }
 
     if new_id != old_id {
         // Inserting a DocumentFragment moves its children
         let node_ids = insertable_node_ids(&ctx, new_id);
 
-        let mut doc = ctx.doc.borrow_mut();
-        let mut mutr = doc.mutate();
-        detach_all(&mut mutr, &node_ids);
-        mutr.insert_nodes_before(old_id, &node_ids);
-        mutr.remove_node(old_id);
+        detach(&ctx, &node_ids, context);
+        replace(&ctx, parent_id, old_id, &node_ids, context);
     }
     Ok(args[1].clone())
 }
@@ -397,11 +393,7 @@ fn replace_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
 fn remove(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
-    if mutr.node_has_parent(node_id) {
-        mutr.remove_node(node_id);
-    }
+    detach(&ctx, &[node_id], context);
     Ok(JsValue::undefined())
 }
 
@@ -419,7 +411,7 @@ pub(crate) fn is_fragment(doc: &blitz_dom::BaseDocument, node_id: NodeId) -> boo
 /// Resolve a node argument for insertion, per the DOM spec's "insert a node"
 /// steps: DocumentFragments are expanded into (and their children detached
 /// from) their children; other nodes insert as themselves.
-fn insertable_node_ids(ctx: &crate::state::DomCtx, node_id: NodeId) -> Vec<NodeId> {
+fn insertable_node_ids(ctx: &DomCtx, node_id: NodeId) -> Vec<NodeId> {
     let mut doc = ctx.doc.borrow_mut();
     if !is_fragment(&doc, node_id) {
         return vec![node_id];
@@ -440,43 +432,76 @@ fn insertable_node_ids(ctx: &crate::state::DomCtx, node_id: NodeId) -> Vec<NodeI
 // These accept any number of arguments, each either a node or a string
 // (strings are converted to text nodes).
 
-/// Convert the arguments of a ParentNode/ChildNode mutation method into node
-/// ids, creating (detached) text nodes for string arguments and expanding
-/// DocumentFragments into their children
-fn arg_node_ids(
-    ctx: &crate::state::DomCtx,
-    args: &[JsValue],
-    context: &mut Context,
-) -> JsResult<Vec<NodeId>> {
-    let mut node_ids = Vec::with_capacity(args.len());
+/// The arguments of a ParentNode/ChildNode mutation method as nodes, with a new text node for
+/// each string. Converting them may run code of the page that changes the tree, so this has
+/// to come before everything that looks at the tree.
+fn arg_nodes(ctx: &DomCtx, args: &[JsValue], context: &mut Context) -> JsResult<Vec<NodeId>> {
+    let mut nodes = Vec::with_capacity(args.len());
     for arg in args {
-        match node_id_of_value(arg) {
-            Some(node_id) => node_ids.extend(insertable_node_ids(ctx, node_id)),
+        nodes.push(match node_id_of_value(arg) {
+            Some(node_id) => node_id,
             None => {
                 let text = to_rust_string(arg, context)?;
-                node_ids.push(ctx.doc.borrow_mut().mutate().create_text_node(&text));
+                ctx.doc.borrow_mut().mutate().create_text_node(&text)
             }
-        };
+        });
     }
-    Ok(node_ids)
+    Ok(nodes)
 }
 
-/// Detach (rather than drop) any already-parented nodes so that JS wrappers
-/// referencing them remain valid
-fn detach_all(mutr: &mut blitz_dom::DocumentMutator<'_>, node_ids: &[NodeId]) {
-    for node_id in node_ids {
-        if mutr.node_has_parent(*node_id) {
-            mutr.remove_node(*node_id);
+/// Take `nodes` from where they are, ready to go into `parent_id`. DocumentFragments are
+/// expanded into their children, and a node that is given twice counts the last time.
+fn take_nodes(
+    ctx: &DomCtx,
+    parent_id: NodeId,
+    nodes: &[NodeId],
+    context: &mut Context,
+) -> JsResult<Vec<NodeId>> {
+    for node_id in nodes {
+        check_not_ancestor(ctx, *node_id, parent_id, context)?;
+    }
+    let mut taken = Vec::with_capacity(nodes.len());
+    let mut seen = HashSet::new();
+    for &node_id in nodes {
+        let is_fragment = is_fragment(&ctx.doc.borrow(), node_id);
+        for node_id in insertable_node_ids(ctx, node_id) {
+            if !seen.insert(node_id) {
+                // It would have left the fragment already
+                if is_fragment {
+                    continue;
+                }
+                taken.retain(|taken| *taken != node_id);
+            }
+            taken.push(node_id);
         }
     }
+    detach(ctx, &taken, context);
+    Ok(taken)
+}
+
+fn node_parent(ctx: &DomCtx, node_id: NodeId) -> Option<NodeId> {
+    ctx.doc.borrow().get_node(node_id)?.parent
+}
+
+/// The nearest sibling in the direction of `offset` that is not among `moved`
+fn viable_sibling(
+    ctx: &DomCtx,
+    node_id: NodeId,
+    offset: isize,
+    moved: &[NodeId],
+) -> Option<NodeId> {
+    std::iter::successors(sibling(ctx, node_id, offset), |id| {
+        sibling(ctx, *id, offset)
+    })
+    .find(|id| !moved.contains(id))
 }
 
 pub(crate) fn append(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().append_children(parent_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    insert(&ctx, parent_id, None, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -487,9 +512,10 @@ pub(crate) fn prepend(
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().prepend_nodes(parent_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    let first_child = child_ids(&ctx, parent_id).first().copied();
+    insert(&ctx, parent_id, first_child, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
@@ -500,36 +526,59 @@ pub(crate) fn replace_children(
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().replace_children(parent_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    replace_all(&ctx, parent_id, context, |mutr| {
+        mutr.append_children(parent_id, &node_ids);
+    });
     Ok(JsValue::undefined())
 }
 
 pub(crate) fn before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().before_node(anchor_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let Some(parent_id) = node_parent(&ctx, anchor_id) else {
+        return Ok(JsValue::undefined());
+    };
+    let previous = viable_sibling(&ctx, anchor_id, -1, &nodes);
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    let next = match previous {
+        Some(previous) => sibling(&ctx, previous, 1),
+        None => child_ids(&ctx, parent_id).first().copied(),
+    };
+    insert(&ctx, parent_id, next, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
 pub(crate) fn after(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().after_node(anchor_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let Some(parent_id) = node_parent(&ctx, anchor_id) else {
+        return Ok(JsValue::undefined());
+    };
+    let next = viable_sibling(&ctx, anchor_id, 1, &nodes);
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    insert(&ctx, parent_id, next, &node_ids, context);
     Ok(JsValue::undefined())
 }
 
 fn replace_with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
-    let node_ids = arg_node_ids(&ctx, args, context)?;
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate().replace_with_nodes(anchor_id, &node_ids);
+    let nodes = arg_nodes(&ctx, args, context)?;
+    let Some(parent_id) = node_parent(&ctx, anchor_id) else {
+        return Ok(JsValue::undefined());
+    };
+    let next = viable_sibling(&ctx, anchor_id, 1, &nodes);
+    let node_ids = take_nodes(&ctx, parent_id, &nodes, context)?;
+    // The node may be among those that replace it
+    if node_parent(&ctx, anchor_id) == Some(parent_id) {
+        replace(&ctx, parent_id, anchor_id, &node_ids, context);
+    } else {
+        insert(&ctx, parent_id, next, &node_ids, context);
+    }
     Ok(JsValue::undefined())
 }
 

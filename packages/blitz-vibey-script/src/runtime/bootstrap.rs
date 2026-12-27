@@ -5,7 +5,7 @@ use boa_engine::property::Attribute;
 use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, js_string};
 use url::Url;
 
-use super::{css, events, fetch, timers, window};
+use super::{css, events, fetch, mutation_observer, timers, window};
 use crate::dom::node_wrapper;
 use crate::state::DomCtx;
 
@@ -28,6 +28,8 @@ pub(super) const BOOTSTRAP_JS: &str = concat!(
     include_str!("bootstrap/interfaces.js"),
     "\n",
     include_str!("bootstrap/implementation.js"),
+    "\n",
+    include_str!("bootstrap/mutation_observer.js"),
     "\n",
     include_str!("bootstrap/css.js"),
     "\n",
@@ -105,6 +107,26 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
 
     // Synchronous resource fetch backing the bootstrap's `fetch()`
     register_global_fn(context, "__blitz_fetch_sync", 1, fetch::fetch_sync);
+
+    // Natives of the bootstrap's `MutationObserver`
+    register_global_fn(
+        context,
+        "__blitz_observe_mutations",
+        4,
+        mutation_observer::observe,
+    );
+    register_global_fn(
+        context,
+        "__blitz_disconnect_mutations",
+        1,
+        mutation_observer::disconnect,
+    );
+    register_global_fn(
+        context,
+        "__blitz_take_mutation_records",
+        1,
+        mutation_observer::take_records,
+    );
 
     // CSS property support check, used by the style Proxy's `has` trap
     register_global_fn(

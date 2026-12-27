@@ -5,7 +5,7 @@ use boa_engine::object::JsObject;
 use boa_engine::value::JsValue;
 use boa_engine::{Context, JsResult};
 
-use super::element::attr_name;
+use super::element::write_attr;
 use super::{
     ComputedStyleRef, StyleTarget, define_accessor, define_method, dom_ctx, js_str, this_node_id,
     to_rust_string,
@@ -119,10 +119,18 @@ fn read_style_attr(ctx: &crate::state::DomCtx, node_id: NodeId) -> String {
         .to_string()
 }
 
-fn write_style_attr(ctx: &crate::state::DomCtx, node_id: NodeId, style_attr: &str) {
-    let mut doc = ctx.doc.borrow_mut();
-    doc.mutate()
-        .set_attribute(node_id, attr_name("style"), style_attr);
+/// Write the `style` attribute if its declarations are not the same as before
+fn write_style_attr(
+    ctx: &crate::state::DomCtx,
+    node_id: NodeId,
+    old: &str,
+    new: &str,
+    context: &mut Context,
+) {
+    let is_same = ctx.doc.borrow().style_attr_serialize(old) == new;
+    if !is_same {
+        write_attr(ctx, node_id, "style", new, context);
+    }
 }
 
 fn get_css_text(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -144,7 +152,7 @@ pub(crate) fn set_css_text(
     // Parse and re-serialize so that the stored attribute is canonical and
     // invalid declarations are dropped
     let css = ctx.doc.borrow().style_attr_serialize(&css);
-    write_style_attr(&ctx, node_id, &css);
+    write_attr(&ctx, node_id, "style", &css, context);
     Ok(JsValue::undefined())
 }
 
@@ -170,7 +178,7 @@ fn set_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
             .style_attr_set_property(&style_attr, &name, &value, important);
     // `None` means the declaration was invalid: ignore it (per CSSOM)
     if let Some(new_style_attr) = new_style_attr {
-        write_style_attr(&ctx, node_id, &new_style_attr);
+        write_style_attr(&ctx, node_id, &style_attr, &new_style_attr, context);
     }
     Ok(JsValue::undefined())
 }
@@ -188,7 +196,7 @@ fn remove_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> J
     let Some((new_style_attr, removed_value)) = removed else {
         return Ok(js_str(""));
     };
-    write_style_attr(&ctx, node_id, &new_style_attr);
+    write_style_attr(&ctx, node_id, &style_attr, &new_style_attr, context);
     Ok(js_str(&removed_value))
 }
 

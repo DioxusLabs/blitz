@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::clock::ScriptClock;
 use crate::fetch::ScriptFetcher;
+use crate::runtime::mutation_observer::MutationObservers;
 use crate::timers::TimerQueue;
 
 /// Prototype objects for the DOM wrapper classes
@@ -84,6 +85,7 @@ pub(crate) struct RuntimeState {
     /// `__blitz_send_message` native function. Drained with
     /// [`ScriptDocument::take_messages`](crate::ScriptDocument::take_messages).
     pub outbound_messages: Vec<String>,
+    pub mutation_observers: MutationObservers,
     /// The value exposed as `document.readyState`
     pub ready_state: ReadyState,
     /// Uncaught JavaScript errors (from script loading/evaluation, event

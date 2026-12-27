@@ -69,6 +69,7 @@
                         write(list);
                     },
                     remove(...names) {
+                        if (!el.hasAttribute("class")) return;
                         const removed = names.map(String);
                         write(classes().filter((name) => !removed.includes(name)));
                     },
@@ -79,7 +80,7 @@
                         const shouldHave = force !== undefined ? Boolean(force) : !has;
                         if (shouldHave && !has) list.push(name);
                         if (!shouldHave && has) list.splice(list.indexOf(name), 1);
-                        write(list);
+                        if (has !== shouldHave) write(list);
                         return shouldHave;
                     },
                     replace(token, newToken) {

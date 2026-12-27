@@ -3,6 +3,7 @@
 use crate::dom::node::is_fragment;
 use crate::dom::{dom_ctx, node_id_of_value, this_node_id};
 use crate::dom::{dom_exception, js_str, node_wrapper, qual_name, to_rust_string};
+use crate::runtime::mutation_observer::replace_all;
 use crate::state::DomCtx;
 use blitz_dom::{NodeId, local_name};
 use boa_engine::object::JsObject;
@@ -80,14 +81,9 @@ pub(super) fn set_inner_html(
     let node_id = this_node_id(this)?;
     let html = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
 
-    let mut doc = ctx.doc.borrow_mut();
-    let mut mutr = doc.mutate();
-    // Detach (rather than drop) any existing children so that JS wrappers
-    // referencing them remain valid.
-    for child_id in mutr.child_ids(node_id) {
-        mutr.remove_node(child_id);
-    }
-    mutr.set_inner_html(node_id, &html);
+    replace_all(&ctx, node_id, context, |mutr| {
+        mutr.set_inner_html(node_id, &html);
+    });
     Ok(JsValue::undefined())
 }
 

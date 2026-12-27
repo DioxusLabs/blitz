@@ -2,6 +2,7 @@
 
 use crate::dom::{define_value, js_str, to_rust_string};
 use crate::dom::{dom_ctx, this_node_id};
+use crate::runtime::mutation_observer::attribute_changed;
 use crate::state::DomCtx;
 use blitz_dom::{LocalName, NodeId, QualName};
 use boa_engine::object::JsObject;
@@ -25,14 +26,28 @@ pub(crate) fn read_attr(ctx: &DomCtx, node_id: NodeId, name: &str) -> Option<Str
         .map(|attr| attr.value.clone())
 }
 
-pub(crate) fn write_attr(ctx: &DomCtx, node_id: NodeId, name: &str, value: &str) {
+pub(crate) fn write_attr(
+    ctx: &DomCtx,
+    node_id: NodeId,
+    name: &str,
+    value: &str,
+    context: &mut Context,
+) {
+    let old_value = read_attr(ctx, node_id, name);
     let mut doc = ctx.doc.borrow_mut();
     doc.mutate().set_attribute(node_id, attr_name(name), value);
+    drop(doc);
+    attribute_changed(ctx, node_id, name, old_value, context);
 }
 
-pub(super) fn clear_attr(ctx: &DomCtx, node_id: NodeId, name: &str) {
+pub(super) fn clear_attr(ctx: &DomCtx, node_id: NodeId, name: &str, context: &mut Context) {
+    let old_value = read_attr(ctx, node_id, name);
     let mut doc = ctx.doc.borrow_mut();
     doc.mutate().clear_attribute(node_id, attr_name(name));
+    drop(doc);
+    if old_value.is_some() {
+        attribute_changed(ctx, node_id, name, old_value, context);
+    }
 }
 
 pub(super) fn attr_getter(name: &str, this: &JsValue, context: &mut Context) -> JsResult<JsValue> {
@@ -50,7 +65,7 @@ pub(super) fn attr_setter(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let value = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-    write_attr(&ctx, node_id, name, &value);
+    write_attr(&ctx, node_id, name, &value, context);
     Ok(JsValue::undefined())
 }
 
@@ -137,7 +152,7 @@ pub(super) fn set_attribute(
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     let value = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
-    write_attr(&ctx, node_id, &name, &value);
+    write_attr(&ctx, node_id, &name, &value, context);
     Ok(JsValue::undefined())
 }
 
@@ -150,7 +165,7 @@ pub(super) fn remove_attribute(
     let node_id = this_node_id(this)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
-    clear_attr(&ctx, node_id, &name);
+    clear_attr(&ctx, node_id, &name, context);
     Ok(JsValue::undefined())
 }
 
@@ -245,9 +260,9 @@ pub(super) fn set_disabled(
         }
     }
     if disabled {
-        write_attr(&ctx, node_id, "disabled", "");
+        write_attr(&ctx, node_id, "disabled", "", context);
     } else {
-        clear_attr(&ctx, node_id, "disabled");
+        clear_attr(&ctx, node_id, "disabled", context);
     }
     Ok(JsValue::undefined())
 }
@@ -271,9 +286,9 @@ pub(super) fn set_hidden(
     let node_id = this_node_id(this)?;
     let hidden = args.first().map(JsValue::to_boolean).unwrap_or(false);
     if hidden {
-        write_attr(&ctx, node_id, "hidden", "");
+        write_attr(&ctx, node_id, "hidden", "", context);
     } else {
-        clear_attr(&ctx, node_id, "hidden");
+        clear_attr(&ctx, node_id, "hidden", context);
     }
     Ok(JsValue::undefined())
 }
@@ -364,7 +379,7 @@ fn dimension_setter(
     } else {
         0
     };
-    write_attr(&ctx, node_id, attr, &value.to_string());
+    write_attr(&ctx, node_id, attr, &value.to_string(), context);
     Ok(JsValue::undefined())
 }
 
