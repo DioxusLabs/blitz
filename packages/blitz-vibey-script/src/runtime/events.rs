@@ -4,12 +4,14 @@ use blitz_dom::NodeId;
 use blitz_traits::events::{DomEvent, EventState};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsArray;
-use boa_engine::{Context, JsError, JsResult, JsString, JsValue, js_string};
+use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, js_string};
 
 use super::ScriptRuntime;
 use crate::dom::event::{EventRef, create_event, create_event_for_dom_event};
 use crate::dom::node::listener_options;
-use crate::dom::{dom_ctx, js_str, node_wrapper, reflects_window_handler};
+use crate::dom::{
+    dom_ctx, dom_exception, js_str, node_wrapper, reflects_window_handler, this_node_id,
+};
 use crate::state::{DomCtx, Listener};
 
 /// Report an unhandled JavaScript error: record it in the runtime state for the
@@ -222,6 +224,7 @@ fn call_listeners(
     crate::dom::define_value(&window, "event", event_obj.clone().into(), context);
     if let Some(event) = event_obj.downcast_ref::<EventRef>() {
         event.path.replace(path.to_vec());
+        event.dispatching.set(true);
     }
 
     let capturing = (0..path.len()).rev().map(|index| (index, true));
@@ -265,6 +268,7 @@ fn call_listeners(
 
     if let Some(event) = event_obj.downcast_ref::<EventRef>() {
         event.path.take();
+        event.dispatching.set(false);
     }
     crate::dom::define_value(event_obj, "currentTarget", JsValue::null(), context);
     crate::dom::define_value(event_obj, "eventPhase", JsValue::from(0), context);
@@ -292,6 +296,84 @@ pub(crate) fn composed_path(
         .map(|item| item.wrapper(&ctx, context).into())
         .collect();
     Ok(JsArray::from_iter(targets, context).into())
+}
+
+/// How many `dispatchEvent` calls may run inside each other. Every level uses native stack,
+/// so a listener that dispatches its own event again must not go on without an end.
+const MAX_DISPATCH_DEPTH: usize = 64;
+
+/// `Node.dispatchEvent(event)`
+pub(crate) fn node_dispatch_event(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let path = |name: &str| event_path(&ctx, node_id, name);
+    dispatch_script_event(&ctx, path, this, args, context)
+}
+
+/// `window.dispatchEvent(event)`
+pub(super) fn window_dispatch_event(
+    _: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let window = context.global_object().into();
+    dispatch_script_event(&ctx, |_| vec![PathItem::Window], &window, args, context)
+}
+
+/// Run the listeners for an event from script before returning. The default action that a
+/// `click` from script has in browsers is not implemented. Returns `false` if a listener
+/// cancelled the event.
+fn dispatch_script_event(
+    ctx: &DomCtx,
+    path: impl FnOnce(&str) -> Vec<PathItem>,
+    target: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let Some(event_obj) = args
+        .first()
+        .and_then(|event| event.as_object())
+        .filter(|event| event.is::<EventRef>())
+    else {
+        return Err(JsNativeError::typ()
+            .with_message("dispatchEvent: the argument is not an Event")
+            .into());
+    };
+    if event_flag(&event_obj, |event| event.dispatching.get()) {
+        let message = "The event is already being dispatched";
+        return Err(dom_exception(context, "InvalidStateError", message));
+    }
+    if ctx.state.borrow().dispatch_depth >= MAX_DISPATCH_DEPTH {
+        return Err(JsNativeError::range()
+            .with_message("Too many nested dispatchEvent calls")
+            .into());
+    }
+
+    let path = event_obj
+        .downcast_ref::<EventRef>()
+        .map(|event| path(&event.event_type))
+        .unwrap_or_default();
+    crate::dom::define_value(&event_obj, "isTrusted", JsValue::from(false), context);
+    crate::dom::define_value(&event_obj, "target", target.clone(), context);
+    crate::dom::define_value(&event_obj, "srcElement", target.clone(), context);
+
+    ctx.state.borrow_mut().dispatch_depth += 1;
+    if !event_flag(&event_obj, |event| event.stopped.get()) {
+        call_listeners(ctx, &path, &event_obj, context);
+    }
+    ctx.state.borrow_mut().dispatch_depth -= 1;
+
+    if let Some(event) = event_obj.downcast_ref::<EventRef>() {
+        event.stopped.set(false);
+        event.stopped_immediate.set(false);
+    }
+    let prevented = event_flag(&event_obj, |event| event.prevented.get());
+    Ok(JsValue::from(!prevented))
 }
 
 impl ScriptRuntime {

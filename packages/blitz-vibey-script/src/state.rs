@@ -94,6 +94,8 @@ pub(crate) struct RuntimeState {
     /// exception, so that exceptions thrown by `error` handlers themselves are
     /// only recorded and not re-dispatched
     pub dispatching_error_event: bool,
+    /// How many `dispatchEvent` calls are running inside each other
+    pub dispatch_depth: usize,
     /// The document base URL, against which `fetch()` URLs are resolved
     pub base_url: Option<Url>,
     /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)

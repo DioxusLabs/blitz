@@ -12,6 +12,7 @@ use super::{
     define_accessor, define_method, dom_ctx, js_str, node_id_of_value, node_or_null, node_wrapper,
     this_node_id, to_rust_string,
 };
+use crate::runtime::node_dispatch_event;
 use crate::state::Listener;
 
 pub(crate) fn init_node_proto(proto: &JsObject, context: &mut Context) {
@@ -60,6 +61,7 @@ pub(crate) fn init_node_proto(proto: &JsObject, context: &mut Context) {
     define_method(proto, "contains", 1, contains, context);
     define_method(proto, "cloneNode", 1, clone_node, context);
     define_method(proto, "addEventListener", 2, add_event_listener, context);
+    define_method(proto, "dispatchEvent", 1, node_dispatch_event, context);
     define_method(
         proto,
         "removeEventListener",
