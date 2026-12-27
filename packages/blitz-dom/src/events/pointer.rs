@@ -639,8 +639,6 @@ pub(crate) fn handle_click(
     event: &BlitzPointerEvent,
     timestamp: Timestamp,
 ) {
-    let double_click_event = event.clone();
-
     let mut maybe_node_id = Some(target);
     'matched: {
         while let Some(node_id) = maybe_node_id {
@@ -848,15 +846,5 @@ pub(crate) fn handle_click(
             // No match. Recurse up to parent.
             maybe_node_id = doc.nodes[node_id].parent;
         }
-    }
-
-    // Dispatch double-click event if this is the second click in quick succession
-    // (click_count was already computed in handle_mousedown)
-    if doc.click_count == 2 {
-        doc.queue_ua_event(
-            target,
-            DomEventData::DoubleClick(double_click_event),
-            timestamp,
-        );
     }
 }

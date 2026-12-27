@@ -308,8 +308,19 @@ pub(crate) fn handle_dom_event(
         DomEventData::PointerCancel(_) => {
             // Do nothing (active state is reset in the event driver)
         }
-        DomEventData::Click(event) => {
-            handle_click(doc, target_node_id, event, timestamp);
+        DomEventData::Click(click) => {
+            handle_click(doc, target_node_id, click, timestamp);
+
+            // Dispatch double-click event if this is the second click in quick succession
+            // (click_count was already computed in handle_mousedown). Clicks from script
+            // don't count.
+            if event.is_trusted() && doc.click_count == 2 {
+                doc.queue_ua_event(
+                    target_node_id,
+                    DomEventData::DoubleClick(click.clone()),
+                    timestamp,
+                );
+            }
         }
         DomEventData::KeyDown(event) => {
             handle_key_or_input_event(

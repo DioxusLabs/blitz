@@ -1,10 +1,11 @@
 //! Event dispatch, window listeners, and uncaught exception reporting.
 
-use blitz_dom::NodeId;
-use blitz_traits::events::{DomEvent, EventState};
+use blitz_dom::{NodeId, local_name};
+use blitz_traits::events::{DomEvent, EventDispatchSource, EventState};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsArray;
 use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, js_string};
+use keyboard_types::Modifiers;
 
 use super::ScriptRuntime;
 use crate::dom::event::{EventRef, create_event, create_event_for_dom_event};
@@ -311,7 +312,91 @@ pub(crate) fn node_dispatch_event(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let path = |name: &str| event_path(&ctx, node_id, name);
-    dispatch_script_event(&ctx, path, this, args, context)
+    let not_prevented = dispatch_script_event(&ctx, path, this, args, context)?;
+    if not_prevented.to_boolean() && is_mouse_click(&args[0], context) {
+        run_click_default_action(&ctx, node_id);
+    }
+    Ok(not_prevented)
+}
+
+/// Whether the event has a default action when script dispatches it: only a `MouseEvent` of
+/// type `click` does
+fn is_mouse_click(event: &JsValue, context: &mut Context) -> bool {
+    let Some(event) = event.as_object() else {
+        return false;
+    };
+    if !event_flag(&event, |event| event.event_type == "click") {
+        return false;
+    }
+    let mouse_event = context
+        .global_object()
+        .get(js_string!("MouseEvent"), context);
+    mouse_event
+        .and_then(|constructor| JsValue::from(event).instance_of(&constructor, context))
+        .unwrap_or(false)
+}
+
+fn synthetic_click(ctx: &DomCtx, node_id: NodeId) -> Option<DomEvent> {
+    let doc = ctx.doc.borrow();
+    let data = doc
+        .get_node(node_id)?
+        .synthetic_click_event(Modifiers::empty());
+    let source = EventDispatchSource::Script;
+    Some(DomEvent::new(node_id, data, source, doc.frame_time()))
+}
+
+/// What a click does: follow a link, toggle a checkbox, submit a form and so on. The events
+/// that this causes (such as `change` and `submit`) are queued, while browsers dispatch them
+/// before `click()` returns.
+fn run_click_default_action(ctx: &DomCtx, node_id: NodeId) {
+    // A page may only open a file dialog when the user has done something
+    let opens_dialog = {
+        let doc = ctx.doc.borrow();
+        let element = doc.get_node(node_id).and_then(|node| node.element_data());
+        element.is_some_and(|element| {
+            element.name.local == local_name!("input")
+                && element
+                    .attr(local_name!("type"))
+                    .is_some_and(|ty| ty.eq_ignore_ascii_case("file"))
+        })
+    };
+    if opens_dialog && !ctx.state.borrow().handling_user_input {
+        return;
+    }
+    if let Some(mut event) = synthetic_click(ctx, node_id) {
+        ctx.doc.borrow_mut().handle_dom_event(&mut event, false);
+    }
+}
+
+/// `element.click()`
+pub(crate) fn element_click(
+    this: &JsValue,
+    _: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let is_disabled = {
+        let doc = ctx.doc.borrow();
+        let element = doc.get_node(node_id).and_then(|node| node.element_data());
+        element.is_some_and(|el| el.can_be_disabled() && el.has_attr(local_name!("disabled")))
+    };
+    let Some(event) = synthetic_click(&ctx, node_id).filter(|_| !is_disabled) else {
+        return Ok(JsValue::undefined());
+    };
+    if !ctx.state.borrow_mut().clicking.insert(node_id) {
+        return Ok(JsValue::undefined());
+    }
+
+    let event_obj = create_event_for_dom_event(&ctx, &event, this, context);
+    let path = |name: &str| event_path(&ctx, node_id, name);
+    let not_prevented = dispatch_script_event(&ctx, path, this, &[event_obj.into()], context);
+    if matches!(&not_prevented, Ok(value) if value.to_boolean()) {
+        run_click_default_action(&ctx, node_id);
+    }
+    ctx.state.borrow_mut().clicking.remove(&node_id);
+    not_prevented?;
+    Ok(JsValue::undefined())
 }
 
 /// `window.dispatchEvent(event)`
@@ -325,8 +410,7 @@ pub(super) fn window_dispatch_event(
     dispatch_script_event(&ctx, |_| vec![PathItem::Window], &window, args, context)
 }
 
-/// Run the listeners for an event from script before returning. The default action that a
-/// `click` from script has in browsers is not implemented. Returns `false` if a listener
+/// Run the listeners for an event from script before returning. Returns `false` if a listener
 /// cancelled the event.
 fn dispatch_script_event(
     ctx: &DomCtx,
@@ -426,6 +510,15 @@ impl ScriptRuntime {
     /// Returns `true` if any listener was invoked.
     pub fn dispatch_dom_event(&mut self, event: &DomEvent, event_state: &mut EventState) -> bool {
         let name = event.name().to_string();
+        let is_input = event.is_trusted()
+            && matches!(
+                name.as_str(),
+                "click" | "keydown" | "mousedown" | "pointerdown" | "pointerup" | "touchend"
+            );
+        let was_input = std::mem::replace(
+            &mut self.ctx.state.borrow_mut().handling_user_input,
+            is_input,
+        );
         let any_called = self.dispatch_event_inner(
             event.target,
             &name,
@@ -437,6 +530,7 @@ impl ScriptRuntime {
         if any_called {
             self.run_jobs("event microtasks");
         }
+        self.ctx.state.borrow_mut().handling_user_input = was_input;
 
         any_called
     }
