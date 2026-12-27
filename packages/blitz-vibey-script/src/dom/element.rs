@@ -148,6 +148,27 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
         None,
         context,
     );
+    define_method(
+        proto,
+        "insertAdjacentHTML",
+        2,
+        markup::insert_adjacent_html,
+        context,
+    );
+    define_method(
+        proto,
+        "insertAdjacentElement",
+        2,
+        markup::insert_adjacent_element,
+        context,
+    );
+    define_method(
+        proto,
+        "insertAdjacentText",
+        2,
+        markup::insert_adjacent_text,
+        context,
+    );
     // The setter is approximated with `textContent` semantics (no `<br>` insertion)
     define_accessor(
         proto,
