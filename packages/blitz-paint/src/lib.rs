@@ -123,8 +123,10 @@ fn process_custom_widget_node(
     use blitz_dom::node::{CustomWidgetStatus, ProxyRenderContext};
 
     let node = doc.get_node_mut(node_id)?;
-    let width = (node.final_layout().size.width as f64 * scale) as u32;
-    let height = (node.final_layout().size.height as f64 * scale) as u32;
+    // Layout stores snapped sizes in f32 CSS pixels. Scaling back can land just
+    // below a whole device pixel, so recover the nearest integer before casting.
+    let width = (node.final_layout().size.width as f64 * scale).round() as u32;
+    let height = (node.final_layout().size.height as f64 * scale).round() as u32;
 
     if width == 0 || height == 0 {
         return None;
