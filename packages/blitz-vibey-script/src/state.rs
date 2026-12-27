@@ -98,8 +98,6 @@ pub(crate) struct RuntimeState {
     pub dispatch_depth: usize,
     /// Elements whose `click()` is running, which does nothing when called again
     pub clicking: HashSet<NodeId>,
-    /// Whether a click, key press or similar by the user is being dispatched
-    pub handling_user_input: bool,
     /// The document base URL, against which `fetch()` URLs are resolved
     pub base_url: Option<Url>,
     /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)

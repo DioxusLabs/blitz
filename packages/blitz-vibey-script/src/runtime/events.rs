@@ -1,6 +1,6 @@
 //! Event dispatch, window listeners, and uncaught exception reporting.
 
-use blitz_dom::{NodeId, local_name};
+use blitz_dom::{Node, NodeId, local_name};
 use blitz_traits::events::{DomEvent, EventDispatchSource, EventState};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsArray;
@@ -299,7 +299,7 @@ pub(crate) fn composed_path(
     Ok(JsArray::from_iter(targets, context).into())
 }
 
-/// How many `dispatchEvent` calls may run inside each other. Every level uses native stack,
+/// How many events from script may be dispatched inside each other. Every level uses native stack,
 /// so a listener that dispatches its own event again must not go on without an end.
 const MAX_DISPATCH_DEPTH: usize = 64;
 
@@ -314,7 +314,9 @@ pub(crate) fn node_dispatch_event(
     let path = |name: &str| event_path(&ctx, node_id, name);
     let not_prevented = dispatch_script_event(&ctx, path, this, args, context)?;
     if not_prevented.to_boolean() && is_mouse_click(&args[0], context) {
-        run_click_default_action(&ctx, node_id);
+        let event = args[0].as_object();
+        let bubbles = event.is_some_and(|event| event_flag(&event, |event| event.bubbles));
+        run_click_default_action(&ctx, node_id, bubbles, context);
     }
     Ok(not_prevented)
 }
@@ -346,26 +348,77 @@ fn synthetic_click(ctx: &DomCtx, node_id: NodeId) -> Option<DomEvent> {
 }
 
 /// What a click does: follow a link, toggle a checkbox, submit a form and so on. The events
-/// that this causes (such as `change` and `submit`) are queued, while browsers dispatch them
-/// before `click()` returns.
-fn run_click_default_action(ctx: &DomCtx, node_id: NodeId) {
-    // A page may only open a file dialog when the user has done something
-    let opens_dialog = {
+/// that this causes (such as `change` and `submit`) are dispatched before this returns.
+///
+/// Like after a click by the user, a checkbox toggles after the `click` listeners. In browsers
+/// they see the new state already.
+fn run_click_default_action(ctx: &DomCtx, node_id: NodeId, bubbles: bool, context: &mut Context) {
+    // Text and comments do nothing themselves
+    let element_id = {
         let doc = ctx.doc.borrow();
-        let element = doc.get_node(node_id).and_then(|node| node.element_data());
-        element.is_some_and(|element| {
-            element.name.local == local_name!("input")
-                && element
-                    .attr(local_name!("type"))
-                    .is_some_and(|ty| ty.eq_ignore_ascii_case("file"))
+        doc.get_node(node_id).and_then(|node| match node.parent {
+            _ if node.is_element() => Some(node_id),
+            parent if bubbles => {
+                parent.filter(|id| doc.get_node(*id).is_some_and(Node::is_element))
+            }
+            _ => None,
         })
     };
-    if opens_dialog && !ctx.state.borrow().handling_user_input {
+    let Some(node_id) = element_id.filter(|node_id| !is_disabled(ctx, *node_id)) else {
         return;
+    };
+    let Some(mut click) = synthetic_click(ctx, node_id) else {
+        return;
+    };
+    click.bubbles = bubbles;
+    let events = ctx
+        .doc
+        .borrow_mut()
+        .collect_events(|doc| doc.handle_dom_event(&mut click, false));
+
+    ctx.state.borrow_mut().dispatch_depth += 1;
+    for mut event in events {
+        let mut event_state = EventState::default();
+        dispatch_dom_event_to_listeners(ctx, &event, &mut event_state, context);
+        let prevented = event.cancelable && event_state.is_cancelled();
+        // A listener may have dropped the target
+        let mut doc = ctx.doc.borrow_mut();
+        if doc.get_node(event.target).is_some() {
+            doc.handle_dom_event(&mut event, prevented);
+        }
     }
-    if let Some(mut event) = synthetic_click(ctx, node_id) {
-        ctx.doc.borrow_mut().handle_dom_event(&mut event, false);
+    ctx.state.borrow_mut().dispatch_depth -= 1;
+}
+
+/// Whether the element is a form control that is disabled, by itself or by a `<fieldset>`
+fn is_disabled(ctx: &DomCtx, node_id: NodeId) -> bool {
+    let doc = ctx.doc.borrow();
+    let element = |node_id| doc.get_node(node_id).and_then(|node| node.element_data());
+    if !element(node_id).is_some_and(|element| element.can_be_disabled()) {
+        return false;
     }
+    if element(node_id).is_some_and(|element| element.has_attr(local_name!("disabled"))) {
+        return true;
+    }
+    let mut child_id = node_id;
+    while let Some(parent) = doc
+        .get_node(child_id)
+        .and_then(|node| doc.get_node(node.parent?))
+    {
+        let is_disabled_fieldset = parent.element_data().is_some_and(|element| {
+            element.name.local == local_name!("fieldset")
+                && element.has_attr(local_name!("disabled"))
+        });
+        // What is in the first `<legend>` stays enabled
+        let mut legends = parent.children.iter().filter(|&&id| {
+            element(id).is_some_and(|element| element.name.local == local_name!("legend"))
+        });
+        if is_disabled_fieldset && legends.next() != Some(&child_id) {
+            return true;
+        }
+        child_id = parent.id;
+    }
+    false
 }
 
 /// `element.click()`
@@ -376,12 +429,7 @@ pub(crate) fn element_click(
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
-    let is_disabled = {
-        let doc = ctx.doc.borrow();
-        let element = doc.get_node(node_id).and_then(|node| node.element_data());
-        element.is_some_and(|el| el.can_be_disabled() && el.has_attr(local_name!("disabled")))
-    };
-    let Some(event) = synthetic_click(&ctx, node_id).filter(|_| !is_disabled) else {
+    let Some(event) = synthetic_click(&ctx, node_id).filter(|_| !is_disabled(&ctx, node_id)) else {
         return Ok(JsValue::undefined());
     };
     if !ctx.state.borrow_mut().clicking.insert(node_id) {
@@ -392,7 +440,7 @@ pub(crate) fn element_click(
     let path = |name: &str| event_path(&ctx, node_id, name);
     let not_prevented = dispatch_script_event(&ctx, path, this, &[event_obj.into()], context);
     if matches!(&not_prevented, Ok(value) if value.to_boolean()) {
-        run_click_default_action(&ctx, node_id);
+        run_click_default_action(&ctx, node_id, true, context);
     }
     ctx.state.borrow_mut().clicking.remove(&node_id);
     not_prevented?;
@@ -434,7 +482,7 @@ fn dispatch_script_event(
     }
     if ctx.state.borrow().dispatch_depth >= MAX_DISPATCH_DEPTH {
         return Err(JsNativeError::range()
-            .with_message("Too many nested dispatchEvent calls")
+            .with_message("Too many nested events")
             .into());
     }
 
@@ -458,6 +506,66 @@ fn dispatch_script_event(
     }
     let prevented = event_flag(&event_obj, |event| event.prevented.get());
     Ok(JsValue::from(!prevented))
+}
+
+/// Dispatch a Blitz DOM event to the listeners on the path from its target up to the window.
+/// Returns `true` if any listener was invoked.
+fn dispatch_dom_event_to_listeners(
+    ctx: &DomCtx,
+    event: &DomEvent,
+    event_state: &mut EventState,
+    context: &mut Context,
+) -> bool {
+    dispatch_to_listeners(
+        ctx,
+        event.target,
+        event.name(),
+        event.bubbles,
+        |ctx, target, context| create_event_for_dom_event(ctx, event, target, context),
+        event_state,
+        context,
+    )
+}
+
+/// Dispatch an event named `name` at `target`, using `make_event` to lazily
+/// construct the JS event object. Returns `true` if any listener was invoked.
+fn dispatch_to_listeners(
+    ctx: &DomCtx,
+    target: NodeId,
+    name: &str,
+    bubbles: bool,
+    make_event: impl FnOnce(&DomCtx, &JsValue, &mut Context) -> JsObject,
+    event_state: &mut EventState,
+    context: &mut Context,
+) -> bool {
+    let path = event_path(ctx, target, name);
+
+    // Fast path: bail before creating an event that nothing listens to
+    let may_have_listeners = path.iter().enumerate().any(|(index, item)| {
+        let only_capture = index > 0 && !bubbles;
+        item.has_listeners(ctx, name, only_capture)
+            || (!only_capture && item.handler(ctx, name, context).is_some())
+    });
+    if !may_have_listeners {
+        return false;
+    }
+
+    let target: JsValue = node_wrapper(ctx, target, context).into();
+    let event_obj = make_event(ctx, &target, context);
+    let any_called = call_listeners(ctx, &path, &event_obj, context);
+
+    // Feed `preventDefault` / `stopPropagation` back into Blitz
+    if event_flag(&event_obj, |event| event.prevented.get()) {
+        event_state.prevent_default();
+    }
+    if event_flag(&event_obj, |event| event.stopped.get()) {
+        event_state.stop_propagation();
+    }
+    if any_called {
+        event_state.request_redraw();
+    }
+
+    any_called
 }
 
 impl ScriptRuntime {
@@ -509,70 +617,11 @@ impl ScriptRuntime {
     ///
     /// Returns `true` if any listener was invoked.
     pub fn dispatch_dom_event(&mut self, event: &DomEvent, event_state: &mut EventState) -> bool {
-        let name = event.name().to_string();
-        let is_input = event.is_trusted()
-            && matches!(
-                name.as_str(),
-                "click" | "keydown" | "mousedown" | "pointerdown" | "pointerup" | "touchend"
-            );
-        let was_input = std::mem::replace(
-            &mut self.ctx.state.borrow_mut().handling_user_input,
-            is_input,
-        );
-        let any_called = self.dispatch_event_inner(
-            event.target,
-            &name,
-            event.bubbles,
-            |ctx, target, context| create_event_for_dom_event(ctx, event, target, context),
-            event_state,
-        );
+        let any_called =
+            dispatch_dom_event_to_listeners(&self.ctx, event, event_state, &mut self.context);
 
         if any_called {
             self.run_jobs("event microtasks");
-        }
-        self.ctx.state.borrow_mut().handling_user_input = was_input;
-
-        any_called
-    }
-
-    /// Dispatch an event named `name` at `target`, using `make_event` to lazily
-    /// construct the JS event object. Returns `true` if any listener was invoked.
-    fn dispatch_event_inner(
-        &mut self,
-        target: NodeId,
-        name: &str,
-        bubbles: bool,
-        make_event: impl FnOnce(&DomCtx, &JsValue, &mut Context) -> JsObject,
-        event_state: &mut EventState,
-    ) -> bool {
-        let ctx = self.ctx.clone();
-        let context = &mut self.context;
-
-        let path = event_path(&ctx, target, name);
-
-        // Fast path: bail before creating an event that nothing listens to
-        let may_have_listeners = path.iter().enumerate().any(|(index, item)| {
-            let only_capture = index > 0 && !bubbles;
-            item.has_listeners(&ctx, name, only_capture)
-                || (!only_capture && item.handler(&ctx, name, context).is_some())
-        });
-        if !may_have_listeners {
-            return false;
-        }
-
-        let target: JsValue = node_wrapper(&ctx, target, context).into();
-        let event_obj = make_event(&ctx, &target, context);
-        let any_called = call_listeners(&ctx, &path, &event_obj, context);
-
-        // Feed `preventDefault` / `stopPropagation` back into Blitz
-        if event_flag(&event_obj, |event| event.prevented.get()) {
-            event_state.prevent_default();
-        }
-        if event_flag(&event_obj, |event| event.stopped.get()) {
-            event_state.stop_propagation();
-        }
-        if any_called {
-            event_state.request_redraw();
         }
 
         any_called
@@ -582,12 +631,14 @@ impl ScriptRuntime {
     pub fn dispatch_document_event(&mut self, name: &str) -> bool {
         let root_id = self.ctx.doc.borrow().root_node().id;
         let mut event_state = EventState::default();
-        let ran = self.dispatch_event_inner(
+        let ran = dispatch_to_listeners(
+            &self.ctx,
             root_id,
             name,
             true,
             |ctx, target, context| create_event(ctx, name, true, false, target, context),
             &mut event_state,
+            &mut self.context,
         );
         if ran {
             self.run_jobs("event microtasks");

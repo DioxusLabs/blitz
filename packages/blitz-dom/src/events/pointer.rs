@@ -633,10 +633,19 @@ pub(crate) fn handle_pointerup(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ClickOptions {
+    /// Whether the click comes from the user, and not from script
+    pub is_trusted: bool,
+    /// Whether an ancestor of the target can be what the click activates
+    pub bubbles: bool,
+}
+
 pub(crate) fn handle_click(
     doc: &mut BaseDocument,
     target: NodeId,
     event: &BlitzPointerEvent,
+    options: ClickOptions,
     timestamp: Timestamp,
 ) {
     let mut maybe_node_id = Some(target);
@@ -690,7 +699,9 @@ pub(crate) fn handle_click(
                         DomEventData::Change(BlitzInputEvent { value }),
                         timestamp,
                     );
-                    doc.set_focus_to_at(node_id, timestamp);
+                    if options.is_trusted {
+                        doc.set_focus_to_at(node_id, timestamp);
+                    }
                     break 'matched;
                 }
                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
@@ -726,7 +737,9 @@ pub(crate) fn handle_click(
                         );
                     }
 
-                    doc.set_focus_to_at(node_id, timestamp);
+                    if options.is_trusted {
+                        doc.set_focus_to_at(node_id, timestamp);
+                    }
 
                     break 'matched;
                 }
@@ -746,7 +759,9 @@ pub(crate) fn handle_click(
 
                         if is_first_summary {
                             doc.toggle_details_open(parent_id);
-                            doc.set_focus_to_at(node_id, timestamp);
+                            if options.is_trusted {
+                                doc.set_focus_to_at(node_id, timestamp);
+                            }
                             break 'matched;
                         }
                     }
@@ -762,8 +777,13 @@ pub(crate) fn handle_click(
                             .element_data()
                             .is_some_and(|el| el.has_attr(local_name!("disabled")));
                         let syn_event = target_node.synthetic_click_event_data(event.mods);
-                        handle_click(doc, target_node_id, &syn_event, timestamp);
-                        if !disabled {
+                        // Not back up to this label
+                        let options = ClickOptions {
+                            bubbles: false,
+                            ..options
+                        };
+                        handle_click(doc, target_node_id, &syn_event, options, timestamp);
+                        if !disabled && options.is_trusted {
                             doc.set_focus_to_at(target_node_id, timestamp);
                         }
                         break 'matched;
@@ -775,6 +795,10 @@ pub(crate) fn handle_click(
                             .attr(local_name!("target"))
                             .map(NavigationTarget::from_attr)
                             .unwrap_or_default();
+                        // Script may only open a window while it handles input by the user
+                        if target == NavigationTarget::Blank && !doc.take_user_activation(options) {
+                            break 'matched;
+                        }
                         if let Some(url) = doc.url.resolve_relative(&href) {
                             // If the link only differs from the current document URL by its
                             // fragment (this includes links whose href is just `#fragment`),
@@ -803,11 +827,17 @@ pub(crate) fn handle_click(
                 local_name!("input") | local_name!("button") if el.is_submit_button() => {
                     if let Some(form_owner) = doc.controls_to_form.get(&node_id).copied() {
                         doc.queue_submit_form(form_owner, Some(node_id), timestamp);
+                        break 'matched;
                     }
                 }
                 #[cfg(feature = "file-input")]
                 local_name!("input") if el.attr(local_name!("type")) == Some("file") => {
                     use crate::qual_name;
+                    // Script may only open a dialog while it handles input by the user
+                    if !doc.take_user_activation(options) {
+                        break 'matched;
+                    }
+                    let el = doc.nodes[node_id].element_data_mut().unwrap();
                     //TODO: Handle accept attribute https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/accept by passing an appropriate filter
                     let multiple = el.attr(local_name!("multiple")).is_some();
                     let files = doc.shell_provider.open_file_dialog(multiple, None);
@@ -833,14 +863,23 @@ pub(crate) fn handle_click(
                     } else {
                         el.special_data = SpecialElementData::FileInput(files.into())
                     }
-                    let child_label_id = doc.nodes[node_id].children[1];
-                    let child_text_id = doc.nodes[child_label_id].children[0];
-                    let text_data = doc.nodes[child_text_id]
-                        .text_data_mut()
-                        .expect("Text data not found");
-                    text_data.content = text_content;
+                    // An input that was never in the document has no label yet
+                    let child_text_id = doc.nodes[node_id]
+                        .children
+                        .get(1)
+                        .and_then(|&label_id| doc.nodes[label_id].children.first().copied());
+                    if let Some(text_data) =
+                        child_text_id.and_then(|id| doc.nodes[id].text_data_mut())
+                    {
+                        text_data.content = text_content;
+                    }
+                    break 'matched;
                 }
                 _ => {}
+            }
+
+            if !options.bubbles {
+                break 'matched;
             }
 
             // No match. Recurse up to parent.

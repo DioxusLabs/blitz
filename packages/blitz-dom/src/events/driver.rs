@@ -658,9 +658,26 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             _ => {}
         }
 
+        let is_user_activation = event.is_trusted()
+            && matches!(
+                event.data,
+                DomEventData::Click(_)
+                    | DomEventData::KeyDown(_)
+                    | DomEventData::PointerDown(_)
+                    | DomEventData::PointerUp(_)
+                    | DomEventData::MouseDown(_)
+                    | DomEventData::MouseUp(_)
+                    | DomEventData::TouchEnd(_)
+            );
+        let previous = std::mem::replace(
+            &mut self.doc.inner_mut().has_user_activation,
+            is_user_activation,
+        );
+
         let mut event_state = initial_event_state;
         self.handler
             .handle_event(&chain, event, self.doc, &mut event_state);
+        self.doc.inner_mut().has_user_activation = previous;
 
         event_state
     }

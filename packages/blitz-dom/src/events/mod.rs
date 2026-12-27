@@ -12,7 +12,7 @@ use blitz_traits::events::{
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::ImeComposition;
 use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
-pub(crate) use pointer::DragMode;
+pub(crate) use pointer::{ClickOptions, DragMode};
 use pointer::{
     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
 };
@@ -309,7 +309,11 @@ pub(crate) fn handle_dom_event(
             // Do nothing (active state is reset in the event driver)
         }
         DomEventData::Click(click) => {
-            handle_click(doc, target_node_id, click, timestamp);
+            let options = ClickOptions {
+                is_trusted: event.is_trusted(),
+                bubbles: event.bubbles,
+            };
+            handle_click(doc, target_node_id, click, options, timestamp);
 
             // Dispatch double-click event if this is the second click in quick succession
             // (click_count was already computed in handle_mousedown). Clicks from script
