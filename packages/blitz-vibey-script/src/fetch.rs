@@ -51,6 +51,14 @@ pub struct DefaultScriptFetcher;
 impl ScriptFetcher for DefaultScriptFetcher {
     fn fetch(&self, url: &Url) -> Result<String, FetchError> {
         match url.scheme() {
+            // `Url::to_file_path` only exists on these targets
+            #[cfg(any(
+                unix,
+                windows,
+                target_os = "redox",
+                target_os = "wasi",
+                target_os = "hermit"
+            ))]
             "file" => {
                 let path = url
                     .to_file_path()
