@@ -9,6 +9,7 @@ use crate::net::{
 };
 use crate::node::scrollbar::ScrollbarFade;
 use crate::node::{ImageData, NodeFlags, RasterImageData, SpecialElementData, Status, TextBrush};
+use crate::responsive_images::ResponsiveImage;
 use crate::scrolling::{ScrollAnimationState, ScrollTarget};
 use crate::selection::TextSelection;
 use crate::stylo::{BlitzNode, UserAgentStylesheet, init_stylo_prefs};
@@ -429,6 +430,9 @@ pub struct BaseDocument {
     /// requests for the same URL are queued here instead of starting new fetches.
     pub(crate) pending_images: HashMap<String, PendingImage>,
 
+    /// The state of every `<img>` with a `srcset`
+    pub(crate) responsive_images: HashMap<NodeId, ResponsiveImage>,
+
     /// Nodes whose `background-image`/`mask-image` layers need flushing to
     /// dedicated storage on the node because their style changed (populated by
     /// the style traversal and by pseudo-element box construction).
@@ -613,6 +617,7 @@ impl BaseDocument {
             deferred_construction_nodes: Vec::new(),
             image_cache: HashMap::new(),
             pending_images: HashMap::new(),
+            responsive_images: HashMap::new(),
             pending_style_image_nodes: Vec::new(),
             pending_critical_resources: HashSet::new(),
             controls_to_form: HashMap::new(),
@@ -833,8 +838,7 @@ impl BaseDocument {
     fn node_matches_image_url(&self, node_id: NodeId, request_url: &str) -> bool {
         self.get_node(node_id)
             .filter(|node| node.flags.is_in_document())
-            .and_then(|node| node.element_data())
-            .and_then(|el| el.image_source_attr())
+            .and_then(|_| self.current_image_source(node_id))
             .filter(|src| !src.is_empty())
             .and_then(|src| self.resolve_url(src))
             .is_some_and(|resolved| resolved.as_str() == request_url)
@@ -1328,6 +1332,7 @@ impl BaseDocument {
     /// it so that stale NodeIds are never dereferenced after the slot is freed.
     pub(crate) fn remove_node_from_tree(&mut self, node_id: NodeId) -> Option<Node> {
         self.clear_interaction_state_for_removed_node(node_id);
+        self.responsive_images.remove(&node_id);
         self.nodes.remove(node_id)
     }
 
@@ -1896,6 +1901,7 @@ impl BaseDocument {
                     node.clear_layout_cache();
                     node.insert_damage(ALL_DAMAGE);
 
+                    self.responsive_image_loaded(node_id);
                     if is_html_img {
                         self.queue_ua_event(node_id, DomEventData::Load, timestamp);
                     }
@@ -1930,7 +1936,10 @@ impl BaseDocument {
         let timestamp = self.frame_time();
 
         for (node_id, image_type) in waiting_nodes {
-            if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
+            if image_type == ImageType::Image
+                && self.node_matches_image_url(node_id, request_url)
+                && !self.keeps_image_on_failure(node_id)
+            {
                 let node = &mut self.nodes[node_id];
                 let element = node.element_data().unwrap();
                 #[cfg(feature = "custom-widget")]
@@ -2962,6 +2971,7 @@ impl BaseDocument {
         let viewport_units_changed =
             old_viewport_size != device.au_viewport_size() && device.used_viewport_size();
         self.restyle_for_device_change(viewport_units_changed);
+        self.update_responsive_images();
 
         if viewport_size_changed && std::mem::replace(&mut self.viewport_initialized, true) {
             self.queue_ua_event(

@@ -274,6 +274,7 @@ impl LayoutPassState<'_> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> taffy::tree::LayoutOutput {
         let orthogonal_percent_basis = self.orthogonal_percent_basis_of(dom_node_id(node_id));
+        let image_density = self.image_density(dom_node_id(node_id));
         let node = &mut self.nodes[dom_node_id(node_id)];
 
         let font_styles = node.primary_styles().map(|style| {
@@ -447,7 +448,8 @@ impl LayoutPassState<'_> {
                     let (intrinsic_sizes, default_object_size) = match &element_data.special_data {
                         SpecialElementData::Image(image_data) => match &**image_data {
                             ImageData::Raster(image) => {
-                                let (width, height) = (image.width as f32, image.height as f32);
+                                let width = image.width as f32 / image_density;
+                                let height = image.height as f32 / image_density;
                                 (
                                     IntrinsicSizes {
                                         width: Some(width),
@@ -474,8 +476,8 @@ impl LayoutPassState<'_> {
                                 }
                                 (
                                     IntrinsicSizes {
-                                        width,
-                                        height,
+                                        width: width.map(|width| width / image_density),
+                                        height: height.map(|height| height / image_density),
                                         ratio: Some(svg.aspect_ratio()),
                                     },
                                     DEFAULT_OBJECT_SIZE,

@@ -61,3 +61,13 @@ fn raster_image_does_not_paint_when_snapped_insets_exceed_the_box() {
             .any(|pixel| pixel == [0, 0, 255, 255])
     );
 }
+
+#[test]
+fn object_fit_none_paints_the_natural_size_in_css_pixels() {
+    let pixels = paint_raster_image("width:8px;height:8px;object-fit:none", 2.0);
+    let blue = pixels
+        .chunks_exact(4)
+        .filter(|pixel| *pixel == [0, 0, 255, 255])
+        .count();
+    assert_eq!(blue, 4);
+}

@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::{AbortController, AbortSignal, Url};
 use blitz_traits::node_id::NodeId;
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{ShellProvider, Viewport};
 
 use crate::document::DocumentEvent;
 use crate::net::{DocumentSrcHandler, ResourceHandler, stamped_request};
@@ -67,7 +67,11 @@ impl BaseDocument {
         abort_signal: AbortSignal,
     ) -> DocumentConfig {
         DocumentConfig {
-            viewport: None,
+            // The size follows from the layout of the iframe
+            viewport: Some(Viewport {
+                window_size: (0, 0),
+                ..self.viewport.clone()
+            }),
             base_url,
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet()],
             net_provider: Some(self.net_provider.clone()),

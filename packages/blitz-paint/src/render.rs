@@ -1323,8 +1323,8 @@ impl ElementCx<'_, '_> {
         // Apply object-fit algorithm
         let container_size = taffy::Size { width, height };
         let object_size = taffy::Size {
-            width: svg_size.width(),
-            height: svg_size.height(),
+            width: svg_size.width() * self.object_scale(),
+            height: svg_size.height() * self.object_scale(),
         };
         let paint_size = compute_object_fit(container_size, Some(object_size), object_fit);
 
@@ -1410,6 +1410,11 @@ impl ElementCx<'_, '_> {
         );
     }
 
+    /// Device pixels per pixel of the element's image at its natural size
+    fn object_scale(&self) -> f32 {
+        self.scale as f32 / self.context.dom.image_density(self.node.id)
+    }
+
     fn draw_image(&self, scene: &mut impl PaintScene) {
         if let Some(image) = self.element.raster_image_data() {
             let content_box = self.frame.content_box();
@@ -1429,9 +1434,10 @@ impl ElementCx<'_, '_> {
                 width: content_box.width() as f32,
                 height: content_box.height() as f32,
             };
+            let object_scale = self.object_scale();
             let object_size = taffy::Size {
-                width: image.width as f32,
-                height: image.height as f32,
+                width: image.width as f32 * object_scale,
+                height: image.height as f32 * object_scale,
             };
             let paint_size = compute_object_fit(container_size, Some(object_size), object_fit);
 
@@ -1445,8 +1451,8 @@ impl ElementCx<'_, '_> {
             let x = x + x_offset.px() as f64;
             let y = y + y_offset.px() as f64;
 
-            let x_scale = paint_size.width as f64 / object_size.width as f64;
-            let y_scale = paint_size.height as f64 / object_size.height as f64;
+            let x_scale = paint_size.width as f64 / image.width as f64;
+            let y_scale = paint_size.height as f64 / image.height as f64;
             let transform = self
                 .transform
                 .pre_translate(Vec2 { x, y })
