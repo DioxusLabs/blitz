@@ -1,6 +1,6 @@
 //! JS `Event` objects dispatched to script event listeners.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use blitz_traits::events::{
     BlitzDataTransferArc, BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEvent, DomEventData,
@@ -13,12 +13,17 @@ use boa_engine::{Context, Finalize, JsData, JsNativeError, JsResult, Trace};
 use keyboard_types::Modifiers;
 
 use super::{define_accessor, define_method, define_value, js_str, to_rust_string};
+use crate::runtime::{PathItem, composed_path};
 use crate::state::DomCtx;
 
 /// Native data attached to JS `Event` objects. Tracks the flags set by
 /// `preventDefault` / `stopPropagation` so they can be read back after dispatch.
 #[derive(Trace, Finalize, JsData)]
 pub(crate) struct EventRef {
+    #[unsafe_ignore_trace]
+    pub event_type: String,
+    #[unsafe_ignore_trace]
+    pub bubbles: bool,
     #[unsafe_ignore_trace]
     cancelable: bool,
     #[unsafe_ignore_trace]
@@ -27,11 +32,16 @@ pub(crate) struct EventRef {
     pub stopped: Cell<bool>,
     #[unsafe_ignore_trace]
     pub stopped_immediate: Cell<bool>,
+    /// What `composedPath` returns while listeners are running. Stays empty for the
+    /// window's `error` event.
+    #[unsafe_ignore_trace]
+    pub path: RefCell<Vec<PathItem>>,
 }
 
 pub(crate) fn init_event_proto(proto: &JsObject, context: &mut Context) {
     define_method(proto, "preventDefault", 0, prevent_default, context);
     define_method(proto, "stopPropagation", 0, stop_propagation, context);
+    define_method(proto, "composedPath", 0, composed_path, context);
     define_method(
         proto,
         "stopImmediatePropagation",
@@ -135,10 +145,13 @@ pub(crate) fn create_event_at(
     let event = JsObject::from_proto_and_data(
         Some(proto),
         EventRef {
+            event_type: event_type.to_string(),
+            bubbles,
             cancelable,
             prevented: Cell::default(),
             stopped: Cell::default(),
             stopped_immediate: Cell::default(),
+            path: RefCell::default(),
         },
     );
     define_value(&event, "type", js_str(event_type), context);
