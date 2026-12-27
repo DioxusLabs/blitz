@@ -37,7 +37,7 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
     define_accessor(proto, "head", Some(head), None, context);
     define_accessor(proto, "activeElement", Some(active_element), None, context);
     define_accessor(proto, "defaultView", Some(default_view), None, context);
-    define_accessor(proto, "title", Some(title), None, context);
+    define_accessor(proto, "title", Some(title), Some(set_title), context);
     define_accessor(proto, "readyState", Some(ready_state), None, context);
     define_accessor(proto, "styleSheets", Some(style_sheets), None, context);
     define_accessor(
@@ -167,7 +167,36 @@ fn title(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsVal
         .find_title_node()
         .map(|node| node.text_content())
         .unwrap_or_default();
-    Ok(super::js_str(&title))
+    // Stripped and collapsed, per the HTML spec
+    let words: Vec<&str> = title
+        .split(|c: char| c.is_ascii_whitespace())
+        .filter(|word| !word.is_empty())
+        .collect();
+    Ok(super::js_str(&words.join(" ")))
+}
+
+/// Sets the text of the `<title>` element. A document without one gets it if it has a `<head>`.
+fn set_title(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let _ = this_node_id(this)?;
+    let title = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+
+    let title_id = ctx.doc.borrow().find_title_node().map(|node| node.id);
+    let title_id = match title_id {
+        Some(title_id) => title_id,
+        None => {
+            let Some(head_id) = ctx.doc.borrow().find_head_node().map(|node| node.id) else {
+                return Ok(JsValue::undefined());
+            };
+            let mut doc = ctx.doc.borrow_mut();
+            let mut mutr = doc.mutate();
+            let title_id = mutr.create_element(qual_name("title"), Vec::new());
+            mutr.append_children(head_id, &[title_id]);
+            title_id
+        }
+    };
+    let element = node_wrapper(&ctx, title_id, context).into();
+    super::node::set_text_content(&element, &[super::js_str(&title)], context)
 }
 
 fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
