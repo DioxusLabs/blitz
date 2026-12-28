@@ -68,8 +68,8 @@ pub use blitz_dom::{FontContext, Widget, build_single_font_ctx};
 pub use color_scheme::{ColorScheme, set_color_scheme, use_color_scheme};
 pub use config::Config;
 pub use dpi::{LogicalSize, PhysicalSize};
-pub use event_handlers::WinitEventHandlerId;
-pub use hooks::{use_back_button, use_window_event};
+pub use event_handlers::{DeviceEventHandlerId, WinitEventHandlerId};
+pub use hooks::{use_back_button, use_device_event, use_window_event};
 pub use shortcut::KeyboardShortcut;
 #[cfg(feature = "winit")]
 pub use winit;
