@@ -12,6 +12,7 @@ use blitz_traits::events::{
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 pub(crate) use ime::ImeComposition;
 use keyboard::{KeyboardOrTextInputEvent, handle_before_input_event, handle_key_or_input_event};
+pub use pointer::ToggledControl;
 pub(crate) use pointer::{ClickOptions, DragMode};
 use pointer::{
     handle_click, handle_pointerdown, handle_pointermove, handle_pointerup, record_pointerdown,
@@ -153,6 +154,18 @@ fn map_dom_event_to_ui_event(
         }
     }?;
     Some(UiEvent::new(data, event.timestamp))
+}
+
+/// Queue a double-click event if this is the second click in quick succession (`click_count`
+/// was already computed in `handle_pointerdown`). Clicks from script don't count.
+pub(crate) fn queue_double_click(doc: &mut BaseDocument, event: &DomEvent) {
+    if let DomEventData::Click(click) = &event.data
+        && event.is_trusted()
+        && doc.click_count == 2
+    {
+        let double_click = DomEventData::DoubleClick(click.clone());
+        doc.queue_ua_event(event.target, double_click, event.timestamp);
+    }
 }
 
 pub(crate) fn handle_dom_event(
@@ -315,16 +328,7 @@ pub(crate) fn handle_dom_event(
             };
             handle_click(doc, target_node_id, click, options, timestamp);
 
-            // Dispatch double-click event if this is the second click in quick succession
-            // (click_count was already computed in handle_mousedown). Clicks from script
-            // don't count.
-            if event.is_trusted() && doc.click_count == 2 {
-                doc.queue_ua_event(
-                    target_node_id,
-                    DomEventData::DoubleClick(click.clone()),
-                    timestamp,
-                );
-            }
+            queue_double_click(doc, event);
         }
         DomEventData::KeyDown(event) => {
             handle_key_or_input_event(

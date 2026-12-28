@@ -1,6 +1,6 @@
 //! Event dispatch, window listeners, and uncaught exception reporting.
 
-use blitz_dom::{Node, NodeId, local_name};
+use blitz_dom::{BaseDocument, Node, NodeId, local_name};
 use blitz_traits::events::{DomEvent, EventDispatchSource, EventState};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsArray;
@@ -312,29 +312,27 @@ pub(crate) fn node_dispatch_event(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let path = |name: &str| event_path(&ctx, node_id, name);
-    let not_prevented = dispatch_script_event(&ctx, path, this, args, context)?;
-    if not_prevented.to_boolean() && is_mouse_click(&args[0], context) {
-        let event = args[0].as_object();
-        let bubbles = event.is_some_and(|event| event_flag(&event, |event| event.bubbles));
-        run_click_default_action(&ctx, node_id, bubbles, context);
-    }
-    Ok(not_prevented)
+    let click = args.first().and_then(|event| event.as_object());
+    let Some(click) = click.filter(|event| is_mouse_click(event, context)) else {
+        return dispatch_script_event(&ctx, path, this, args, context);
+    };
+    let bubbles = event_flag(&click, |event| event.bubbles);
+    dispatch_click(&ctx, node_id, bubbles, context, |context| {
+        dispatch_script_event(&ctx, path, this, args, context)
+    })
 }
 
 /// Whether the event has a default action when script dispatches it: only a `MouseEvent` of
 /// type `click` does
-fn is_mouse_click(event: &JsValue, context: &mut Context) -> bool {
-    let Some(event) = event.as_object() else {
-        return false;
-    };
-    if !event_flag(&event, |event| event.event_type == "click") {
+fn is_mouse_click(event: &JsObject, context: &mut Context) -> bool {
+    if !event_flag(event, |event| event.event_type == "click") {
         return false;
     }
     let mouse_event = context
         .global_object()
         .get(js_string!("MouseEvent"), context);
     mouse_event
-        .and_then(|constructor| JsValue::from(event).instance_of(&constructor, context))
+        .and_then(|constructor| JsValue::from(event.clone()).instance_of(&constructor, context))
         .unwrap_or(false)
 }
 
@@ -347,11 +345,36 @@ fn synthetic_click(ctx: &DomCtx, node_id: NodeId) -> Option<DomEvent> {
     Some(DomEvent::new(node_id, data, source, doc.frame_time()))
 }
 
+/// Run the listeners of a click with `dispatch`, which returns whether none of them prevented
+/// the default action, and then do what the click does. A checkbox or radio button toggles
+/// before that, and back if it is prevented.
+fn dispatch_click(
+    ctx: &DomCtx,
+    node_id: NodeId,
+    bubbles: bool,
+    context: &mut Context,
+    dispatch: impl FnOnce(&mut Context) -> JsResult<JsValue>,
+) -> JsResult<JsValue> {
+    let toggled = if is_disabled(ctx, node_id) {
+        None
+    } else {
+        ctx.doc.borrow_mut().toggle_for_click(node_id)
+    };
+    let not_prevented = dispatch(context);
+    let is_prevented = !matches!(&not_prevented, Ok(value) if value.to_boolean());
+    if let Some(toggled) = toggled {
+        dispatch_caused_events(ctx, context, |doc| {
+            let timestamp = doc.frame_time();
+            doc.finish_toggle(toggled, is_prevented, false, timestamp);
+        });
+    } else if !is_prevented {
+        run_click_default_action(ctx, node_id, bubbles, context);
+    }
+    not_prevented
+}
+
 /// What a click does: follow a link, toggle a checkbox, submit a form and so on. The events
 /// that this causes (such as `change` and `submit`) are dispatched before this returns.
-///
-/// Like after a click by the user, a checkbox toggles after the `click` listeners. In browsers
-/// they see the new state already.
 fn run_click_default_action(ctx: &DomCtx, node_id: NodeId, bubbles: bool, context: &mut Context) {
     // Text and comments do nothing themselves
     let element_id = {
@@ -371,11 +394,16 @@ fn run_click_default_action(ctx: &DomCtx, node_id: NodeId, bubbles: bool, contex
         return;
     };
     click.bubbles = bubbles;
-    let events = ctx
-        .doc
-        .borrow_mut()
-        .collect_events(|doc| doc.handle_dom_event(&mut click, false));
+    dispatch_caused_events(ctx, context, |doc| doc.handle_dom_event(&mut click, false));
+}
 
+/// Dispatch the events that `action` queues before returning
+fn dispatch_caused_events(
+    ctx: &DomCtx,
+    context: &mut Context,
+    action: impl FnOnce(&mut BaseDocument),
+) {
+    let events = ctx.doc.borrow_mut().collect_events(action);
     ctx.state.borrow_mut().dispatch_depth += 1;
     for mut event in events {
         let mut event_state = EventState::default();
@@ -438,10 +466,9 @@ pub(crate) fn element_click(
 
     let event_obj = create_event_for_dom_event(&ctx, &event, this, context);
     let path = |name: &str| event_path(&ctx, node_id, name);
-    let not_prevented = dispatch_script_event(&ctx, path, this, &[event_obj.into()], context);
-    if matches!(&not_prevented, Ok(value) if value.to_boolean()) {
-        run_click_default_action(&ctx, node_id, true, context);
-    }
+    let not_prevented = dispatch_click(&ctx, node_id, true, context, |context| {
+        dispatch_script_event(&ctx, path, this, &[event_obj.into()], context)
+    });
     ctx.state.borrow_mut().clicking.remove(&node_id);
     not_prevented?;
     Ok(JsValue::undefined())

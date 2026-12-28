@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use blitz_dom::{Document, DocumentConfig};
-use blitz_traits::events::{DomEvent, EventDispatchSource};
+use blitz_traits::events::{
+    BlitzPointerEvent, BlitzPointerId, DomEvent, EventDispatchSource, MouseEventButton,
+    MouseEventButtons, PointerCoords, PointerDetails, UiEvent, UiEventData,
+};
 use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::shell::{FileDialogFilter, ShellProvider};
 use blitz_vibey_script::ScriptDocument;
@@ -301,4 +304,153 @@ fn file_dialog_and_new_window_need_input_by_the_user() {
         assert_eq!(opened(), expected, "element {index}");
     }
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+}
+
+/// The clicks of both ways, by the user and by script
+fn click_both_ways(body: &str, script: &str) -> [String; 2] {
+    [true, false].map(|is_by_user| {
+        let html = format!("<html><body>{body}</body></html>");
+        let mut doc = ScriptDocument::from_html(&html, DocumentConfig::default());
+        doc.inner_mut().resolve_at_time_origin();
+        doc.eval(&format!(
+            "const log = []; const at = document.getElementById('at'); {script}"
+        ));
+        if is_by_user {
+            click_by_user(&mut doc);
+        } else {
+            doc.eval("at.click();");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        doc.poll(None);
+        doc.eval("__blitz_send_message(log.map(String).join())");
+        assert_eq!(doc.take_js_errors(), Vec::<String>::new());
+        doc.take_messages().concat()
+    })
+}
+
+#[test]
+fn click_listener_sees_the_new_state_of_a_checkbox() {
+    let logs = click_both_ways(
+        r#"<input type="checkbox" id="at">"#,
+        r#"
+        for (const type of ["click", "input", "change"]) {
+            document.body.addEventListener(type, () => log.push(type, at.checked));
+        }
+        "#,
+    );
+    assert_eq!(logs, ["click,true,input,true,change,true"; 2]);
+}
+
+#[test]
+fn prevented_click_restores_checkbox_and_radio_buttons() {
+    let logs = click_both_ways(
+        r#"<input type="checkbox" checked id="at">"#,
+        r#"
+        at.onchange = () => log.push("change");
+        at.onclick = (event) => {
+            log.push(at.checked);
+            event.preventDefault();
+            setTimeout(() => log.push(at.checked), 0);
+        };
+        "#,
+    );
+    assert_eq!(logs, ["false,true"; 2]);
+
+    for (prevented, expected) in [
+        (true, "false,true|true,false"),
+        (false, "false,true|false,true"),
+    ] {
+        let (log, _) = run(
+            r#"<input type="radio" name="group" checked id="other">
+            <input type="radio" name="group" id="at">"#,
+            &format!(
+                r#"
+                const states = () => [document.getElementById("other").checked, at.checked].join();
+                let during;
+                at.onclick = (event) => {{
+                    during = states();
+                    if ({prevented}) event.preventDefault();
+                }};
+                at.click();
+                log.push(during + "|" + states());
+                "#
+            ),
+        );
+        assert_eq!(log, expected);
+    }
+}
+
+#[test]
+fn checkbox_outside_of_the_page_toggles_without_events() {
+    let (log, _) = run(
+        "",
+        r#"
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.onclick = () => log.push("click", box.checked);
+        box.onchange = () => log.push("change");
+        box.click();
+        log.push(box.checked);
+        "#,
+    );
+    assert_eq!(log, "click,true,true");
+}
+
+#[test]
+fn radio_button_that_a_listener_unchecks_does_not_report_a_change() {
+    let (log, _) = run(
+        r#"<input type="radio" name="group" checked id="other">
+        <input type="radio" name="group" id="at">"#,
+        r#"
+        const other = document.getElementById("other");
+        document.body.onchange = (event) => log.push(event.target.id);
+        at.onclick = () => other.click();
+        at.click();
+        log.push(at.checked, other.checked);
+        "#,
+    );
+    assert_eq!(log, "other,false,true");
+}
+
+#[test]
+fn double_click_on_a_checkbox() {
+    let mut doc = ScriptDocument::from_html(
+        r#"<html><body><input type="checkbox" id="at"
+            style="position: absolute; left: 0; top: 0; width: 40px; height: 40px"></body></html>"#,
+        DocumentConfig::default(),
+    );
+    doc.inner_mut().resolve_at_time_origin();
+    doc.eval(
+        r#"
+        const log = [];
+        for (const type of ["click", "change", "dblclick"]) {
+            document.getElementById("at").addEventListener(type, () => log.push(type));
+        }
+        "#,
+    );
+    let position = PointerCoords {
+        page_x: 20.0,
+        page_y: 20.0,
+        screen_x: 20.0,
+        screen_y: 20.0,
+        client_x: 20.0,
+        client_y: 20.0,
+    };
+    let pointer = BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: position,
+        button: MouseEventButton::Main,
+        buttons: MouseEventButtons::Primary,
+        mods: Modifiers::empty(),
+        details: PointerDetails::default(),
+        element: Default::default(),
+        active_pointers: Default::default(),
+    };
+    for _ in 0..2 {
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(pointer.clone())));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(pointer.clone())));
+    }
+    doc.eval("__blitz_send_message(log.join())");
+    assert_eq!(doc.take_messages(), ["click,change,click,change,dblclick"]);
 }

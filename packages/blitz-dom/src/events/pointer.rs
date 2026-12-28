@@ -641,6 +641,125 @@ pub(crate) struct ClickOptions {
     pub bubbles: bool,
 }
 
+/// A checkbox or radio button that a click has toggled, see [`BaseDocument::toggle_for_click`]
+pub struct ToggledControl {
+    node_id: NodeId,
+    is_radio: bool,
+    was_checked: bool,
+    /// The checkedness before, of the control and of the checked radio buttons in its group
+    previous: Vec<(NodeId, bool)>,
+}
+
+impl BaseDocument {
+    /// Toggle the checkbox or radio button that is the target of a click. Browsers do this
+    /// before the listeners of the event run, so that these see the new state. Once they ran,
+    /// pass the result to [`finish_toggle`](Self::finish_toggle).
+    ///
+    /// Returns `None` for other targets.
+    pub fn toggle_for_click(&mut self, node_id: NodeId) -> Option<ToggledControl> {
+        let element = self.get_node_mut(node_id)?.element_data_mut()?;
+        if element.name.local != local_name!("input") || element.has_attr(local_name!("disabled")) {
+            return None;
+        }
+        let is_radio = match element.attr(local_name!("type")) {
+            Some("checkbox") => false,
+            Some("radio") => true,
+            _ => return None,
+        };
+        // A control that was never in the document has no state yet
+        if let SpecialElementData::None = element.special_data {
+            let checked = element.has_attr(local_name!("checked"));
+            element.special_data = SpecialElementData::CheckboxInput(checked);
+        }
+        let was_checked = element.checkbox_input_checked()?;
+        let group = element
+            .attr(local_name!("name"))
+            .filter(|_| is_radio)
+            .map(str::to_string);
+
+        let mut previous = vec![(node_id, was_checked)];
+        if let Some(name) = group {
+            previous.extend(self.nodes.iter().filter_map(|(id, node)| {
+                let element = node.element_data()?;
+                (id != node_id
+                    && element.attr(local_name!("name")) == Some(&name)
+                    && element.checkbox_input_checked() == Some(true))
+                .then_some((id, true))
+            }));
+            self.toggle_radio(name, node_id);
+        } else {
+            self.set_checkedness(node_id, is_radio || !was_checked);
+        }
+        Some(ToggledControl {
+            node_id,
+            is_radio,
+            was_checked,
+            previous,
+        })
+    }
+
+    /// Undo the toggle if a listener prevented the default action of the click. Otherwise
+    /// queue the `input` and `change` events, and move the focus if the click is by the user.
+    pub fn finish_toggle(
+        &mut self,
+        toggled: ToggledControl,
+        default_prevented: bool,
+        is_trusted: bool,
+        timestamp: Timestamp,
+    ) {
+        let ToggledControl {
+            node_id,
+            is_radio,
+            was_checked,
+            previous,
+        } = toggled;
+        if default_prevented {
+            for (node_id, was_checked) in previous {
+                self.set_checkedness(node_id, was_checked);
+            }
+            return;
+        }
+
+        // A listener may have removed the control
+        let Some(node) = self
+            .get_node(node_id)
+            .filter(|node| node.flags.is_in_document())
+        else {
+            return;
+        };
+        let checked = node
+            .element_data()
+            .and_then(|element| element.checkbox_input_checked())
+            .unwrap_or(false);
+        // A radio button changes only by being checked, and a listener may have checked
+        // another one of its group
+        if !is_radio || (checked && !was_checked) {
+            let value = checked.to_string();
+            let input = DomEventData::Input(BlitzInputEvent {
+                value: value.clone(),
+            });
+            self.queue_ua_event(node_id, input, timestamp);
+            let change = DomEventData::Change(BlitzInputEvent { value });
+            self.queue_ua_event(node_id, change, timestamp);
+        }
+        if is_trusted {
+            self.set_focus_to_at(node_id, timestamp);
+        }
+    }
+
+    fn set_checkedness(&mut self, node_id: NodeId, checked: bool) {
+        if self.get_node(node_id).is_none() {
+            return;
+        }
+        self.snapshot_node_and(node_id, ElementState::CHECKED, |node| {
+            if let Some(element) = node.element_data_mut() {
+                element.set_checkbox_input_checked(checked);
+            }
+            node.mark_ancestors_dirty();
+        });
+    }
+}
+
 pub(crate) fn handle_click(
     doc: &mut BaseDocument,
     target: NodeId,
@@ -678,69 +797,14 @@ pub(crate) fn handle_click(
             }
 
             match el.name.local {
-                local_name!("input") if el.attr(local_name!("type")) == Some("checkbox") => {
-                    let mut is_checked = false;
-                    doc.snapshot_node_and(node_id, ElementState::CHECKED, |node| {
-                        if let Some(el) = node.element_data_mut() {
-                            is_checked = BaseDocument::toggle_checkbox(el);
-                        }
-                        node.mark_ancestors_dirty();
-                    });
-                    let value = is_checked.to_string();
-                    doc.queue_ua_event(
-                        node_id,
-                        DomEventData::Input(BlitzInputEvent {
-                            value: value.clone(),
-                        }),
-                        timestamp,
-                    );
-                    doc.queue_ua_event(
-                        node_id,
-                        DomEventData::Change(BlitzInputEvent { value }),
-                        timestamp,
-                    );
-                    if options.is_trusted {
-                        doc.set_focus_to_at(node_id, timestamp);
+                // Clicked through their label. A click on the control itself is toggled by the
+                // caller, before the listeners of the event run.
+                local_name!("input")
+                    if matches!(el.attr(local_name!("type")), Some("checkbox" | "radio")) =>
+                {
+                    if let Some(toggled) = doc.toggle_for_click(node_id) {
+                        doc.finish_toggle(toggled, false, options.is_trusted, timestamp);
                     }
-                    break 'matched;
-                }
-                local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
-                    let was_checked = el.checkbox_input_checked().unwrap_or(false);
-                    if let Some(radio_set) = el.attr(local_name!("name")).map(str::to_string) {
-                        BaseDocument::toggle_radio(doc, radio_set, node_id);
-                    } else if el.checkbox_input_checked().is_some() {
-                        doc.snapshot_node_and(node_id, ElementState::CHECKED, |node| {
-                            if let Some(el) = node.element_data_mut() {
-                                el.set_checkbox_input_checked(true);
-                            }
-                            node.mark_ancestors_dirty();
-                        });
-                    }
-
-                    let is_checked = doc.nodes[node_id]
-                        .element_data()
-                        .and_then(|el| el.checkbox_input_checked())
-                        .unwrap_or(false);
-                    if !was_checked && is_checked {
-                        let value = String::from("true");
-                        doc.queue_ua_event(
-                            node_id,
-                            DomEventData::Input(BlitzInputEvent {
-                                value: value.clone(),
-                            }),
-                            timestamp,
-                        );
-                        doc.queue_ua_event(
-                            node_id,
-                            DomEventData::Change(BlitzInputEvent { value }),
-                            timestamp,
-                        );
-                    }
-
-                    if options.is_trusted {
-                        doc.set_focus_to_at(node_id, timestamp);
-                    }
-
                     break 'matched;
                 }
                 // Activating the first <summary> of a <details> element toggles
