@@ -29,6 +29,7 @@ writing-mode = ["blitz-dom/writing-mode", "dioxus-native-dom/writing-mode"]
 # Shell Features
 file-dialog = ["blitz-shell/file-dialog"]
 accessibility = ["blitz-shell/accessibility", "blitz-dom/accessibility"]
+forcepad = ["blitz-shell/forcepad"]
 # Use `winit` (and, on Android, `android-activity`) for the event loop and windows. Currently
 # required, as there is no other source of an event loop.
 winit = ["dep:winit", "dep:android-activity", "blitz-shell/winit"]

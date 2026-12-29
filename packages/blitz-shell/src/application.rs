@@ -98,6 +98,10 @@ impl<Rend: WindowRenderer> BlitzApplication<Rend> {
                     window.poll();
                 };
             }
+            #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+            BlitzShellEvent::Trackpad { window_id, event } => {
+                self.window_event(event_loop, window_id, *event);
+            }
             BlitzShellEvent::CloseWindow { window_id } => {
                 // Drop window before exiting event loop
                 // See https://github.com/rust-windowing/winit/issues/4135
@@ -191,7 +195,12 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
     }
 
     fn suspended(&mut self, _event_loop: &dyn ActiveEventLoop) {
-        // TODO
+        #[cfg(all(feature = "forcepad", windows))]
+        for view in self.windows.values_mut() {
+            if let Some(pad) = &mut view.trackpad {
+                pad.cancel();
+            }
+        }
     }
 
     fn window_event(
@@ -274,6 +283,12 @@ impl<Rend: WindowRenderer> ApplicationHandler for BlitzApplication<Rend> {
         let now = Instant::now();
         let mut next_deadline: Option<Instant> = None;
         for view in self.windows.values_mut() {
+            #[cfg(all(feature = "forcepad", windows))]
+            if let Some(pad) = &mut view.trackpad
+                && let Some(deadline) = pad.update(now)
+            {
+                next_deadline = Some(next_deadline.map_or(deadline, |next| next.min(deadline)));
+            }
             let Some(deadline) = view.wakeup_deadline else {
                 continue;
             };

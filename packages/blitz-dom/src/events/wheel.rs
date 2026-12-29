@@ -10,6 +10,7 @@ use crate::BaseDocument;
 /// The axes a wheel event's default scroll moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WheelAxes {
+    None,
     #[default]
     Both,
     Horizontal,
@@ -70,6 +71,11 @@ impl WheelGesture {
     /// Every wheel event must pass through here exactly once, including those whose default
     /// scroll is prevented, or the gesture loses track of where it starts and ends.
     pub(crate) fn track(&mut self, event: &BlitzWheelEvent, timestamp: Timestamp) -> WheelAxes {
+        // A pinch is exposed to wheel listeners for zooming but is not part
+        // of a scroll, even when the listener prevents the default action.
+        if event.source == BlitzWheelSource::Pinch {
+            return WheelAxes::None;
+        }
         let unphased = Self::Unphased {
             ends_at: timestamp + UNPHASED_WHEEL_END_DELAY,
         };
@@ -138,6 +144,7 @@ pub(crate) fn handle_wheel(
 ) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
     let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event, timestamp) {
+        WheelAxes::None => return,
         WheelAxes::Both => (scroll_x, scroll_y),
         WheelAxes::Horizontal => (scroll_x, 0.0),
         WheelAxes::Vertical => (0.0, scroll_y),

@@ -39,6 +39,12 @@ Check out:
 
 Other examples are available in the [examples/](./examples/) folder.
 
+### Desktop trackpads
+
+Enable the optional `forcepad` feature on `blitz`, `dioxus-native` or `blitz-shell` (or run `cargo run -p browser --features forcepad`). It uses [Forcepad](https://github.com/sepcnt/forcepad) for Windows Precision Touchpad scrolling and pinch, and for XInput 2.4 gestures on Linux/X11. macOS and Wayland use winit's native gestures. Ordinary wheel input stays with winit.
+
+In Dioxus Native, use `use_window_event` for raw gestures or `onwheel` for scrolling and pinch. Pinches arrive as Ctrl+wheel (`NativeWheelData::source()` is `BlitzWheelSource::Pinch`); the app decides how to zoom. Windows reports finger movement and inertia together as one `Touchpad` sequence.
+
 ## Goals
 
 Blitz is designed to render HTML and CSS - we *don't* want to support the entirety of browser features (or at least we want to make all such "extra" features opt-in). In our opinion, the browser is bloated for the basic use case of rendering HTML/CSS.

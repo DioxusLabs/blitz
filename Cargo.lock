@@ -911,10 +911,12 @@ dependencies = [
  "blitz-traits",
  "blitz-vibey-cdp-server",
  "dpi",
+ "forcepad",
  "futures-util",
  "keyboard-types",
  "raw-window-handle",
  "rfd",
+ "rustix 1.1.6",
  "tracing",
  "url",
  "wasm-bindgen",
@@ -923,6 +925,7 @@ dependencies = [
  "webbrowser",
  "winit",
  "winit-core",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
@@ -3107,6 +3110,31 @@ dependencies = [
  "windows",
  "windows-core",
  "yeslogic-fontconfig-sys",
+]
+
+[[package]]
+name = "forcepad"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edf6dbb682b7ce3680166afab3afd2d74f1888b5acb8c14abf9ca27cf58461e5"
+dependencies = [
+ "arrayvec",
+ "block2 0.6.2",
+ "libm",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
+ "raw-window-handle",
+ "rustix 1.1.6",
+ "wasm-bindgen",
+ "wayland-client",
+ "wayland-protocols",
+ "web-sys",
+ "windows",
+ "windows-core",
+ "windows-sys 0.101.0",
+ "x11rb 0.14.0",
 ]
 
 [[package]]

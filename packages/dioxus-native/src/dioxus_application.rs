@@ -319,6 +319,11 @@ impl ApplicationHandler for DioxusNativeApplication {
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
         while let Ok(event) = self.inner.event_queue.try_recv() {
             match event {
+                // Native gestures should reach use_window_event just like winit's.
+                #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+                BlitzShellEvent::Trackpad { window_id, event } => {
+                    self.window_event(event_loop, window_id, *event);
+                }
                 BlitzShellEvent::Embedder(event) => {
                     if let Some(event) = event.downcast_ref::<DioxusNativeEvent>() {
                         self.handle_dioxus_native_event(event_loop, event);

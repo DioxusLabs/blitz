@@ -20,6 +20,13 @@ pub enum BlitzShellEvent {
         window_id: WindowId,
     },
 
+    /// Native gestures not reported by this platform's winit backend.
+    #[cfg(all(feature = "forcepad", any(windows, target_os = "linux")))]
+    Trackpad {
+        window_id: WindowId,
+        event: Box<winit_core::event::WindowEvent>,
+    },
+
     /// The renderer for this window has finished its async initialization. The
     /// embedder should call `View::complete_resume` to transition the view into
     /// an active state.
