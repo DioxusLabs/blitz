@@ -2,8 +2,8 @@
 //!
 //! The container's children are laid out by Taffy's block algorithm as a single strip one column
 //! wide, and the strip is then cut into columns between children. Children are never fragmented,
-//! so every child behaves as if it had `break-inside: avoid`, and `column-span`, `column-fill`
-//! and `column-rule` are not supported. Containers whose content is purely inline are not handled
+//! so every child behaves as if it had `break-inside: avoid`, and `column-span` and
+//! `column-fill` are not supported. Containers whose content is purely inline are not handled
 //! here at all (they remain single-column inline roots).
 //!
 //! The algorithm is written against Taffy's tree traits (plus [`LayoutMulticolContainer`]) rather
@@ -17,6 +17,8 @@ use taffy::{
     Point, RequestedAxis, ResolveOrZero as _, RunMode, ScrollableOverflow, SizingMode,
     compute_block_layout, prelude::*,
 };
+
+use crate::node::DetailedMulticolInfo;
 
 /// The style properties of a multi-column container
 pub(crate) trait MulticolContainerStyle: BlockContainerStyle {
@@ -40,6 +42,9 @@ pub(crate) trait LayoutMulticolContainer: LayoutBlockContainer {
 
     /// Get a node's unrounded layout (as last set by `set_unrounded_layout`)
     fn get_unrounded_layout(&self, node_id: NodeId) -> Layout;
+
+    /// Store the computed multi-column geometry for paint-time consumers (`column-rule`)
+    fn set_detailed_multicol_info(&mut self, node_id: NodeId, info: DetailedMulticolInfo);
 }
 
 /// The strip position at which each column starts, given the block-axis extent of each in-flow
@@ -248,6 +253,14 @@ pub(crate) fn compute_multicol_layout(
         }
     };
     shift_into_columns(tree, node_id, &mut output, column_offset);
+    tree.set_detailed_multicol_info(
+        node_id,
+        DetailedMulticolInfo {
+            column_count: starts.len() as u32,
+            column_width,
+            column_gap: gap,
+        },
+    );
 
     // Approximate the scrollable overflow by growing the strip's inline extent to cover all
     // of the columns and shrinking its block extent by the amount that the content got shorter.

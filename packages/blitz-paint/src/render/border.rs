@@ -5,13 +5,13 @@ use kurbo::{BezPath, Cap, Circle, Insets, Join, PathEl, Point, Rect, Shape as _,
 use peniko::{Color, Fill};
 use smallvec::SmallVec;
 use style::{
-    computed_values::border_collapse::T as BorderCollapse,
+    computed_values::{border_collapse::T as BorderCollapse, direction::T as StyloDirection},
     values::computed::{BorderStyle, Color as StyloColor, OutlineStyle},
 };
 
 use crate::{
     color::{ToColorColor as _, contrast_ratio},
-    kurbo_css::{CssBox, Edge},
+    kurbo_css::{CssBox, Edge, NonUniformRoundedRectRadii},
     render::{ElementCx, PhysicalTracks},
 };
 
@@ -651,5 +651,94 @@ impl ElementCx<'_, '_> {
         let offset = outline.outline_offset.to_f64_px() * self.scale;
         let frame = self.frame.outline_as_border(width, offset);
         self.draw_border_frame(scene, &frame, [BorderSide { style, color }; 4]);
+    }
+
+    /// Draw column rules between populated columns of a multi-column container.
+    pub(crate) fn draw_column_rules(&self, scene: &mut impl PaintScene) {
+        let Some(multicol) = self.element.detailed_layout_info.multicol() else {
+            return;
+        };
+        let rule_count = multicol.column_count.saturating_sub(1);
+        if rule_count == 0 {
+            return;
+        }
+
+        let column = self.style.get_column();
+        let rule_style = column.column_rule_style;
+        if rule_style.none_or_hidden() {
+            return;
+        }
+        let rule_width = column.column_rule_width.0.to_f64_px() * self.scale;
+        if rule_width <= 0.0 {
+            return;
+        }
+
+        let current_color = self.style.clone_color();
+        let color = column
+            .column_rule_color
+            .resolve_to_absolute(&current_color)
+            .as_srgb_color();
+        if color.components[3] == 0.0 {
+            return;
+        }
+
+        let layout = self.node.final_layout();
+        let content_width = layout.content_box_width().max(0.0);
+        let content_height = layout.content_box_height().max(0.0);
+        if content_height <= 0.0 {
+            return;
+        }
+
+        let column_stride = multicol.column_width + multicol.column_gap;
+        if column_stride <= 0.0 {
+            return;
+        }
+
+        // CSS Multicol interprets `column-rule-style` in the collapsing border model:
+        // `inset` is drawn like `ridge` and `outset` like `groove`.
+        let mapped_style = match rule_style {
+            BorderStyle::Inset => BorderStyle::Ridge,
+            BorderStyle::Outset => BorderStyle::Groove,
+            other => other,
+        };
+        let none = BorderSide {
+            style: BorderStyle::None,
+            color: Color::TRANSPARENT,
+        };
+        let sides = [
+            none,
+            none,
+            none,
+            BorderSide {
+                style: mapped_style,
+                color,
+            },
+        ];
+
+        let is_rtl = self.style.clone_direction() == StyloDirection::Rtl;
+        let content_left = layout.border.left + layout.padding.left;
+        let content_right = content_left + content_width;
+        let y0 = (layout.border.top + layout.padding.top) as f64 * self.scale;
+        let y1 = y0 + content_height as f64 * self.scale;
+        let half_width = rule_width / 2.0;
+
+        for i in 0..rule_count {
+            let offset = i as f64 * column_stride as f64
+                + multicol.column_width as f64
+                + multicol.column_gap as f64 / 2.0;
+            let center_css = if is_rtl {
+                content_right as f64 - offset
+            } else {
+                content_left as f64 + offset
+            };
+            let x = center_css * self.scale;
+            let frame = CssBox::new(
+                Rect::new(x - half_width, y0, x + half_width, y1),
+                Insets::new(rule_width, 0.0, 0.0, 0.0),
+                Insets::ZERO,
+                NonUniformRoundedRectRadii::default(),
+            );
+            self.draw_border_frame(scene, &frame, sides);
+        }
     }
 }

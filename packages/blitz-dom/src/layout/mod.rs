@@ -644,6 +644,17 @@ impl LayoutPassState<'_> {
                         if self.is_multicol_container(node_id) {
                             compute_multicol_layout(self, node_id, inputs)
                         } else {
+                            if inputs.run_mode == taffy::RunMode::PerformLayout
+                                && let Some(element) =
+                                    self.node_from_id_mut(node_id).element_data_mut()
+                                && matches!(
+                                    element.detailed_layout_info,
+                                    crate::node::DetailedLayoutInfo::Multicol(_)
+                                )
+                            {
+                                element.detailed_layout_info =
+                                    crate::node::DetailedLayoutInfo::None;
+                            }
                             // A flow-root does not participate in its parent's block context
                             let block_ctx = block_ctx.filter(|_| display == Display::Block);
                             compute_block_layout(self, node_id, inputs, block_ctx)
@@ -776,7 +787,7 @@ impl LayoutContainingBlock for LayoutPassState<'_> {
     fn get_detailed_layout_info(&self, node_id: NodeId) -> &DetailedLayoutInfo<Atom> {
         self.node_from_id(node_id)
             .element_data()
-            .map(|element| &element.detailed_layout_info)
+            .map(|element| element.detailed_layout_info.as_taffy())
             .unwrap_or(&DetailedLayoutInfo::None)
     }
 }
@@ -885,6 +896,16 @@ impl LayoutMulticolContainer for LayoutPassState<'_> {
     fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
         *self.node_from_id(node_id).unrounded_layout()
     }
+
+    fn set_detailed_multicol_info(
+        &mut self,
+        node_id: NodeId,
+        info: crate::node::DetailedMulticolInfo,
+    ) {
+        if let Some(element) = self.node_from_id_mut(node_id).element_data_mut() {
+            element.detailed_layout_info = crate::node::DetailedLayoutInfo::Multicol(info);
+        }
+    }
 }
 
 impl LayoutPassState<'_> {
@@ -951,7 +972,9 @@ impl taffy::LayoutGridContainer for LayoutPassState<'_> {
     ) {
         let node = self.node_from_id_mut(node_id);
         if let Some(element) = node.element_data_mut() {
-            element.detailed_layout_info = DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
+            element.detailed_layout_info = crate::node::DetailedLayoutInfo::Taffy(
+                DetailedLayoutInfo::Grid(Box::new(detailed_grid_info)),
+            );
         }
     }
 
@@ -962,8 +985,9 @@ impl taffy::LayoutGridContainer for LayoutPassState<'_> {
     ) {
         let node = self.node_from_id_mut(node_id);
         if let Some(element) = node.element_data_mut() {
-            element.detailed_layout_info =
-                DetailedLayoutInfo::GridLanes(Box::new(detailed_grid_lanes_info));
+            element.detailed_layout_info = crate::node::DetailedLayoutInfo::Taffy(
+                DetailedLayoutInfo::GridLanes(Box::new(detailed_grid_lanes_info)),
+            );
         }
     }
 }
