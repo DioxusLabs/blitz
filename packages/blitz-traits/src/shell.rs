@@ -6,12 +6,57 @@ use cursor_icon::CursorIcon;
 // TODO: fill out with meaningful errors
 pub struct ClipboardError;
 
+/// How the shell should constrain or lock the pointer cursor within a window.
+#[non_exhaustive]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CursorGrabMode {
+    /// Release any active cursor grab.
+    #[default]
+    None,
+    /// Confine the cursor within the window area.
+    Confined,
+    /// Lock the cursor in place and report relative pointer motion.
+    Locked,
+}
+
+/// Error returned when a [`ShellProvider::set_cursor_grab`] request fails.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CursorGrabError {
+    /// The requested grab mode is not supported by the active shell or platform.
+    NotSupported,
+    /// The shell or operating system failed to satisfy the grab request.
+    Failed,
+}
+
+impl std::fmt::Display for CursorGrabError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSupported => f.write_str("cursor grab mode is not supported"),
+            Self::Failed => f.write_str("cursor grab request failed"),
+        }
+    }
+}
+
+impl std::error::Error for CursorGrabError {}
+
 /// Abstraction over windowing / operating system ("shell") functionality that allows a Blitz document
 /// to access that functionality without depending on a specific shell environment.
 pub trait ShellProvider: Send + Sync + 'static {
     fn request_redraw(&self) {}
     fn set_cursor(&self, icon: Option<CursorIcon>) {
         let _ = icon;
+    }
+    /// Show or hide the OS cursor independently of CSS `cursor: none`.
+    fn set_cursor_visible(&self, visible: bool) {
+        let _ = visible;
+    }
+    /// Request or release cursor confinement or locking on the active window.
+    fn set_cursor_grab(&self, mode: CursorGrabMode) -> Result<(), CursorGrabError> {
+        match mode {
+            CursorGrabMode::None => Ok(()),
+            CursorGrabMode::Confined | CursorGrabMode::Locked => Err(CursorGrabError::NotSupported),
+        }
     }
     fn set_window_title(&self, title: String) {
         let _ = title;

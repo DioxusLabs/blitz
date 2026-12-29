@@ -86,6 +86,7 @@ pub struct View<Rend: WindowRenderer> {
 
     pub proxy: BlitzShellProxy,
     pub window: Arc<dyn Window>,
+    shell_provider: Arc<BlitzShellProvider>,
 
     pub theme_override: Option<Theme>,
     pub input_state: ViewInputState,
@@ -124,6 +125,10 @@ pub struct View<Rend: WindowRenderer> {
 
 impl<Rend: WindowRenderer> Drop for View<Rend> {
     fn drop(&mut self) {
+        // Release any active cursor grab (e.g. macOS session-global pointer
+        // disassociation) before tearing down the renderer and window.
+        self.shell_provider.on_focus_lost();
+
         // Release the renderer's window surface before the window is dropped.
         // The renderer may be shared (e.g. provided as a context to user code),
         // in which case it can outlive the `View`. A GPU surface must not
@@ -187,13 +192,16 @@ impl<Rend: WindowRenderer> View<Rend> {
         viewport.prefers_reduced_motion = crate::platform_prefs::system_reduced_motion();
 
         // Create shell provider
-        let shell_provider =
-            BlitzShellProvider::new(winit_window.clone(), proxy.clone(), config.doc.id());
+        let shell_provider = Arc::new(BlitzShellProvider::new(
+            winit_window.clone(),
+            proxy.clone(),
+            config.doc.id(),
+        ));
 
         let mut doc = config.doc;
         let mut inner = doc.inner_mut();
         inner.set_viewport(viewport);
-        inner.set_shell_provider(Arc::new(shell_provider));
+        inner.set_shell_provider(shell_provider.clone());
 
         // If the document title is set prior to the window being created then it will
         // have been sent to a dummy ShellProvider and won't get picked up.
@@ -213,6 +221,7 @@ impl<Rend: WindowRenderer> View<Rend> {
             incoming_drag: None,
             proxy: proxy.clone(),
             window: winit_window.clone(),
+            shell_provider,
             doc,
             theme_override: None,
             pointer_ids: PointerIds::default(),
@@ -241,6 +250,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         let shell_provider = inner.shell_provider.clone();
         drop(inner);
 
+        self.shell_provider.on_focus_lost();
         self.doc = new_doc;
 
         let now = self.now();
@@ -820,6 +830,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         crate::platform_prefs::system_reduced_motion();
                     UiEventData::WindowFocus
                 } else {
+                    self.shell_provider.on_focus_lost();
                     self.input_state.set_modifiers(Modifiers::empty());
                     UiEventData::WindowBlur
                 };

@@ -40,16 +40,21 @@ pub use crate::window::{View, WindowConfig};
     )
 ))]
 use blitz_traits::shell::FileDialogFilter;
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{CursorGrabError, CursorGrabMode, ShellProvider};
 use dpi::{LogicalPosition, LogicalSize};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(feature = "winit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "winit")))]
 pub use winit::event_loop::EventLoop;
 use winit_core::cursor::{Cursor, CursorIcon};
+use winit_core::error::RequestError;
 pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};
 pub use winit_core::window::Window;
-use winit_core::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
+use winit_core::window::{
+    CursorGrabMode as WinitCursorGrabMode, ImeCapabilities, ImeEnableRequest, ImeRequest,
+    ImeRequestData,
+};
 
 #[derive(Default)]
 pub struct Config {
@@ -113,10 +118,24 @@ pub fn current_android_app() -> android_activity::AndroidApp {
     ANDROID_APP.get().unwrap().clone()
 }
 
+const CURSOR_CSS_VISIBLE: u8 = 1 << 0;
+const CURSOR_EXPLICIT_VISIBLE: u8 = 1 << 1;
+const CURSOR_BOTH_VISIBLE: u8 = CURSOR_CSS_VISIBLE | CURSOR_EXPLICIT_VISIBLE;
+
 pub struct BlitzShellProvider {
     window: Arc<dyn Window>,
     proxy: BlitzShellProxy,
     doc_id: usize,
+    /// Two-bit visibility mask (`CURSOR_CSS_VISIBLE | CURSOR_EXPLICIT_VISIBLE`).
+    ///
+    /// Mutated on the UI thread alongside OS window cursor calls so CSS `cursor` updates and
+    /// explicit [`ShellProvider::set_cursor_visible`] requests remain coherent with window state.
+    cursor_visibility: AtomicU8,
+    /// Tracks whether a non-`None` cursor grab is currently held on `self.window`.
+    ///
+    /// Mutated on the UI thread in lockstep with `self.window.set_cursor_grab(...)` so focus loss,
+    /// document replacement, and window drop release only active grabs.
+    cursor_grab_active: AtomicBool,
 }
 impl BlitzShellProvider {
     pub fn new(window: Arc<dyn Window>, proxy: BlitzShellProxy, doc_id: usize) -> Self {
@@ -124,6 +143,15 @@ impl BlitzShellProvider {
             window,
             proxy,
             doc_id,
+            cursor_visibility: AtomicU8::new(CURSOR_BOTH_VISIBLE),
+            cursor_grab_active: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn on_focus_lost(&self) {
+        if self.cursor_grab_active.swap(false, Ordering::AcqRel) {
+            let _ = self.window.set_cursor_grab(WinitCursorGrabMode::None);
+            self.set_cursor_visible(true);
         }
     }
 }
@@ -137,13 +165,50 @@ impl ShellProvider for BlitzShellProvider {
     fn set_cursor(&self, icon: Option<CursorIcon>) {
         match icon {
             Some(icon) => {
-                self.window.set_cursor_visible(true);
+                let next = self
+                    .cursor_visibility
+                    .fetch_or(CURSOR_CSS_VISIBLE, Ordering::AcqRel)
+                    | CURSOR_CSS_VISIBLE;
+                if next == CURSOR_BOTH_VISIBLE {
+                    self.window.set_cursor_visible(true);
+                }
                 self.window.set_cursor(Cursor::Icon(icon));
             }
             None => {
+                self.cursor_visibility
+                    .fetch_and(!CURSOR_CSS_VISIBLE, Ordering::AcqRel);
                 self.window.set_cursor(Cursor::Icon(CursorIcon::Default));
-                self.window.set_cursor_visible(false)
+                self.window.set_cursor_visible(false);
             }
+        }
+    }
+    fn set_cursor_visible(&self, visible: bool) {
+        let next = if visible {
+            self.cursor_visibility
+                .fetch_or(CURSOR_EXPLICIT_VISIBLE, Ordering::AcqRel)
+                | CURSOR_EXPLICIT_VISIBLE
+        } else {
+            self.cursor_visibility
+                .fetch_and(!CURSOR_EXPLICIT_VISIBLE, Ordering::AcqRel)
+                & !CURSOR_EXPLICIT_VISIBLE
+        };
+        self.window.set_cursor_visible(next == CURSOR_BOTH_VISIBLE);
+    }
+    fn set_cursor_grab(&self, mode: CursorGrabMode) -> Result<(), CursorGrabError> {
+        let winit_mode = match mode {
+            CursorGrabMode::None => WinitCursorGrabMode::None,
+            CursorGrabMode::Confined => WinitCursorGrabMode::Confined,
+            CursorGrabMode::Locked => WinitCursorGrabMode::Locked,
+            _ => return Err(CursorGrabError::NotSupported),
+        };
+        match self.window.set_cursor_grab(winit_mode) {
+            Ok(()) => {
+                self.cursor_grab_active
+                    .store(mode != CursorGrabMode::None, Ordering::Release);
+                Ok(())
+            }
+            Err(RequestError::NotSupported(_)) => Err(CursorGrabError::NotSupported),
+            Err(_) => Err(CursorGrabError::Failed),
         }
     }
     fn set_window_title(&self, title: String) {
