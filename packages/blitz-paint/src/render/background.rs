@@ -334,7 +334,10 @@ impl ElementCx<'_, '_> {
         // backgrounds of adjacent cells tile exactly.
         let collapsed = table.border_collapse == BorderCollapse::Collapse;
         let (gutter, bounds) = if collapsed {
-            let gap = table.style.gap.map(|gap| gap.into_raw().value() as f64);
+            let gap = table
+                .style
+                .gap
+                .map(|gap| gap.map_or(0.0, |gap| gap.into_raw().value() as f64));
             let bounds = table
                 .cells
                 .iter()

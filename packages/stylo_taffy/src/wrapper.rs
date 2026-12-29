@@ -541,7 +541,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::FlexboxContainerStyle for TaffySt
     }
 
     #[inline]
-    fn gap(&self) -> taffy::Size<taffy::LengthPercentage> {
+    fn gap(&self) -> taffy::Size<Option<taffy::LengthPercentage>> {
         let position_styles = self.style.get_position();
         taffy::Size {
             width: convert::gap(&position_styles.column_gap),
@@ -911,20 +911,11 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridContainerStyle for TaffyStylo
     }
 
     #[inline]
-    fn gap(&self) -> taffy::Size<taffy::LengthPercentage> {
+    fn gap(&self) -> taffy::Size<Option<taffy::LengthPercentage>> {
         let position_styles = self.style.get_position();
         taffy::Size {
             width: convert::gap(&position_styles.column_gap),
             height: convert::gap(&position_styles.row_gap),
-        }
-    }
-
-    #[inline]
-    fn subgrid_gap(&self) -> taffy::Size<Option<taffy::LengthPercentage>> {
-        let position_styles = self.style.get_position();
-        taffy::Size {
-            width: convert::subgrid_gap(&position_styles.column_gap),
-            height: convert::subgrid_gap(&position_styles.row_gap),
         }
     }
 

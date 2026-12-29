@@ -656,19 +656,7 @@ pub fn default_item_alignment(input: stylo::AlignFlags, is_horiz_rtl: bool) -> t
 }
 
 #[inline]
-pub fn gap(input: &stylo::Gap) -> taffy::LengthPercentage {
-    match input {
-        // For Flexbox and CSS Grid the "normal" value is 0px. This may need to be updated
-        // if we ever implement multi-column layout.
-        stylo::Gap::Normal => taffy::LengthPercentage::ZERO,
-        stylo::Gap::LengthPercentage(val) => length_percentage(&val.0),
-    }
-}
-
-/// The gap of a subgridded axis, where `normal` (`None`) uses the parent grid's gap
-#[inline]
-#[cfg(feature = "grid")]
-pub fn subgrid_gap(input: &stylo::Gap) -> Option<taffy::LengthPercentage> {
+pub fn gap(input: &stylo::Gap) -> Option<taffy::LengthPercentage> {
     match input {
         stylo::Gap::Normal => None,
         stylo::Gap::LengthPercentage(val) => Some(length_percentage(&val.0)),
