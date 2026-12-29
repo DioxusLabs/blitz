@@ -386,12 +386,14 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             }
             UiEventData::KeyDown(mut data) => {
                 let mut doc = self.doc.inner_mut();
+                doc.note_keydown_modality(&data);
                 doc.finish_pending_composition(target, timestamp);
                 data.is_composing |= doc.is_composing_node(target);
                 drop(doc);
                 self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
             }
             UiEventData::Ime(data) => {
+                self.doc.inner_mut().note_ime_modality(&data);
                 self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
             }
             UiEventData::Paste(text) => {

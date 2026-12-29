@@ -17,7 +17,7 @@ use style_dom::ElementState;
 use taffy::AbsoluteAxis;
 
 use crate::{
-    BaseDocument,
+    BaseDocument, FocusSource,
     node::{ScrollbarRef, SpecialElementData},
     scrolling::{FlingState, ScrollAnimationState},
 };
@@ -557,7 +557,7 @@ pub(crate) fn handle_pointerdown(
                     (false, None)
                 };
 
-            doc.set_focus_to_at(hit.node_id, timestamp);
+            doc.set_focus_to_with_source_at(hit.node_id, FocusSource::Pointer, timestamp);
             if let Some(selection) = selection {
                 doc.queue_ua_event(actual_target, DomEventData::Select(selection), timestamp);
             }
@@ -692,7 +692,7 @@ pub(crate) fn handle_click(
                         DomEventData::Change(BlitzInputEvent { value }),
                         timestamp,
                     );
-                    doc.set_focus_to_at(node_id, timestamp);
+                    doc.set_focus_to_with_source_at(node_id, FocusSource::Pointer, timestamp);
                     break 'matched;
                 }
                 local_name!("input") if el.attr(local_name!("type")) == Some("radio") => {
@@ -728,7 +728,7 @@ pub(crate) fn handle_click(
                         );
                     }
 
-                    doc.set_focus_to_at(node_id, timestamp);
+                    doc.set_focus_to_with_source_at(node_id, FocusSource::Pointer, timestamp);
 
                     break 'matched;
                 }
@@ -748,7 +748,11 @@ pub(crate) fn handle_click(
 
                         if is_first_summary {
                             doc.toggle_details_open(parent_id);
-                            doc.set_focus_to_at(node_id, timestamp);
+                            doc.set_focus_to_with_source_at(
+                                node_id,
+                                FocusSource::Pointer,
+                                timestamp,
+                            );
                             break 'matched;
                         }
                     }
@@ -766,7 +770,11 @@ pub(crate) fn handle_click(
                         let syn_event = target_node.synthetic_click_event_data(event.mods);
                         handle_click(doc, target_node_id, &syn_event, timestamp);
                         if !disabled {
-                            doc.set_focus_to_at(target_node_id, timestamp);
+                            doc.set_focus_to_with_source_at(
+                                target_node_id,
+                                FocusSource::Pointer,
+                                timestamp,
+                            );
                         }
                         break 'matched;
                     }
