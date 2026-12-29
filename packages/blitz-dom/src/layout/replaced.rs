@@ -253,7 +253,8 @@ pub fn compute_replaced_layout(
     let size_style = style.size();
     let style_size = size_style
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
     let style_size = Size {
         width: if size_style.width.is_stretch() {
             stretch_size.width
@@ -269,12 +270,14 @@ pub fn compute_replaced_layout(
     let mut min_size = style
         .min_size()
         .maybe_resolve(parent_size, &resolve_calc_value)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
     let max_size = style
         .max_size()
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
         .maybe_max(min_size)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
 
     // For ContentSize mode, ignore preferred/min size styles in the axis being measured: the
     // parent layout algorithm applies them itself, and content-based measurement should return
@@ -304,6 +307,7 @@ pub fn compute_replaced_layout(
             .max_size()
             .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
             .maybe_sub(box_sizing_adjustment)
+            .maybe_max(Size::ZERO)
             .maybe_max(min_size);
 
         let content_box_known_dimensions = known_dimensions.maybe_sub(pb_sum);
