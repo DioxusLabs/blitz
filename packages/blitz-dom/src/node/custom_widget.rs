@@ -126,7 +126,8 @@ pub trait Widget {
         IntrinsicSizes::default()
     }
 
-    /// Callback for the widget to paint it's content.
+    /// Paint the widget's content. `width` and `height` are the layout dimensions
+    /// rounded to whole device pixels at `scale`.
     ///
     /// Output is recorded to an AnyRender `Scene`.
     /// If the widget wants to render to a WGPU texture or similar then it should:
