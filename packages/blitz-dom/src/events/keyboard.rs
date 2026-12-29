@@ -262,16 +262,32 @@ impl BaseDocument {
     }
 }
 
-/// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#field-that-blocks-implicit-submission
+/// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission>
 fn implicit_form_submission(doc: &mut BaseDocument, text_target: NodeId, timestamp: Timestamp) {
     let Some(form_owner_id) = doc.controls_to_form.get(&text_target).copied() else {
         return;
     };
+
+    // A form with a submit button is submitted by a click on the first one.
+    if let Some(button_id) = doc.default_button(form_owner_id) {
+        let button = &doc.nodes[button_id];
+        let disabled = button
+            .element_data()
+            .is_some_and(|el| el.has_attr(local_name!("disabled")));
+        if !disabled {
+            let click = button.synthetic_click_event(Modifiers::empty());
+            // Not part of a double click that came before.
+            doc.click_count = 0;
+            doc.queue_ua_event(button_id, click, timestamp);
+        }
+        return;
+    }
+
     if doc
         .controls_to_form
         .iter()
         .filter(|(_control_id, form_id)| **form_id == form_owner_id)
-        .filter_map(|(control_id, _)| doc.nodes[*control_id].element_data())
+        .filter_map(|(control_id, _)| doc.get_node(*control_id)?.element_data())
         .filter(|element_data| {
             element_data.attr(local_name!("type")).is_some_and(|t| {
                 matches!(

@@ -67,6 +67,18 @@ impl BaseDocument {
         }
     }
 
+    /// The first submit button of the form in tree order.
+    ///
+    /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#default-button>
+    pub(crate) fn default_button(&self, form_id: NodeId) -> Option<NodeId> {
+        TreeTraverser::new(self).find(|id| {
+            self.controls_to_form.get(id) == Some(&form_id)
+                && self.nodes[*id]
+                    .element_data()
+                    .is_some_and(|element| element.is_submit_button())
+        })
+    }
+
     pub(crate) fn queue_submit_form(
         &mut self,
         form_id: NodeId,
