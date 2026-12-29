@@ -153,6 +153,10 @@ impl ApplicationHandler for ReadmeApplication {
         self.inner.destroy_surfaces(event_loop);
     }
 
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.inner.about_to_wait(event_loop);
+    }
+
     fn new_events(&mut self, event_loop: &dyn ActiveEventLoop, cause: StartCause) {
         self.inner.new_events(event_loop, cause);
     }

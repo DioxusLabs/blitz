@@ -210,6 +210,10 @@ impl BaseDocument {
         event: GeneratedTextInputEvent,
         timestamp: Timestamp,
     ) {
+        if self.focus_node_id == Some(node_id) {
+            self.reset_caret_blink();
+        }
+
         let node = &mut self.nodes[node_id];
         let element_data = node
             .element_data_mut()

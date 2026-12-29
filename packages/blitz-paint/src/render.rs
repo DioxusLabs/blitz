@@ -1122,7 +1122,8 @@ impl ElementCx<'_, '_> {
                         AntiAliasing::Enabled,
                     );
                 }
-                if input_data.editor.selection_is_collapsed()
+                if self.context.dom.is_caret_visible()
+                    && input_data.editor.selection_is_collapsed()
                     && let Some(cursor) = input_data.editor.cursor_geometry(1.5)
                 {
                     let color = self.style.get_inherited_text().color;
