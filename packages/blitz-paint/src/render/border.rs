@@ -1,11 +1,12 @@
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::node::SpecialElementData;
+use blitz_dom::node::{CollapsedBorder, SpecialElementData};
 use kurbo::{BezPath, Cap, Circle, Insets, Join, PathEl, Point, Rect, Shape as _, Stroke, Vec2};
 use peniko::{Color, Fill};
 use smallvec::SmallVec;
 use style::{
     computed_values::border_collapse::T as BorderCollapse,
+    properties::style_structs::Border,
     values::computed::{BorderStyle, Color as StyloColor, OutlineStyle},
 };
 
@@ -161,12 +162,25 @@ impl ElementCx<'_, '_> {
             style,
             color: color.resolve_to_absolute(&current_color).as_srgb_color(),
         };
-        let sides = [
+        let mut sides = [
             side(border.border_top_style, &border.border_top_color),
             side(border.border_right_style, &border.border_right_color),
             side(border.border_bottom_style, &border.border_bottom_color),
             side(border.border_left_style, &border.border_left_color),
         ];
+        // The outer borders of a collapsed table which come from its cells are drawn by
+        // `draw_table_borders` in place of the table's own
+        if let SpecialElementData::TableRoot(table) = &self.element.special_data
+            && table.border_collapse == BorderCollapse::Collapse
+        {
+            let outer = &table.outer_borders;
+            let winners = [outer.top, outer.right, outer.bottom, outer.left];
+            for (side, winner) in sides.iter_mut().zip(winners) {
+                if winner.node_id != self.node.id || winner.width == 0.0 {
+                    side.style = BorderStyle::None;
+                }
+            }
+        }
         self.draw_border_frame(scene, &self.frame, sides);
     }
 
@@ -554,14 +568,88 @@ impl ElementCx<'_, '_> {
         let Some(grid_info) = &mut *table.computed_grid_info.borrow_mut() else {
             return;
         };
+
+        let cols = PhysicalTracks::from_tracks(&grid_info.columns);
+        let rows = PhysicalTracks::from_tracks(&grid_info.rows);
+
+        let mut fill = |color: Color, x0: f64, y0: f64, x1: f64, y1: f64| {
+            // No need to draw transparent borders (as they won't be visible anyway)
+            if color.components[3] <= 0.0 || x0 >= x1 || y0 >= y1 {
+                return;
+            }
+            let shape = Rect::new(x0, y0, x1, y1).scale_from_origin(self.scale);
+            scene.fill(
+                Fill::NonZero,
+                self.transform,
+                color,
+                None,
+                &shape,
+                AntiAliasing::Enabled,
+            );
+        };
+
+        // The borders are laid out as the gutters between the tracks, and as the border
+        // of the table around them. Track positions are relative to the table's border box.
+        let left = cols.origin() as f64;
+        let right = left + cols.span() as f64;
+        let top = rows.origin() as f64;
+        let bottom = top + rows.span() as f64;
+
+        // Outer borders which come from a cell. Those which come from the table itself are
+        // drawn by `draw_border`.
+        let outer = &table.outer_borders;
+        let outer_color = |border: &CollapsedBorder, color: fn(&Border) -> &StyloColor| {
+            if border.node_id == self.node.id {
+                return Color::TRANSPARENT;
+            }
+            let node = self.context.dom.get_node(border.node_id);
+            let Some(styles) = node.and_then(|node| node.primary_styles()) else {
+                return Color::TRANSPARENT;
+            };
+            color(styles.get_border())
+                .resolve_to_absolute(&styles.clone_color())
+                .as_srgb_color()
+        };
+        let top_color = outer_color(&outer.top, |border| &border.border_top_color);
+        let right_color = outer_color(&outer.right, |border| &border.border_right_color);
+        let bottom_color = outer_color(&outer.bottom, |border| &border.border_bottom_color);
+        let left_color = outer_color(&outer.left, |border| &border.border_left_color);
+        let outer = outer.map(|border| border.width as f64);
+        // The top and bottom borders include the corners so that no corner is painted twice
+        let (outer_left, outer_right) = (left - outer.left, right + outer.right);
+        fill(top_color, outer_left, top - outer.top, outer_right, top);
+        fill(
+            bottom_color,
+            outer_left,
+            bottom,
+            outer_right,
+            bottom + outer.bottom,
+        );
+        // `draw_border` mitres the table's own borders, which leaves half of the corner to
+        // the adjacent side
+        let owns = |border: &CollapsedBorder| border.node_id == self.node.id;
+        let side_top = if owns(&table.outer_borders.top) {
+            top - outer.top
+        } else {
+            top
+        };
+        let side_bottom = if owns(&table.outer_borders.bottom) {
+            bottom + outer.bottom
+        } else {
+            bottom
+        };
+        fill(left_color, outer_left, side_top, left, side_bottom);
+        fill(right_color, right, side_top, outer_right, side_bottom);
+
         let Some(border_style) = table.border_style.as_deref() else {
             return;
         };
 
-        let outer_border_style = self.style.get_border();
-
-        let cols = PhysicalTracks::from_tracks(&grid_info.columns);
-        let rows = PhysicalTracks::from_tracks(&grid_info.rows);
+        // Border widths are not adjusted for border-style in computed styles,
+        // so a border with `none`/`hidden` style must be treated as zero-width.
+        if border_style.border_top_style.none_or_hidden() {
+            return;
+        }
 
         // TODO: support different colors for different borders
         let current_color = self.style.clone_color();
@@ -570,60 +658,26 @@ impl ElementCx<'_, '_> {
             .resolve_to_absolute(&current_color)
             .as_srgb_color();
 
-        // No need to draw transparent borders (as they won't be visible anyway)
-        if border_color == Color::TRANSPARENT {
-            return;
-        }
-
-        // Border widths are not adjusted for border-style in computed styles,
-        // so a border with `none`/`hidden` style must be treated as zero-width.
-        if border_style.border_top_style.none_or_hidden() {
-            return;
-        }
-
-        // The borders are laid out as the gutters between the tracks, and as the border
-        // of the table around them. Track positions are relative to the table's border box.
-        let border_width = table.style.gap.map(|gap| gap.into_raw().value() as f64);
-        let left = cols.origin() as f64 - border_width.width;
-        let right = (cols.origin() + cols.span()) as f64 + border_width.width;
-        let top = rows.origin() as f64 - border_width.height;
-        let bottom = (rows.origin() + rows.span()) as f64 + border_width.height;
-
-        let mut fill = |x0: f64, y0: f64, x1: f64, y1: f64| {
-            let shape = Rect::new(x0, y0, x1, y1).scale_from_origin(self.scale);
-            scene.fill(
-                Fill::NonZero,
-                self.transform,
-                border_color,
-                None,
-                &shape,
-                AntiAliasing::Enabled,
-            );
-        };
-
-        // Horizontal borders: the outer edges, then the gutters between adjacent row tracks.
-        // The vertical borders are drawn between them so that no corner is painted twice.
-        if outer_border_style.border_top_style != BorderStyle::Hidden {
-            fill(left, top, right, top + border_width.height);
-        }
-        if outer_border_style.border_bottom_style != BorderStyle::Hidden {
-            fill(left, bottom - border_width.height, right, bottom);
-        }
+        // Horizontal inner borders: the gutters between adjacent row tracks. The vertical
+        // ones are drawn between them so that no crossing is painted twice.
         for (prev, next) in rows.iter().zip(rows.iter().skip(1)) {
-            fill(left, prev.end as f64, right, next.start as f64);
+            fill(
+                border_color,
+                left,
+                prev.end as f64,
+                right,
+                next.start as f64,
+            );
         }
-
-        // Vertical borders, one segment per row
         for row in rows.iter() {
-            let (y0, y1) = (row.start as f64, row.end as f64);
-            if outer_border_style.border_left_style != BorderStyle::Hidden {
-                fill(left, y0, left + border_width.width, y1);
-            }
-            if outer_border_style.border_right_style != BorderStyle::Hidden {
-                fill(right - border_width.width, y0, right, y1);
-            }
             for (prev, next) in cols.iter().zip(cols.iter().skip(1)) {
-                fill(prev.end as f64, y0, next.start as f64, y1);
+                fill(
+                    border_color,
+                    prev.end as f64,
+                    row.start as f64,
+                    next.start as f64,
+                    row.end as f64,
+                );
             }
         }
     }
