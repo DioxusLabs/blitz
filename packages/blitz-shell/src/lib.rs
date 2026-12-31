@@ -27,6 +27,7 @@ pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
 pub use crate::input::ViewInputState;
 pub use crate::window::{View, WindowConfig};
 
+use blitz_traits::geometry::BoundingRect;
 #[cfg(all(
     feature = "file-dialog",
     any(
@@ -39,7 +40,6 @@ pub use crate::window::{View, WindowConfig};
         target_os = "openbsd"
     )
 ))]
-use blitz_traits::geometry::BoundingRect;
 use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
 use dpi::{LogicalPosition, LogicalSize};
