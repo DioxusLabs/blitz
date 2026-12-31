@@ -821,11 +821,9 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If focussing a text input, set the IME area and enable IME. The area is set first so
-        // that the shell can enable the IME with it, rather than with the previous input's area.
-        if let Some((x, y, width, height)) = self.ime_cursor_area() {
-            shell_provider.set_ime_cursor_area(x, y, width, height);
-            shell_provider.set_ime_enabled(true);
+        // If focussing a text input, enable IME
+        if let Some(area) = self.ime_cursor_area() {
+            shell_provider.set_ime_enabled(true, Some(area));
         }
     }
 
@@ -887,7 +885,7 @@ impl Node {
             .and_then(|elem| elem.text_input_data())
             .is_some()
         {
-            shell_provider.set_ime_enabled(false);
+            shell_provider.set_ime_enabled(false, None);
         }
     }
 

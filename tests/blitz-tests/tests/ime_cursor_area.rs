@@ -9,10 +9,8 @@ type Area = (f32, f32, f32, f32);
 
 #[derive(Default)]
 struct RecordingShell {
-    enabled: Mutex<Vec<bool>>,
+    enabled: Mutex<Vec<(bool, Option<Area>)>>,
     areas: Mutex<Vec<Area>>,
-    /// The most recent area at the time the IME was last enabled.
-    area_when_enabled: Mutex<Option<Area>>,
 }
 impl RecordingShell {
     fn last_area(&self) -> Area {
@@ -20,11 +18,8 @@ impl RecordingShell {
     }
 }
 impl ShellProvider for RecordingShell {
-    fn set_ime_enabled(&self, is_enabled: bool) {
-        self.enabled.lock().unwrap().push(is_enabled);
-        if is_enabled {
-            *self.area_when_enabled.lock().unwrap() = self.areas.lock().unwrap().last().copied();
-        }
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<Area>) {
+        self.enabled.lock().unwrap().push((is_enabled, cursor_area));
     }
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         self.areas.lock().unwrap().push((x, y, width, height));
@@ -56,7 +51,7 @@ fn area_is_reported_after_first_layout_and_only_when_it_changes() {
     assert!(shell.areas.lock().unwrap().is_empty());
 
     doc.resolve_at_time_origin();
-    assert_eq!(*shell.enabled.lock().unwrap(), [true]);
+    assert_eq!(*shell.enabled.lock().unwrap(), [(true, None)]);
     let (x, y, width, height) = shell.last_area();
     assert_eq!(x, 0.0);
     assert!(width > 0.0 && width < 5.0, "caret width {width}");
@@ -78,7 +73,10 @@ fn area_is_reported_after_first_layout_and_only_when_it_changes() {
     assert!(shell.last_area().0 > x, "typing moves the caret right");
 
     doc.clear_focus();
-    assert_eq!(*shell.enabled.lock().unwrap(), [true, false]);
+    assert_eq!(
+        *shell.enabled.lock().unwrap(),
+        [(true, None), (false, None)]
+    );
 }
 
 const TEXTAREA_STYLE: &str = "display: block; margin: 0; width: 200px; height: 100px; \
@@ -120,7 +118,7 @@ fn area_of_fixed_input_ignores_page_scroll() {
 }
 
 #[test]
-fn moving_focus_reports_the_new_area_before_enabling_the_ime() {
+fn moving_focus_enables_the_ime_with_the_new_area() {
     let (mut doc, shell) = focus_before_layout(&format!(
         "<textarea id=t style='{TEXTAREA_STYLE}'></textarea>\
          <textarea id=u style='{TEXTAREA_STYLE}'></textarea>"
@@ -130,10 +128,11 @@ fn moving_focus_reports_the_new_area_before_enabling_the_ime() {
 
     let second = doc.query_selector("#u").unwrap().unwrap();
     doc.set_focus_to(second);
-    let area = shell.last_area();
-    assert!(area.1 > first.1);
-    assert_eq!(*shell.area_when_enabled.lock().unwrap(), Some(area));
+    let (is_enabled, area) = *shell.enabled.lock().unwrap().last().unwrap();
+    assert!(is_enabled);
+    assert!(area.unwrap().1 > first.1);
 
+    // The area was passed when enabling, so it isn't reported again.
     doc.resolve_at_time_origin();
-    assert_eq!(shell.areas.lock().unwrap().len(), 2);
+    assert_eq!(shell.areas.lock().unwrap().len(), 1);
 }

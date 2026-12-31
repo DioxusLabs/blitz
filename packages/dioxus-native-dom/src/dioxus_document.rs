@@ -802,7 +802,11 @@ mod tests {
         #[derive(Default)]
         struct ImeShellProvider(AtomicBool);
         impl blitz_traits::shell::ShellProvider for ImeShellProvider {
-            fn set_ime_enabled(&self, is_enabled: bool) {
+            fn set_ime_enabled(
+                &self,
+                is_enabled: bool,
+                _cursor_area: Option<(f32, f32, f32, f32)>,
+            ) {
                 self.0.store(is_enabled, Ordering::SeqCst);
             }
         }

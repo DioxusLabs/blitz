@@ -29,7 +29,7 @@ struct RecordingShell {
     ime_enabled_calls: Mutex<Vec<bool>>,
 }
 impl ShellProvider for RecordingShell {
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    fn set_ime_enabled(&self, is_enabled: bool, _cursor_area: Option<(f32, f32, f32, f32)>) {
         self.ime_enabled_calls.lock().unwrap().push(is_enabled);
     }
 }

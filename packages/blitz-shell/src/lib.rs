@@ -42,7 +42,7 @@ pub use crate::window::{View, WindowConfig};
 use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
 use dpi::{LogicalPosition, LogicalSize};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 #[cfg(feature = "winit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "winit")))]
 pub use winit::event_loop::EventLoop;
@@ -117,9 +117,6 @@ pub struct BlitzShellProvider {
     window: Arc<dyn Window>,
     proxy: BlitzShellProxy,
     doc_id: usize,
-    /// The most recently reported IME cursor area (logical position and size). Winit requires
-    /// an initial cursor area when enabling the IME with the `cursor_area` capability.
-    ime_cursor_area: Mutex<(LogicalPosition<f32>, LogicalSize<f32>)>,
 }
 impl BlitzShellProvider {
     pub fn new(window: Arc<dyn Window>, proxy: BlitzShellProxy, doc_id: usize) -> Self {
@@ -127,7 +124,6 @@ impl BlitzShellProvider {
             window,
             proxy,
             doc_id,
-            ime_cursor_area: Mutex::new(Default::default()),
         }
     }
 }
@@ -153,9 +149,12 @@ impl ShellProvider for BlitzShellProvider {
     fn set_window_title(&self, title: String) {
         self.window.set_title(&title);
     }
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<(f32, f32, f32, f32)>) {
         if is_enabled {
-            let (position, size) = *self.ime_cursor_area.lock().unwrap();
+            // Winit requires an initial area when enabling with the `cursor_area` capability.
+            let (x, y, width, height) = cursor_area.unwrap_or_default();
+            let position = LogicalPosition::new(x, y);
+            let size = LogicalSize::new(width, height);
             let request_data =
                 ImeRequestData::default().with_cursor_area(position.into(), size.into());
             let _ = self.window.request_ime_update(ImeRequest::Enable(
@@ -169,7 +168,6 @@ impl ShellProvider for BlitzShellProvider {
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         let position = LogicalPosition::new(x, y);
         let size = LogicalSize::new(width, height);
-        *self.ime_cursor_area.lock().unwrap() = (position, size);
         let _ = self.window.request_ime_update(ImeRequest::Update(
             ImeRequestData::default().with_cursor_area(position.into(), size.into()),
         ));

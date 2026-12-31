@@ -16,8 +16,12 @@ pub trait ShellProvider: Send + Sync + 'static {
     fn set_window_title(&self, title: String) {
         let _ = title;
     }
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    /// Enable or disable the IME. `cursor_area` is the initial IME cursor area as
+    /// `(x, y, width, height)`, or `None` if it isn't known yet (e.g. before the first layout),
+    /// in which case it is reported later using [`set_ime_cursor_area`](Self::set_ime_cursor_area).
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<(f32, f32, f32, f32)>) {
         let _ = is_enabled;
+        let _ = cursor_area;
     }
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         let _ = x;
