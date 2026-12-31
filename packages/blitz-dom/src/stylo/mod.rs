@@ -47,6 +47,10 @@ impl BaseDocument {
     /// A `ParserContext` for parsing author CSS against this document's URL
     /// and quirks mode.
     pub(crate) fn stylo_parser_context(&self, rule_type: CssRuleType) -> ParserContext<'_> {
-        author_parser_context(self.url.url_data(), rule_type, self.stylist.quirks_mode())
+        author_parser_context(
+            self.document_base().url_data(),
+            rule_type,
+            self.stylist.quirks_mode(),
+        )
     }
 }
