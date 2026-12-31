@@ -723,9 +723,10 @@ impl ElementData {
         }
     }
 
-    /// Whether this element is a `contenteditable` editing host (`""`, `"true"`,
-    /// or `"plaintext-only"`, ASCII case-insensitive).
-    pub fn is_contenteditable(&self) -> bool {
+    /// Whether this element's own `contenteditable` attribute makes it editable (`""`, `"true"`,
+    /// or `"plaintext-only"`, ASCII case-insensitive). Unlike the DOM's `isContentEditable`,
+    /// this doesn't account for editability inherited from an ancestor.
+    pub fn has_contenteditable_attr(&self) -> bool {
         self.attr(local_name!("contenteditable"))
             .is_some_and(|val| {
                 val.is_empty()
@@ -749,9 +750,9 @@ impl ElementData {
                         //   - <a> or <area> with href attribute
                         //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
                         //   - <summary> element that provides summary for a <details> element.
-                        //   - contenteditable editing hosts.
+                        //   - elements with an editable contenteditable attribute.
 
-                        if self.is_contenteditable() {
+                        if self.has_contenteditable_attr() {
                             true
                         } else if [local_name!("a"), local_name!("area")].contains(&self.name.local)
                         {

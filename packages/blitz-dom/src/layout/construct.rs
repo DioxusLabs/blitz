@@ -931,6 +931,7 @@ fn create_text_editor(
         node.attr(local_name!("value")).unwrap_or("").to_string()
     };
     let is_focussed = node.is_focussed();
+    let ime_purpose = node.ime_purpose();
     let element = &mut node.data.downcast_element_mut().unwrap();
     if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
         let mut text_input_data = TextInputData::new(is_multiline);
@@ -941,7 +942,7 @@ fn create_text_editor(
         // An input focused before its editor existed (e.g. focused before the first layout)
         // could not enable IME or snapshot its committed value when it was focused.
         if is_focussed {
-            doc.shell_provider.set_ime_enabled(true);
+            doc.shell_provider.set_ime_enabled(true, ime_purpose, None);
             doc.focused_input_committed_value = Some(initial_text);
         }
     }

@@ -6,8 +6,9 @@ use bitflags::bitflags;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 };
+use blitz_traits::geometry::BoundingRect;
 use blitz_traits::node_id::NodeId;
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{ImePurpose, ShellProvider};
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
 use markup5ever::{LocalName, local_name};
@@ -814,14 +815,15 @@ impl Node {
             .is_some_and(|data| data.element_state.contains(ElementState::FOCUS_WITHIN))
     }
 
-    pub fn is_contenteditable(&self) -> bool {
+    /// See [`ElementData::has_contenteditable_attr`]
+    pub fn has_contenteditable_attr(&self) -> bool {
         self.element_data()
-            .is_some_and(ElementData::is_contenteditable)
+            .is_some_and(ElementData::has_contenteditable_attr)
     }
 
     pub(crate) fn supports_ime(&self) -> bool {
         self.element_data()
-            .is_some_and(|elem| elem.text_input_data().is_some() || elem.is_contenteditable())
+            .is_some_and(|elem| elem.text_input_data().is_some() || elem.has_contenteditable_attr())
     }
 
     pub fn focus(&mut self, shell_provider: Arc<dyn ShellProvider>) {
@@ -831,28 +833,77 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If focussing a text input or contenteditable host, enable IME and set IME area
-        if let Some((x, y, width, height)) = self.ime_cursor_area() {
-            shell_provider.set_ime_enabled(true);
-            shell_provider.set_ime_cursor_area(x, y, width, height);
+        // If focussing a text input or contenteditable element, enable IME
+        if let Some(area) = self.ime_cursor_area() {
+            shell_provider.set_ime_enabled(true, self.ime_purpose(), Some(area));
         }
     }
 
-    /// The node's content box as `(x, y, width, height)` in CSS pixels, for use as the IME
-    /// cursor area. Returns `None` if the node does not support IME (i.e. is neither a text
-    /// input with an initialized editor nor a `contenteditable` editing host).
-    pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
+    /// The kind of text this text input or `contenteditable` element accepts, from its tag name
+    /// and `type` attribute
+    pub(crate) fn ime_purpose(&self) -> ImePurpose {
+        if !self.data.is_element_with_tag_name(&local_name!("input")) {
+            return ImePurpose::MultilineText;
+        }
+        match self.attr(local_name!("type")) {
+            Some("password") => ImePurpose::Password,
+            Some("number") => ImePurpose::Number,
+            Some("tel") => ImePurpose::Phone,
+            Some("url") => ImePurpose::Url,
+            Some("email") => ImePurpose::Email,
+            _ => ImePurpose::Text,
+        }
+    }
+
+    /// The IME cursor area in CSS pixels relative to the viewport:
+    /// the caret rectangle of the text input (so IME candidate windows appear next to the
+    /// caret), falling back to the node's content box if the caret geometry is unavailable
+    /// (as it always is for a `contenteditable` element).
+    /// Returns `None` if the node is neither `contenteditable` nor a text input with a text
+    /// editor (which it doesn't have if it was focussed before the first layout).
+    pub fn ime_cursor_area(&self) -> Option<BoundingRect> {
         if !self.supports_ime() {
             return None;
         }
+        let input_data = self.element_data()?.text_input_data();
         let layout = self.final_layout();
-        let pos = self.absolute_position(0.0, 0.0);
-        Some((
-            pos.x + layout.content_box_x(),
-            pos.y + layout.content_box_y(),
-            layout.content_box_width(),
-            layout.content_box_height(),
-        ))
+        let mut pos = self.absolute_position(0.0, 0.0);
+        if !self.is_viewport_anchored() {
+            let viewport_scroll = self.tree().viewport_scroll();
+            pos.x -= viewport_scroll.x as f32;
+            pos.y -= viewport_scroll.y as f32;
+        }
+        // `absolute_position` already includes this node's own location, so only add the
+        // border and padding (`content_box_x/y` would add the location a second time).
+        let content_x = (pos.x + layout.border.left + layout.padding.left) as f64;
+        let content_y = (pos.y + layout.border.top + layout.padding.top) as f64;
+
+        let Some((input_data, caret)) =
+            input_data.and_then(|input| Some((input, input.editor.cursor_geometry(1.5)?)))
+        else {
+            return Some(BoundingRect {
+                x: content_x,
+                y: content_y,
+                width: layout.content_box_width() as f64,
+                height: layout.content_box_height() as f64,
+            });
+        };
+
+        // Caret geometry is in scaled (device) pixels relative to the text content; convert
+        // to CSS pixels and apply the same centering/scroll offsets used when painting.
+        let scale = input_data.editor.scale() as f64;
+        let (scroll_x, scroll_y) = if input_data.is_multiline {
+            (0.0, input_data.scroll_offset as f64)
+        } else {
+            (input_data.scroll_offset as f64, 0.0)
+        };
+        let y_offset = self.text_input_v_centering_offset();
+        Some(BoundingRect {
+            x: content_x + caret.x0 / scale - scroll_x,
+            y: content_y + y_offset + caret.y0 / scale - scroll_y,
+            width: (caret.x1 - caret.x0) / scale,
+            height: (caret.y1 - caret.y0) / scale,
+        })
     }
 
     pub fn blur(&mut self, shell_provider: Arc<dyn ShellProvider>) {
@@ -862,9 +913,9 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If blurring a text input or contenteditable host, disable IME
+        // If blurring a text input or contenteditable element, disable IME
         if self.supports_ime() {
-            shell_provider.set_ime_enabled(false);
+            shell_provider.set_ime_enabled(false, ImePurpose::default(), None);
         }
     }
 

@@ -2,36 +2,55 @@
 //! focusability, OS IME lifecycle + composition events, `set_ime_cursor_area`,
 //! and `inline_cursor_rect`.
 
-use blitz_dom::{DocumentConfig, NodeId, QualName, local_name, ns};
+use blitz_dom::{
+    BoundingRect, Document, DocumentConfig, EventDriver, EventHandler, NodeId, Point, QualName,
+    local_name, ns,
+};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_test_harness::Harness;
 use blitz_traits::{
-    events::{BlitzImeEvent, UiEvent, UiEventData},
-    shell::{ColorScheme, ShellProvider, Viewport},
+    events::{BlitzImeEvent, DomEvent, DomEventData, EventState, UiEvent, UiEventData},
+    shell::{ColorScheme, ImePurpose, ShellProvider, Viewport},
 };
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct RecordingShell {
     ime_enabled: Mutex<Vec<bool>>,
-    ime_areas: Mutex<Vec<(f32, f32, f32, f32)>>,
+    ime_areas: Mutex<Vec<BoundingRect>>,
 }
 
 impl ShellProvider for RecordingShell {
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    fn set_ime_enabled(
+        &self,
+        is_enabled: bool,
+        _purpose: ImePurpose,
+        cursor_area: Option<BoundingRect>,
+    ) {
+        assert_eq!(cursor_area.is_some(), is_enabled);
         self.ime_enabled.lock().unwrap().push(is_enabled);
     }
 
-    fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        self.ime_areas.lock().unwrap().push((x, y, width, height));
+    fn set_ime_cursor_area(&self, area: BoundingRect) {
+        self.ime_areas.lock().unwrap().push(area);
     }
 }
 
 fn make_doc(html: &str, shell: Arc<RecordingShell>) -> HtmlDocument {
+    make_scaled_doc(html, shell, 1.0)
+}
+
+fn make_scaled_doc(html: &str, shell: Arc<RecordingShell>, scale: f32) -> HtmlDocument {
+    let size = (400.0 * scale, 300.0 * scale);
     let mut doc = HtmlDocument::from_html(
         html,
         DocumentConfig {
-            viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
+            viewport: Some(Viewport::new(
+                size.0 as u32,
+                size.1 as u32,
+                scale,
+                ColorScheme::Light,
+            )),
             shell_provider: Some(shell as _),
             html_parser_provider: Some(Arc::new(HtmlProvider) as _),
             ..Default::default()
@@ -73,11 +92,14 @@ fn contenteditable_focusability_and_ime_lifecycle() {
     assert!(doc.set_focus_to(b));
     assert_eq!(*shell.ime_enabled.lock().unwrap(), vec![true]);
 
-    doc.set_ime_cursor_area(12.0, 34.0, 2.0, 18.0);
-    assert_eq!(
-        *shell.ime_areas.lock().unwrap().last().unwrap(),
-        (12.0, 34.0, 2.0, 18.0)
-    );
+    let area = BoundingRect {
+        x: 12.0,
+        y: 34.0,
+        width: 2.0,
+        height: 18.0,
+    };
+    doc.set_ime_cursor_area(area);
+    assert_eq!(shell.ime_areas.lock().unwrap().last(), Some(&area));
 
     // Turning off contenteditable while focused disables IME and focusability.
     doc.mutate()
@@ -178,4 +200,94 @@ fn inline_cursor_rect_tracks_offsets_in_viewport_coords() {
         start.x
     );
     assert!((mid.y - start.y).abs() < 0.01);
+}
+
+struct CompositionLog<'a>(&'a mut Vec<String>);
+
+impl EventHandler for CompositionLog<'_> {
+    fn handle_event(
+        &mut self,
+        _chain: &[NodeId],
+        event: &mut DomEvent,
+        _doc: &mut dyn Document,
+        _event_state: &mut EventState,
+    ) {
+        match &event.data {
+            DomEventData::CompositionStart(_) => self.0.push("start".into()),
+            DomEventData::CompositionUpdate(e) => self.0.push(format!("update:{}", e.data)),
+            DomEventData::CompositionEnd(e) => self.0.push(format!("end:{}", e.data)),
+            DomEventData::BeforeInput(_) => self.0.push("beforeinput".into()),
+            _ => {}
+        }
+    }
+}
+
+fn focused_editor() -> HtmlDocument {
+    let mut doc = make_doc(
+        r#"<div id="editor" contenteditable>a</div>"#,
+        Arc::new(RecordingShell::default()),
+    );
+    let editor = node_id(&doc, "#editor");
+    doc.set_focus_to(editor);
+    doc
+}
+
+fn send_ime(doc: &mut HtmlDocument, events: &mut Vec<String>, event: BlitzImeEvent) {
+    EventDriver::new(doc, CompositionLog(events))
+        .handle_ui_event(UiEvent::untimed(UiEventData::Ime(event)));
+}
+
+#[test]
+fn cancelled_composition_ends_without_input() {
+    let mut doc = focused_editor();
+    let mut events = Vec::new();
+    send_ime(
+        &mut doc,
+        &mut events,
+        BlitzImeEvent::Preedit("x".into(), None),
+    );
+    send_ime(
+        &mut doc,
+        &mut events,
+        BlitzImeEvent::Preedit("".into(), None),
+    );
+    send_ime(&mut doc, &mut events, BlitzImeEvent::Disabled);
+    assert_eq!(events, ["start", "update:x", "end:"]);
+}
+
+#[test]
+fn blur_during_composition_ends_it_with_the_composed_text() {
+    let mut doc = focused_editor();
+    let mut events = Vec::new();
+    send_ime(
+        &mut doc,
+        &mut events,
+        BlitzImeEvent::Preedit("x".into(), None),
+    );
+    doc.clear_focus();
+    EventDriver::new(&mut doc, CompositionLog(&mut events)).flush_pending_events();
+    assert_eq!(events, ["start", "update:x", "end:x"]);
+}
+
+#[test]
+fn inline_cursor_rect_accounts_for_page_scroll_and_scale() {
+    for scale in [1.0, 2.0] {
+        let mut doc = make_scaled_doc(
+            r#"<body style="margin:0"><div style="height:200px"></div>
+            <p id="p" style="margin:0; font-size:16px; line-height:20px;">Hello</p>
+            <div style="height:1000px"></div>"#,
+            Arc::new(RecordingShell::default()),
+            scale,
+        );
+        doc.set_viewport_scroll(Point { x: 0.0, y: 150.0 });
+        let rect = doc
+            .inline_cursor_rect(node_id(&doc, "#p"), 0, blitz_dom::Affinity::Downstream, 2.0)
+            .unwrap();
+        assert!((rect.y - 50.0).abs() < 2.0, "{rect:?} at scale {scale}");
+        assert!((rect.width - 2.0).abs() < 0.01, "{rect:?} at scale {scale}");
+        assert!(
+            (10.0..=22.0).contains(&rect.height),
+            "{rect:?} at scale {scale}"
+        );
+    }
 }

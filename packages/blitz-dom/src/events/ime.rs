@@ -13,7 +13,8 @@ use crate::{BaseDocument, node::GeneratedTextInputEvent};
 #[derive(PartialEq, Eq)]
 enum CompositionState {
     Composing,
-    // An empty preedit may precede a commit or cancel the current composition.
+    // The composition is being committed, or had an empty preedit, which may precede a commit
+    // or cancel it.
     PendingEnd,
 }
 
@@ -43,6 +44,44 @@ impl BaseDocument {
         if self.reset_ime_composition(target) {
             self.queue_composition_end(target, SmolStr::default(), timestamp);
         }
+    }
+
+    /// End `target`'s composition as it loses focus, keeping the composed text as browsers do.
+    ///
+    /// `beforeinput` isn't fired as the text has to be inserted before focus moves, so the
+    /// insertion can't wait for (or be cancelled by) an event handler. The editor of a
+    /// `contenteditable` element has to insert the text from `compositionend` in this case.
+    pub(crate) fn commit_ime_composition(&mut self, target: NodeId, timestamp: Timestamp) {
+        let Some(ime) = self.ime_composition.take_if(|ime| ime.target == target) else {
+            return;
+        };
+        if ime.state == CompositionState::PendingEnd {
+            self.with_text_input(target, |mut driver| driver.clear_compose());
+            self.queue_composition_end(target, SmolStr::default(), timestamp);
+            return;
+        }
+        let data = ime.last_data;
+        if let Some(input) = self
+            .nodes
+            .get_mut(target)
+            .and_then(|node| node.element_data_mut())
+            .and_then(|element| element.text_input_data_mut())
+        {
+            let event = input.before_input_event(
+                BlitzInputType::InsertCompositionText,
+                Some(data.clone()),
+                true,
+            );
+            let generated = input.apply_before_input_event(
+                &mut self.font_ctx.lock().unwrap(),
+                &mut self.layout_ctx,
+                &event,
+            );
+            if let Some(generated) = generated {
+                self.apply_generated_text_input_event(target, generated, timestamp);
+            }
+        }
+        self.queue_composition_end(target, data, timestamp);
     }
 
     pub(super) fn finish_pending_composition(&mut self, target: NodeId, timestamp: Timestamp) {
@@ -82,125 +121,30 @@ impl BaseDocument {
         let Some(target) = self.focus_node_id else {
             return;
         };
-        let has_text_input = self
-            .nodes
-            .get(target)
-            .and_then(|node| node.element_data())
-            .and_then(|element| element.text_input_data())
-            .is_some();
-        if has_text_input {
-            for event in self.apply_ime_event(target, event) {
-                self.apply_generated_text_input_event(target, event, timestamp);
-            }
-        } else if self
-            .nodes
-            .get(target)
-            .is_some_and(crate::Node::is_contenteditable)
-        {
-            for dom_event in self.apply_contenteditable_ime_event(target, event) {
-                self.queue_ua_event(target, dom_event, timestamp);
-            }
+        for event in self.apply_ime_event(target, event) {
+            self.apply_generated_text_input_event(target, event, timestamp);
         }
     }
 
-    fn apply_contenteditable_ime_event(
-        &mut self,
-        target: NodeId,
-        event: BlitzImeEvent,
-    ) -> SmallVec<[DomEventData; 4]> {
-        let mut events = SmallVec::new();
-        let composition = self
-            .ime_composition
-            .as_mut()
-            .filter(|ime| ime.target == target);
-        match event {
-            BlitzImeEvent::Enabled | BlitzImeEvent::DeleteSurrounding { .. } => {}
-            BlitzImeEvent::Disabled => {
-                if composition.is_some() {
-                    self.ime_composition = None;
-                    events.push(DomEventData::CompositionEnd(BlitzCompositionEvent {
-                        data: SmolStr::default(),
-                    }));
-                }
-            }
-            BlitzImeEvent::Commit(text) => {
-                let data = SmolStr::from(text);
-                let is_composing = composition.is_some();
-                let input_type = if let Some(ime) = composition {
-                    if ime.last_data != data {
-                        ime.last_data = data.clone();
-                        events.push(DomEventData::CompositionUpdate(BlitzCompositionEvent {
-                            data: data.clone(),
-                        }));
-                    }
-                    BlitzInputType::InsertCompositionText
-                } else {
-                    BlitzInputType::InsertText
-                };
-                events.push(DomEventData::BeforeInput(BlitzBeforeInputEvent {
-                    input_type,
-                    data: Some(data),
-                    is_composing,
-                }));
-            }
-            BlitzImeEvent::Preedit(text, _cursor) => {
-                if text.is_empty() {
-                    if let Some(ime) = composition {
-                        ime.state = CompositionState::PendingEnd;
-                    }
-                } else {
-                    let data = SmolStr::from(text);
-                    match composition {
-                        Some(ime) if ime.state == CompositionState::Composing => {
-                            if ime.last_data != data {
-                                ime.last_data = data.clone();
-                                events.push(DomEventData::CompositionUpdate(
-                                    BlitzCompositionEvent { data },
-                                ));
-                            }
-                        }
-                        previous => {
-                            if previous.is_some() {
-                                events.push(DomEventData::CompositionEnd(BlitzCompositionEvent {
-                                    data: SmolStr::default(),
-                                }));
-                            }
-                            self.ime_composition = Some(ImeComposition {
-                                target,
-                                state: CompositionState::Composing,
-                                last_data: data.clone(),
-                            });
-                            events.push(DomEventData::CompositionStart(BlitzCompositionEvent {
-                                data: SmolStr::default(),
-                            }));
-                            events.push(DomEventData::CompositionUpdate(BlitzCompositionEvent {
-                                data,
-                            }));
-                        }
-                    }
-                }
-            }
-        }
-        #[cfg(feature = "tracing")]
-        tracing::debug!(node_id = ?target, "Sent contenteditable ime event");
-        events
-    }
-
+    /// Update the composition state (and `target`'s editor, if it is a text input) for an IME
+    /// event. A `contenteditable` element only gets the events: its editor applies the text.
     fn apply_ime_event(
         &mut self,
         target: NodeId,
         event: BlitzImeEvent,
     ) -> SmallVec<[GeneratedTextInputEvent; 4]> {
         let mut events = SmallVec::new();
-        let Some(input) = self
+        let Some(node) = self
             .nodes
             .get_mut(target)
-            .and_then(|node| node.element_data_mut())
-            .and_then(|element| element.text_input_data_mut())
+            .filter(|node| node.supports_ime())
         else {
             return events;
         };
-        let previous = input.selection_endpoints();
+        let mut input = node
+            .element_data_mut()
+            .and_then(|element| element.text_input_data_mut());
+        let previous = input.as_ref().map(|input| input.selection_endpoints());
         let composition = self
             .ime_composition
             .as_mut()
@@ -208,10 +152,12 @@ impl BaseDocument {
         match event {
             BlitzImeEvent::Enabled | BlitzImeEvent::DeleteSurrounding { .. } => {}
             BlitzImeEvent::Disabled => {
-                input
-                    .editor
-                    .driver(&mut self.font_ctx.lock().unwrap(), &mut self.layout_ctx)
-                    .clear_compose();
+                if let Some(input) = &mut input {
+                    input
+                        .editor
+                        .driver(&mut self.font_ctx.lock().unwrap(), &mut self.layout_ctx)
+                        .clear_compose();
+                }
                 if composition.is_some() {
                     self.ime_composition = None;
                     events.push(GeneratedTextInputEvent::CompositionEnd(SmolStr::default()));
@@ -222,6 +168,8 @@ impl BaseDocument {
                 let data = SmolStr::from(text);
                 let is_composing = composition.is_some();
                 let input_type = if let Some(ime) = composition {
+                    // The text is inserted by `beforeinput`, so blurring must not insert it too.
+                    ime.state = CompositionState::PendingEnd;
                     if ime.last_data != data {
                         ime.last_data = data.clone();
                         events.push(GeneratedTextInputEvent::CompositionUpdate(data.clone()));
@@ -230,20 +178,31 @@ impl BaseDocument {
                 } else {
                     BlitzInputType::InsertText
                 };
-                events.push(GeneratedTextInputEvent::BeforeInput(
-                    input.before_input_event(input_type, Some(data), is_composing),
-                ));
+                let data = Some(data);
+                events.push(GeneratedTextInputEvent::BeforeInput(match &input {
+                    Some(input) => input.before_input_event(input_type, data, is_composing),
+                    None => BlitzBeforeInputEvent {
+                        input_type,
+                        data,
+                        is_composing,
+                    },
+                }));
             }
             BlitzImeEvent::Preedit(text, cursor) => {
-                let mut font_ctx = self.font_ctx.lock().unwrap();
-                let mut driver = input.editor.driver(&mut font_ctx, &mut self.layout_ctx);
+                if let Some(input) = &mut input {
+                    let mut font_ctx = self.font_ctx.lock().unwrap();
+                    let mut driver = input.editor.driver(&mut font_ctx, &mut self.layout_ctx);
+                    if text.is_empty() {
+                        driver.clear_compose();
+                    } else {
+                        driver.set_compose(&text, cursor);
+                    }
+                }
                 if text.is_empty() {
-                    driver.clear_compose();
                     if let Some(ime) = composition {
                         ime.state = CompositionState::PendingEnd;
                     }
                 } else {
-                    driver.set_compose(&text, cursor);
                     let data = SmolStr::from(text);
                     match composition {
                         Some(ime) if ime.state == CompositionState::Composing => {
@@ -273,7 +232,7 @@ impl BaseDocument {
         }
         #[cfg(feature = "tracing")]
         tracing::debug!(node_id = ?target, "Sent ime event");
-        if input.selection_endpoints() != previous {
+        if input.map(|input| input.selection_endpoints()) != previous {
             events.push(GeneratedTextInputEvent::SelectionChange);
         }
         events

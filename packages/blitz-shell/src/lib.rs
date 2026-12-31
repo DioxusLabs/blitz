@@ -27,6 +27,7 @@ pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
 pub use crate::input::ViewInputState;
 pub use crate::window::{View, WindowConfig};
 
+use blitz_traits::geometry::BoundingRect;
 #[cfg(all(
     feature = "file-dialog",
     any(
@@ -40,7 +41,7 @@ pub use crate::window::{View, WindowConfig};
     )
 ))]
 use blitz_traits::shell::FileDialogFilter;
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{ImePurpose, ShellProvider};
 use dpi::{LogicalPosition, LogicalSize};
 use std::sync::Arc;
 #[cfg(feature = "winit")]
@@ -49,7 +50,10 @@ pub use winit::event_loop::EventLoop;
 use winit_core::cursor::{Cursor, CursorIcon};
 pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};
 pub use winit_core::window::Window;
-use winit_core::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
+use winit_core::window::{
+    ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose as WinitImePurpose, ImeRequest,
+    ImeRequestData,
+};
 
 #[derive(Default)]
 pub struct Config {
@@ -128,6 +132,27 @@ impl BlitzShellProvider {
     }
 }
 
+fn ime_cursor_area_request(area: BoundingRect) -> ImeRequestData {
+    let position = LogicalPosition::new(area.x, area.y);
+    let size = LogicalSize::new(area.width, area.height);
+    ImeRequestData::default().with_cursor_area(position.into(), size.into())
+}
+
+fn winit_ime_hint_and_purpose(purpose: ImePurpose) -> (ImeHint, WinitImePurpose) {
+    match purpose {
+        ImePurpose::MultilineText => (ImeHint::MULTILINE, WinitImePurpose::Normal),
+        ImePurpose::Password => (
+            ImeHint::HIDDEN_TEXT | ImeHint::SENSITIVE_DATA,
+            WinitImePurpose::Password,
+        ),
+        ImePurpose::Number => (ImeHint::NONE, WinitImePurpose::Number),
+        ImePurpose::Phone => (ImeHint::NONE, WinitImePurpose::Phone),
+        ImePurpose::Url => (ImeHint::NONE, WinitImePurpose::Url),
+        ImePurpose::Email => (ImeHint::NONE, WinitImePurpose::Email),
+        _ => (ImeHint::NONE, WinitImePurpose::Normal),
+    }
+}
+
 impl ShellProvider for BlitzShellProvider {
     fn request_redraw(&self) {
         self.proxy.send_event(BlitzShellEvent::RequestRedraw {
@@ -149,22 +174,34 @@ impl ShellProvider for BlitzShellProvider {
     fn set_window_title(&self, title: String) {
         self.window.set_title(&title);
     }
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    fn set_ime_enabled(
+        &self,
+        is_enabled: bool,
+        purpose: ImePurpose,
+        cursor_area: Option<BoundingRect>,
+    ) {
         if is_enabled {
+            let (hint, purpose) = winit_ime_hint_and_purpose(purpose);
+            // Winit requires an initial area when enabling with the `cursor_area` capability.
+            let request_data = ime_cursor_area_request(cursor_area.unwrap_or_default())
+                .with_hint_and_purpose(hint, purpose);
             let _ = self.window.request_ime_update(ImeRequest::Enable(
-                ImeEnableRequest::new(ImeCapabilities::new(), ImeRequestData::default()).unwrap(),
+                ImeEnableRequest::new(
+                    ImeCapabilities::new()
+                        .with_cursor_area()
+                        .with_hint_and_purpose(),
+                    request_data,
+                )
+                .unwrap(),
             ));
         } else {
             let _ = self.window.request_ime_update(ImeRequest::Disable);
         }
     }
-    fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        let _ = self.window.request_ime_update(ImeRequest::Update(
-            ImeRequestData::default().with_cursor_area(
-                LogicalPosition::new(x, y).into(),
-                LogicalSize::new(width, height).into(),
-            ),
-        ));
+    fn set_ime_cursor_area(&self, area: BoundingRect) {
+        let _ = self
+            .window
+            .request_ime_update(ImeRequest::Update(ime_cursor_area_request(area)));
     }
 
     fn request_window_close(&self) {

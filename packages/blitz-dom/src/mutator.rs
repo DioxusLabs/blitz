@@ -366,6 +366,11 @@ impl DocumentMutator<'_> {
             );
         }
 
+        if name.local == local_name!("contenteditable") {
+            self.contenteditable_changed(node_id);
+            return;
+        }
+
         // Focusability is cached on the element and comes from these
         // attributes, so it has to follow a change to one of them: a widget
         // that hands the focus around its own children - a menu, a grid -
@@ -373,20 +378,8 @@ impl DocumentMutator<'_> {
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
-            || name.local == local_name!("contenteditable")
         {
             element.flush_is_focussable();
-            if name.local == local_name!("contenteditable") {
-                if self.doc.focus_node_id == Some(node_id) {
-                    let supports_ime = self.doc.nodes[node_id].supports_ime();
-                    if !supports_ime {
-                        let now = self.doc.frame_time();
-                        self.doc.cancel_ime_composition(node_id, now);
-                    }
-                    self.doc.shell_provider.set_ime_enabled(supports_ime);
-                }
-                return;
-            }
         }
 
         if name.local == local_name!("href") {
@@ -549,25 +542,18 @@ impl DocumentMutator<'_> {
             element.classes.clear();
         }
 
+        if name.local == local_name!("contenteditable") {
+            self.contenteditable_changed(node_id);
+            return;
+        }
+
         // As in `set_attribute`: taking one of these away can make the element
         // unfocusable again.
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
-            || name.local == local_name!("contenteditable")
         {
             element.flush_is_focussable();
-            if name.local == local_name!("contenteditable") {
-                if self.doc.focus_node_id == Some(node_id) {
-                    let supports_ime = self.doc.nodes[node_id].supports_ime();
-                    if !supports_ime {
-                        let now = self.doc.frame_time();
-                        self.doc.cancel_ime_composition(node_id, now);
-                    }
-                    self.doc.shell_provider.set_ime_enabled(supports_ime);
-                }
-                return;
-            }
         }
 
         if name.local == local_name!("href") {
@@ -761,6 +747,29 @@ impl DocumentMutator<'_> {
             }
         }
         self.maybe_record_node(node_id);
+    }
+
+    /// Update an element's focusability, and the IME if it is focussed, for a change to its
+    /// `contenteditable` attribute.
+    fn contenteditable_changed(&mut self, node_id: NodeId) {
+        let node = &mut self.doc.nodes[node_id];
+        if let Some(element) = node.element_data_mut() {
+            element.flush_is_focussable();
+        }
+        if self.doc.focus_node_id != Some(node_id) {
+            return;
+        }
+
+        let node = &self.doc.nodes[node_id];
+        let supports_ime = node.supports_ime();
+        let (purpose, area) = (node.ime_purpose(), node.ime_cursor_area());
+        if !supports_ime {
+            let now = self.doc.frame_time();
+            self.doc.cancel_ime_composition(node_id, now);
+        }
+        self.doc
+            .shell_provider
+            .set_ime_enabled(supports_ime, purpose, area);
     }
 
     /// Restyle an in-document element whose attribute is about to change. Only the element
