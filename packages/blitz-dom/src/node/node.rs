@@ -822,15 +822,9 @@ impl Node {
         self.mark_ancestors_dirty();
 
         // If focussing a text input, enable IME and set IME area
-        if self
-            .element_data()
-            .and_then(|elem| elem.text_input_data())
-            .is_some()
-        {
+        if let Some((x, y, width, height)) = self.ime_cursor_area() {
             shell_provider.set_ime_enabled(true);
-            if let Some((x, y, width, height)) = self.ime_cursor_area() {
-                shell_provider.set_ime_cursor_area(x, y, width, height);
-            }
+            shell_provider.set_ime_cursor_area(x, y, width, height);
         }
     }
 
