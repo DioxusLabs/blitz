@@ -121,7 +121,7 @@ fn contenteditable_focusability_and_ime_lifecycle() {
 }
 
 #[test]
-fn clicking_child_inside_contenteditable_focuses_host_and_routes_ime() {
+fn clicking_child_inside_contenteditable_focuses_root_and_routes_ime() {
     let mut harness = Harness::from_html(
         r#"<html><body style="margin:0">
             <div id="editor" contenteditable="true" style="width:200px; height:80px;">
@@ -293,7 +293,7 @@ fn inline_cursor_rect_accounts_for_page_scroll_and_scale() {
 }
 
 #[test]
-fn contenteditable_is_inherited_and_clicks_focus_the_outermost_host() {
+fn contenteditable_is_inherited_and_clicks_focus_the_editable_root() {
     let mut harness = Harness::from_html(
         r##"<html><body style="margin:0">
             <div id="editor" contenteditable>
@@ -301,7 +301,7 @@ fn contenteditable_is_inherited_and_clicks_focus_the_outermost_host() {
                 <div id="nested" contenteditable="true">nested</div>
                 <div contenteditable="false">
                     <a id="island-link" href="#">link</a>
-                    <div id="island-host" contenteditable>host</div>
+                    <div id="island-root" contenteditable>root</div>
                 </div>
             </div>
         </body></html>"##,
@@ -310,7 +310,7 @@ fn contenteditable_is_inherited_and_clicks_focus_the_outermost_host() {
         ("#link", true, "#editor"),
         ("#nested", true, "#editor"),
         ("#island-link", false, "#island-link"),
-        ("#island-host", true, "#island-host"),
+        ("#island-root", true, "#island-root"),
     ];
     for (selector, editable, focused) in cases {
         let node = harness.node(selector);

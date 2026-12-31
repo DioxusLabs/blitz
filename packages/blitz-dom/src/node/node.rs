@@ -830,7 +830,7 @@ impl Node {
     }
 
     /// Whether this node is the outermost element of a `contenteditable` region.
-    pub fn is_editing_host(&self) -> bool {
+    pub fn is_editable_root(&self) -> bool {
         self.is_contenteditable() && !self.parent_is_contenteditable()
     }
 
@@ -854,9 +854,9 @@ impl Node {
 
     pub(crate) fn flush_is_focussable(&mut self) {
         let is_contenteditable = self.is_contenteditable();
-        let is_editing_host = self.is_editing_host();
+        let is_editable_root = self.is_editable_root();
         if let Some(element) = self.element_data_mut() {
-            element.flush_is_focussable(is_contenteditable, is_editing_host);
+            element.flush_is_focussable(is_contenteditable, is_editable_root);
         }
     }
 

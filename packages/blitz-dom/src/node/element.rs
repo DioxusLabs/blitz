@@ -739,10 +739,10 @@ impl ElementData {
         }
     }
 
-    /// `is_contenteditable` and `is_editing_host` are the values of the node's methods of the
+    /// `is_contenteditable` and `is_editable_root` are the values of the node's methods of the
     /// same names. Use [`Node::flush_is_focussable`](super::Node::flush_is_focussable) for an
     /// element that is in the tree.
-    pub(crate) fn flush_is_focussable(&mut self, is_contenteditable: bool, is_editing_host: bool) {
+    pub(crate) fn flush_is_focussable(&mut self, is_contenteditable: bool, is_editable_root: bool) {
         let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
         let contains_sub_document: bool = self.sub_doc_data().is_some();
@@ -757,10 +757,10 @@ impl ElementData {
                         //   - <a> or <area> with href attribute
                         //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
                         //   - <summary> element that provides summary for a <details> element.
-                        //   - contenteditable editing hosts.
-                        // A link inside an editing host is not focusable: clicking it focuses the host.
+                        //   - editable roots (the outermost element of a contenteditable region).
+                        // A link inside an editable root is not focusable: clicking it focuses the root.
 
-                        if is_editing_host {
+                        if is_editable_root {
                             true
                         } else if [local_name!("a"), local_name!("area")].contains(&self.name.local)
                         {
