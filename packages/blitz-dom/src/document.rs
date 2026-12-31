@@ -29,6 +29,7 @@ use blitz_traits::events::{
     BlitzWindowResizeEvent, DomEvent, DomEventData, HitResult, MouseEventButtons, PointerCoords,
     UiEvent,
 };
+use blitz_traits::geometry::BoundingRect;
 use blitz_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use blitz_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request, http};
 use blitz_traits::node_id::NodeId;
@@ -347,7 +348,7 @@ pub struct BaseDocument {
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
     /// The IME cursor area most recently reported to the shell for the focussed text input
-    pub(crate) last_ime_cursor_area: Option<(f32, f32, f32, f32)>,
+    pub(crate) last_ime_cursor_area: Option<BoundingRect>,
     /// The last committed value of the currently focused text input (if any), used to
     /// decide whether to dispatch a `change` event on Enter or blur.
     pub(crate) focused_input_committed_value: Option<String>,
@@ -2373,17 +2374,16 @@ impl BaseDocument {
         true
     }
 
-    /// Report the focussed text input's content box to the shell as the IME cursor area,
+    /// Report the focussed text input's caret rectangle to the shell as the IME cursor area,
     /// if it has changed since it was last reported. Must be called after layout.
     pub(crate) fn sync_ime_cursor_area(&mut self) {
         let Some(node) = self.focus_node_id.and_then(|id| self.get_node(id)) else {
             return;
         };
         let area = node.ime_cursor_area();
-        if let Some((x, y, width, height)) = area.filter(|a| Some(*a) != self.last_ime_cursor_area)
-        {
-            self.shell_provider.set_ime_cursor_area(x, y, width, height);
-            self.last_ime_cursor_area = area;
+        if let Some(area) = area.filter(|a| Some(*a) != self.last_ime_cursor_area) {
+            self.shell_provider.set_ime_cursor_area(area);
+            self.last_ime_cursor_area = Some(area);
         }
     }
 
@@ -3700,28 +3700,6 @@ impl BaseDocument {
         }
 
         ranges
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BoundingRect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl BoundingRect {
-    /// The smallest rect containing both `self` and `other`.
-    pub fn union(self, other: BoundingRect) -> BoundingRect {
-        let x = self.x.min(other.x);
-        let y = self.y.min(other.y);
-        BoundingRect {
-            x,
-            y,
-            width: (self.x + self.width).max(other.x + other.width) - x,
-            height: (self.y + self.height).max(other.y + other.height) - y,
-        }
     }
 }
 

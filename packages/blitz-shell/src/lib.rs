@@ -27,6 +27,7 @@ pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
 pub use crate::input::ViewInputState;
 pub use crate::window::{View, WindowConfig};
 
+use blitz_traits::geometry::BoundingRect;
 #[cfg(all(
     feature = "file-dialog",
     any(
@@ -128,6 +129,12 @@ impl BlitzShellProvider {
     }
 }
 
+fn ime_cursor_area_request(area: BoundingRect) -> ImeRequestData {
+    let position = LogicalPosition::new(area.x, area.y);
+    let size = LogicalSize::new(area.width, area.height);
+    ImeRequestData::default().with_cursor_area(position.into(), size.into())
+}
+
 impl ShellProvider for BlitzShellProvider {
     fn request_redraw(&self) {
         self.proxy.send_event(BlitzShellEvent::RequestRedraw {
@@ -149,22 +156,22 @@ impl ShellProvider for BlitzShellProvider {
     fn set_window_title(&self, title: String) {
         self.window.set_title(&title);
     }
-    fn set_ime_enabled(&self, is_enabled: bool) {
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<BoundingRect>) {
         if is_enabled {
+            // Winit requires an initial area when enabling with the `cursor_area` capability.
+            let request_data = ime_cursor_area_request(cursor_area.unwrap_or_default());
             let _ = self.window.request_ime_update(ImeRequest::Enable(
-                ImeEnableRequest::new(ImeCapabilities::new(), ImeRequestData::default()).unwrap(),
+                ImeEnableRequest::new(ImeCapabilities::new().with_cursor_area(), request_data)
+                    .unwrap(),
             ));
         } else {
             let _ = self.window.request_ime_update(ImeRequest::Disable);
         }
     }
-    fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        let _ = self.window.request_ime_update(ImeRequest::Update(
-            ImeRequestData::default().with_cursor_area(
-                LogicalPosition::new(x, y).into(),
-                LogicalSize::new(width, height).into(),
-            ),
-        ));
+    fn set_ime_cursor_area(&self, area: BoundingRect) {
+        let _ = self
+            .window
+            .request_ime_update(ImeRequest::Update(ime_cursor_area_request(area)));
     }
 
     fn request_window_close(&self) {
