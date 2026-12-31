@@ -987,7 +987,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridItemStyle for TaffyStyloStyle
     }
 
     #[inline]
-    fn is_column_subgrid(&self) -> bool {
+    fn columns_are_subgridded(&self) -> bool {
         self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
             && matches!(
                 self.template_columns_source(),
@@ -996,7 +996,7 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridItemStyle for TaffyStyloStyle
     }
 
     #[inline]
-    fn is_row_subgrid(&self) -> bool {
+    fn rows_are_subgridded(&self) -> bool {
         self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
             && matches!(
                 self.template_rows_source(),
