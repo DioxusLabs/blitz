@@ -2227,7 +2227,7 @@ impl BaseDocument {
                     node.remove_focus_within()
                 });
             }
-            self.cancel_ime_composition(id, timestamp);
+            self.commit_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
             self.focus_node_id = None;
             self.focused_input_committed_value = None;
@@ -2341,7 +2341,7 @@ impl BaseDocument {
         }
 
         if let Some(id) = old_focus_node_id {
-            self.cancel_ime_composition(id, timestamp);
+            self.commit_ime_composition(id, timestamp);
             self.commit_focused_input_change(id, timestamp);
         }
 

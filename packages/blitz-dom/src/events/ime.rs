@@ -13,7 +13,8 @@ use crate::{BaseDocument, node::GeneratedTextInputEvent};
 #[derive(PartialEq, Eq)]
 enum CompositionState {
     Composing,
-    // An empty preedit may precede a commit or cancel the current composition.
+    // The composition is being committed, or had an empty preedit, which may precede a commit
+    // or cancel it.
     PendingEnd,
 }
 
@@ -43,6 +44,43 @@ impl BaseDocument {
         if self.reset_ime_composition(target) {
             self.queue_composition_end(target, SmolStr::default(), timestamp);
         }
+    }
+
+    /// End `target`'s composition as it loses focus, keeping the composed text as browsers do.
+    ///
+    /// `beforeinput` isn't fired as the text has to be inserted before focus moves, so the
+    /// insertion can't wait for (or be cancelled by) an event handler.
+    pub(crate) fn commit_ime_composition(&mut self, target: NodeId, timestamp: Timestamp) {
+        let Some(ime) = self.ime_composition.take_if(|ime| ime.target == target) else {
+            return;
+        };
+        if ime.state == CompositionState::PendingEnd {
+            self.with_text_input(target, |mut driver| driver.clear_compose());
+            self.queue_composition_end(target, SmolStr::default(), timestamp);
+            return;
+        }
+        let data = ime.last_data;
+        if let Some(input) = self
+            .nodes
+            .get_mut(target)
+            .and_then(|node| node.element_data_mut())
+            .and_then(|element| element.text_input_data_mut())
+        {
+            let event = input.before_input_event(
+                BlitzInputType::InsertCompositionText,
+                Some(data.clone()),
+                true,
+            );
+            let generated = input.apply_before_input_event(
+                &mut self.font_ctx.lock().unwrap(),
+                &mut self.layout_ctx,
+                &event,
+            );
+            if let Some(generated) = generated {
+                self.apply_generated_text_input_event(target, generated, timestamp);
+            }
+        }
+        self.queue_composition_end(target, data, timestamp);
     }
 
     pub(super) fn finish_pending_composition(&mut self, target: NodeId, timestamp: Timestamp) {
@@ -123,6 +161,8 @@ impl BaseDocument {
                 let data = SmolStr::from(text);
                 let is_composing = composition.is_some();
                 let input_type = if let Some(ime) = composition {
+                    // The text is inserted by `beforeinput`, so blurring must not insert it too.
+                    ime.state = CompositionState::PendingEnd;
                     if ime.last_data != data {
                         ime.last_data = data.clone();
                         events.push(GeneratedTextInputEvent::CompositionUpdate(data.clone()));

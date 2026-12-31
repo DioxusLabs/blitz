@@ -72,6 +72,7 @@ impl EventHandler for FocusEventLog<'_> {
     ) {
         match &event.data {
             DomEventData::CompositionEnd(data) => self.0.push(format!("end:{}", data.data)),
+            DomEventData::Input(data) => self.0.push(format!("input:{}", data.value)),
             DomEventData::Change(data) => self.0.push(format!("change:{}", data.value)),
             DomEventData::Blur(_) | DomEventData::FocusOut(_) => {
                 self.0.push(event.name().to_owned());
@@ -275,7 +276,7 @@ fn enabled_and_delete_surrounding_do_not_end_composition() {
 }
 
 #[test]
-fn blur_clears_preedit_before_change_and_focus_events() {
+fn blur_commits_preedit_before_change_and_focus_events() {
     for switch_focus in [false, true] {
         for committed in ["", "x"] {
             let mut harness = input_harness();
@@ -295,17 +296,70 @@ fn blur_clears_preedit_before_change_and_focus_events() {
                     doc.clear_focus();
                 }
                 doc.with_text_input(target, |driver| {
-                    assert_eq!(driver.editor().raw_text(), committed);
+                    assert!(!driver.editor().is_composing());
+                    assert_eq!(driver.editor().raw_text(), format!("{committed}한"));
                 });
                 EventDriver::new(&mut *doc, FocusEventLog(&mut events)).flush_pending_events();
             }
-            if committed.is_empty() {
-                assert_eq!(events, ["end:", "blur", "focusout"]);
-            } else {
-                assert_eq!(events, ["end:", "change:x", "blur", "focusout"]);
-            }
+            let input = format!("input:{committed}한");
+            let change = format!("change:{committed}한");
+            assert_eq!(events, [&input, "end:한", &change, "blur", "focusout"]);
         }
     }
+}
+
+#[test]
+fn blur_commits_preedit_to_the_value_of_a_password_input() {
+    let mut harness = Harness::from_html(r#"<input id="text" type="password">"#);
+    harness.click("#text");
+    harness.type_text("a");
+    harness.ime(preedit("한"));
+    harness.base_mut().clear_focus();
+    let target = harness.node("#text");
+    harness.base_mut().with_text_input(target, |driver| {
+        assert_eq!(driver.editor().raw_text(), "a한");
+    });
+}
+
+struct ClearFocusOnBeforeInput;
+
+impl EventHandler for ClearFocusOnBeforeInput {
+    fn handle_event(
+        &mut self,
+        _chain: &[NodeId],
+        event: &mut DomEvent,
+        doc: &mut dyn Document,
+        _event_state: &mut EventState,
+    ) {
+        if matches!(event.data, DomEventData::BeforeInput(_)) {
+            doc.inner_mut().clear_focus();
+        }
+    }
+}
+
+#[test]
+fn blur_during_commit_inserts_the_text_once() {
+    let mut harness = input_harness();
+    harness.ime(preedit("한"));
+    EventDriver::new(&mut *harness.base_mut(), ClearFocusOnBeforeInput)
+        .handle_ui_event(UiEvent::untimed(UiEventData::Ime(commit("한"))));
+    assert_ne!(harness.focused(), Some(harness.node("#text")));
+    assert_value(&harness, "한");
+}
+
+#[test]
+fn blur_after_empty_preedit_inserts_nothing() {
+    let mut harness = input_harness();
+    harness.ime(preedit("한"));
+    harness.ime(preedit(""));
+    let mut events = Vec::new();
+    {
+        let mut doc = harness.base_mut();
+        doc.clear_focus();
+        EventDriver::new(&mut *doc, FocusEventLog(&mut events)).flush_pending_events();
+    }
+    assert_eq!(events, ["end:", "blur", "focusout"]);
+    assert_value(&harness, "");
 }
 
 #[test]
@@ -348,7 +402,7 @@ fn finishing_commit_does_not_end_composition_on_another_input() {
             EventDispatchSource::UserAgent,
             Default::default(),
         ));
-        assert!(events.is_empty());
+        assert_eq!(events, ["input:x"]);
     }
     assert_eq!(
         record(&mut harness, [commit("한")]),
