@@ -336,7 +336,7 @@ wgpu_context = { workspace = true }
 
 # TODO: replace with the next Taffy release (https://github.com/DioxusLabs/taffy/pull/1537)
 [patch.crates-io]
-taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "5563546f04181e0251fac4f407c8b5789c8422fc" }
+taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "b3beb5fdbd748af901d688bfc3f7e5cc62b6557a" }
 # taffy = { path = "../taffy" }
 
 # [patch."https://github.com/linebender/parley"]

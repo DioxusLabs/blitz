@@ -34,6 +34,8 @@ bitflags! {
         const IS_BUTTON = 1 << 3;
         /// Whether the node is a button-type input whose label always uses block layout
         const IS_BUTTON_INPUT = 1 << 4;
+        /// Whether the node is a grid container whose `subgrid` tracks (if it has any) take effect
+        const CAN_BE_SUBGRID = 1 << 5;
     }
 }
 
@@ -982,6 +984,16 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridItemStyle for TaffyStyloStyle
             self.style.get_position().justify_self.0,
             self.align_axis_is_inline(),
         )
+    }
+
+    #[inline]
+    fn is_subgridded(&self, axis: taffy::AbsoluteAxis) -> bool {
+        let template = match axis {
+            taffy::AbsoluteAxis::Horizontal => self.template_columns_source(),
+            taffy::AbsoluteAxis::Vertical => self.template_rows_source(),
+        };
+        matches!(template, stylo::GenericGridTemplateComponent::Subgrid(_))
+            && self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
     }
 }
 
