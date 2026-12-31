@@ -276,6 +276,15 @@ impl LayoutPassState<'_> {
         let orthogonal_percent_basis = self.orthogonal_percent_basis_of(dom_node_id(node_id));
         let node = &mut self.nodes[dom_node_id(node_id)];
 
+        // The grid algorithms record this again when they lay the node out. A node that is no
+        // longer a grid container must not keep the grid from an earlier layout, as it would
+        // still be used to position the node's absolutely positioned children.
+        if inputs.run_mode == RunMode::PerformLayout {
+            if let Some(element) = node.element_data_mut() {
+                element.detailed_layout_info = DetailedLayoutInfo::None;
+            }
+        }
+
         let font_styles = node.primary_styles().map(|style| {
             use style::values::computed::font::LineHeight;
 
