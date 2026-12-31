@@ -8,7 +8,7 @@ use blitz_traits::events::{
 };
 use blitz_traits::geometry::BoundingRect;
 use blitz_traits::node_id::NodeId;
-use blitz_traits::shell::ShellProvider;
+use blitz_traits::shell::{ImePurpose, ShellProvider};
 use keyboard_types::Modifiers;
 use kurbo::{Affine, Rect as KurboRect};
 use markup5ever::{LocalName, local_name};
@@ -824,7 +824,22 @@ impl Node {
 
         // If focussing a text input, enable IME
         if let Some(area) = self.ime_cursor_area() {
-            shell_provider.set_ime_enabled(true, Some(area));
+            shell_provider.set_ime_enabled(true, self.ime_purpose(), Some(area));
+        }
+    }
+
+    /// The kind of text this text input accepts, from its tag name and `type` attribute
+    pub(crate) fn ime_purpose(&self) -> ImePurpose {
+        if self.data.is_element_with_tag_name(&local_name!("textarea")) {
+            return ImePurpose::MultilineText;
+        }
+        match self.attr(local_name!("type")) {
+            Some("password") => ImePurpose::Password,
+            Some("number") => ImePurpose::Number,
+            Some("tel") => ImePurpose::Phone,
+            Some("url") => ImePurpose::Url,
+            Some("email") => ImePurpose::Email,
+            _ => ImePurpose::Text,
         }
     }
 
@@ -886,7 +901,7 @@ impl Node {
             .and_then(|elem| elem.text_input_data())
             .is_some()
         {
-            shell_provider.set_ime_enabled(false, None);
+            shell_provider.set_ime_enabled(false, ImePurpose::default(), None);
         }
     }
 
