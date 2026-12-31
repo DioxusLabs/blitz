@@ -11,6 +11,8 @@ type Area = (f32, f32, f32, f32);
 struct RecordingShell {
     enabled: Mutex<Vec<bool>>,
     areas: Mutex<Vec<Area>>,
+    /// The most recent area at the time the IME was last enabled.
+    area_when_enabled: Mutex<Option<Area>>,
 }
 impl RecordingShell {
     fn last_area(&self) -> Area {
@@ -20,6 +22,9 @@ impl RecordingShell {
 impl ShellProvider for RecordingShell {
     fn set_ime_enabled(&self, is_enabled: bool) {
         self.enabled.lock().unwrap().push(is_enabled);
+        if is_enabled {
+            *self.area_when_enabled.lock().unwrap() = self.areas.lock().unwrap().last().copied();
+        }
     }
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
         self.areas.lock().unwrap().push((x, y, width, height));
@@ -112,4 +117,23 @@ fn area_of_fixed_input_ignores_page_scroll() {
     doc.resolve_at_time_origin();
     assert_eq!(doc.viewport_scroll().y, 40.0);
     assert_eq!(shell.last_area(), before);
+}
+
+#[test]
+fn moving_focus_reports_the_new_area_before_enabling_the_ime() {
+    let (mut doc, shell) = focus_before_layout(&format!(
+        "<textarea id=t style='{TEXTAREA_STYLE}'></textarea>\
+         <textarea id=u style='{TEXTAREA_STYLE}'></textarea>"
+    ));
+    doc.resolve_at_time_origin();
+    let first = shell.last_area();
+
+    let second = doc.query_selector("#u").unwrap().unwrap();
+    doc.set_focus_to(second);
+    let area = shell.last_area();
+    assert!(area.1 > first.1);
+    assert_eq!(*shell.area_when_enabled.lock().unwrap(), Some(area));
+
+    doc.resolve_at_time_origin();
+    assert_eq!(shell.areas.lock().unwrap().len(), 2);
 }
