@@ -853,8 +853,8 @@ impl Node {
     }
 
     pub(crate) fn flush_is_focussable(&mut self) {
-        let (is_contenteditable, is_editing_host) =
-            (self.is_contenteditable(), self.is_editing_host());
+        let is_contenteditable = self.is_contenteditable();
+        let is_editing_host = self.is_editing_host();
         if let Some(element) = self.element_data_mut() {
             element.flush_is_focussable(is_contenteditable, is_editing_host);
         }
