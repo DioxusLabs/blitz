@@ -725,7 +725,7 @@ impl ElementData {
 
     /// The editability set by this element's own `contenteditable` attribute, or `None` if it
     /// is inherited (the attribute is missing or invalid).
-    pub(crate) fn contenteditable_attr(&self) -> Option<bool> {
+    pub(crate) fn own_editability(&self) -> Option<bool> {
         let value = self.attr(local_name!("contenteditable"))?;
         if value.is_empty()
             || value.eq_ignore_ascii_case("true")

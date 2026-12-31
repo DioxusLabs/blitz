@@ -836,7 +836,7 @@ impl Node {
 
     fn parent_is_contenteditable(&self) -> bool {
         self.parent
-            .is_some_and(|parent| self.with(parent).is_contenteditable())
+            .is_some_and(|parent| self.with(parent).flags.is_contenteditable())
     }
 
     /// Recompute whether this node is editable from its attribute and its parent.
@@ -844,7 +844,7 @@ impl Node {
     pub(crate) fn flush_is_contenteditable(&mut self) -> bool {
         let is_contenteditable = self
             .element_data()
-            .and_then(|element| element.contenteditable_attr())
+            .and_then(|element| element.own_editability())
             .unwrap_or_else(|| self.parent_is_contenteditable());
         let changed = is_contenteditable != self.is_contenteditable();
         self.flags
