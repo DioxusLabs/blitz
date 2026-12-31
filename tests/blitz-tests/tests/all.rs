@@ -54,6 +54,7 @@ mod html_parsing;
 mod iframe_link_target;
 mod image_events;
 mod image_request_accept;
+mod ime_cursor_area;
 mod ime_preedit_underline;
 mod incremental_oracle;
 mod inline_bfc_padding;
