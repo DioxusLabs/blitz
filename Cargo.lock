@@ -8121,7 +8121,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.17.0"
-source = "git+https://github.com/DioxusLabs/taffy?rev=b3beb5fdbd748af901d688bfc3f7e5cc62b6557a#b3beb5fdbd748af901d688bfc3f7e5cc62b6557a"
+source = "git+https://github.com/DioxusLabs/taffy?rev=d00dea2cbaeef0f0ba57bb7a66793631efe19209#d00dea2cbaeef0f0ba57bb7a66793631efe19209"
 dependencies = [
  "serde",
  "slotmap",
