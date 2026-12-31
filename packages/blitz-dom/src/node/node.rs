@@ -823,14 +823,8 @@ impl Node {
 
         // If focussing a text input, set the IME area and enable IME. The area is set first so
         // that the shell can enable the IME with it, rather than with the previous input's area.
-        if self
-            .element_data()
-            .and_then(|elem| elem.text_input_data())
-            .is_some()
-        {
-            if let Some((x, y, width, height)) = self.ime_cursor_area() {
-                shell_provider.set_ime_cursor_area(x, y, width, height);
-            }
+        if let Some((x, y, width, height)) = self.ime_cursor_area() {
+            shell_provider.set_ime_cursor_area(x, y, width, height);
             shell_provider.set_ime_enabled(true);
         }
     }
