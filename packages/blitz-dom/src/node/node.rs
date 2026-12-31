@@ -842,7 +842,12 @@ impl Node {
     pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
         let input_data = self.element_data()?.text_input_data()?;
         let layout = self.final_layout();
-        let pos = self.absolute_position(0.0, 0.0);
+        let mut pos = self.absolute_position(0.0, 0.0);
+        if !self.is_viewport_anchored() {
+            let viewport_scroll = self.tree().viewport_scroll();
+            pos.x -= viewport_scroll.x as f32;
+            pos.y -= viewport_scroll.y as f32;
+        }
         // `absolute_position` already includes this node's own location, so only add the
         // border and padding (`content_box_x/y` would add the location a second time).
         let content_x = pos.x + layout.border.left + layout.padding.left;

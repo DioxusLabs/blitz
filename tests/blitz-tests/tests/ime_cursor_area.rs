@@ -77,7 +77,7 @@ const TEXTAREA_STYLE: &str = "display: block; margin: 0; width: 200px; height: 1
                               border: 2px solid; padding: 3px";
 
 #[test]
-fn area_counts_offset_once() {
+fn area_counts_offset_once_and_follows_page_scroll() {
     let (mut doc, shell) = focus_before_layout(&format!(
         "<div style='height: 50px'></div>\
          <textarea id=t style='{TEXTAREA_STYLE}; margin-left: 30px'></textarea>\
@@ -88,4 +88,25 @@ fn area_counts_offset_once() {
     assert_eq!(x, 35.0);
     assert!((55.0..60.0).contains(&y), "caret y {y}");
     assert!(y + height <= 155.0);
+
+    doc.scroll_viewport_by(0.0, -40.0);
+    doc.resolve_at_time_origin();
+    assert_eq!(doc.viewport_scroll().y, 40.0);
+    assert_eq!(shell.last_area().1, y - 40.0);
+}
+
+#[test]
+fn area_of_fixed_input_ignores_page_scroll() {
+    let (mut doc, shell) = focus_before_layout(&format!(
+        "<textarea id=t style='{TEXTAREA_STYLE}; position: fixed; top: 10px; left: 20px'></textarea>\
+         <div style='height: 3000px'></div>"
+    ));
+    doc.resolve_at_time_origin();
+    let before = shell.last_area();
+    assert_eq!(before.0, 25.0);
+
+    doc.scroll_viewport_by(0.0, -40.0);
+    doc.resolve_at_time_origin();
+    assert_eq!(doc.viewport_scroll().y, 40.0);
+    assert_eq!(shell.last_area(), before);
 }
