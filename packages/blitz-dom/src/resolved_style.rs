@@ -353,6 +353,7 @@ impl BaseDocument {
             && node.element_data().is_none_or(|data| {
                 let tag = &data.name.local;
                 !(is_replaced_element(tag)
+                    || data.has_loaded_content_image()
                     || *tag == local_name!("input")
                     || *tag == local_name!("textarea")
                     || *tag == local_name!("button"))

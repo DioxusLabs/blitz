@@ -62,6 +62,7 @@ impl ImageLayerKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageType {
     Image,
+    Content,
     Background(usize),
     Mask(usize),
 }

@@ -432,10 +432,15 @@ pub struct BaseDocument {
     /// requests for the same URL are queued here instead of starting new fetches.
     pub(crate) pending_images: HashMap<String, PendingImage>,
 
-    /// Nodes whose `background-image`/`mask-image` layers need flushing to
-    /// dedicated storage on the node because their style changed (populated by
-    /// the style traversal and by pseudo-element box construction).
+    /// Nodes whose `content`, `background-image`, or `mask-image` layers need
+    /// flushing to dedicated storage on the node because their style changed
+    /// (populated by the style traversal and by pseudo-element box construction).
     pub(crate) pending_style_image_nodes: Vec<NodeId>,
+
+    /// Nodes whose CSS `content` property uses `image-set()`, so a device scale
+    /// change can restyle only those nodes (or their owning element for pseudos)
+    /// without scanning the whole tree.
+    pub(crate) content_image_sets: HashSet<NodeId>,
 
     // Tracks in-flight "critical" resources (e.g. stylesheets linked from the `<head>`),
     // keyed by request id
@@ -618,6 +623,7 @@ impl BaseDocument {
             image_cache: HashMap::new(),
             pending_images: HashMap::new(),
             pending_style_image_nodes: Vec::new(),
+            content_image_sets: HashSet::new(),
             pending_critical_resources: HashSet::new(),
             controls_to_form: HashMap::new(),
             net_provider,
@@ -1882,7 +1888,8 @@ impl BaseDocument {
     }
 
     /// Cache a loaded image and apply it to all nodes waiting on it
-    /// (`<img>` elements, `background-image` layers and `mask-image` layers).
+    /// (`<img>` elements, CSS `content` images, `background-image` layers and
+    /// `mask-image` layers).
     fn apply_loaded_image(&mut self, request_url: &str, request_id: usize, image: ImageData) {
         let waiting_nodes = self.take_pending_image(request_url, request_id);
 
@@ -1922,6 +1929,26 @@ impl BaseDocument {
                         self.queue_ua_event(node_id, DomEventData::Load, timestamp);
                     }
                 }
+                ImageType::Content => {
+                    let Some(node) = self.get_node_mut(node_id) else {
+                        continue;
+                    };
+                    let applied = node
+                        .element_data_mut()
+                        .and_then(|el| el.content_image.as_mut())
+                        .is_some_and(|content| {
+                            if content.url.as_str() == request_url {
+                                content.status = Status::Ok;
+                                content.image = image.clone();
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                    if applied {
+                        self.invalidate_content_image_node(node_id);
+                    }
+                }
                 ImageType::Background(idx) | ImageType::Mask(idx) => {
                     let Some(node) = self.get_node_mut(node_id) else {
                         continue;
@@ -1930,7 +1957,7 @@ impl BaseDocument {
                         let images = match image_type {
                             ImageType::Background(_) => &mut el.background_images,
                             ImageType::Mask(_) => &mut el.mask_images,
-                            ImageType::Image => unreachable!(),
+                            ImageType::Image | ImageType::Content => unreachable!(),
                         };
                         images.get_mut(idx)
                     });
@@ -1952,18 +1979,41 @@ impl BaseDocument {
         let timestamp = self.frame_time();
 
         for (node_id, image_type) in waiting_nodes {
-            if image_type == ImageType::Image && self.node_matches_image_url(node_id, request_url) {
-                let node = &mut self.nodes[node_id];
-                let element = node.element_data().unwrap();
-                #[cfg(feature = "custom-widget")]
-                if element.custom_widget_data().is_some() {
-                    continue;
+            match image_type {
+                ImageType::Image if self.node_matches_image_url(node_id, request_url) => {
+                    let node = &mut self.nodes[node_id];
+                    let element = node.element_data().unwrap();
+                    #[cfg(feature = "custom-widget")]
+                    if element.custom_widget_data().is_some() {
+                        continue;
+                    }
+                    let is_html_img = element.is_html_img();
+                    node.clear_image_data();
+                    if is_html_img {
+                        self.queue_ua_event(node_id, DomEventData::Error, timestamp);
+                    }
                 }
-                let is_html_img = element.is_html_img();
-                node.clear_image_data();
-                if is_html_img {
-                    self.queue_ua_event(node_id, DomEventData::Error, timestamp);
+                ImageType::Content => {
+                    let Some(node) = self.get_node_mut(node_id) else {
+                        continue;
+                    };
+                    let was_loaded = node
+                        .element_data_mut()
+                        .and_then(|el| el.content_image.as_mut())
+                        .is_some_and(|content| {
+                            if content.url.as_str() == request_url {
+                                let prev = content.status == Status::Ok;
+                                content.status = Status::Error;
+                                prev
+                            } else {
+                                false
+                            }
+                        });
+                    if was_loaded {
+                        self.invalidate_content_image_node(node_id);
+                    }
                 }
+                _ => {}
             }
         }
     }
@@ -3016,6 +3066,39 @@ impl BaseDocument {
         if changes.contains(DeviceChanges::SCALE) {
             self.invalidate_inline_contexts();
             self.flags.insert(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+            if !self.content_image_sets.is_empty() {
+                let mut to_restyle = Vec::new();
+                self.content_image_sets.retain(|&node_id| {
+                    let Some(node) = self.nodes.get(node_id) else {
+                        return false;
+                    };
+                    let still_image_set = node
+                        .try_stylo_element_data()
+                        .and_then(|s| s.get())
+                        .is_some_and(|d| {
+                            d.styles
+                                .get_primary()
+                                .is_some_and(|style| crate::stylo::is_content_image_set(style))
+                        });
+                    if !still_image_set {
+                        return false;
+                    }
+                    let target = if node.is_anonymous() {
+                        node.parent
+                    } else {
+                        Some(node_id)
+                    };
+                    if let Some(target) = target {
+                        to_restyle.push(target);
+                    }
+                    true
+                });
+                for target in to_restyle {
+                    if self.nodes.contains_key(target) {
+                        self.nodes[target].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+                    }
+                }
+            }
         }
 
         // Color-scheme changes affect values that are resolved at cascade time

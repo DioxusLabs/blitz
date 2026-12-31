@@ -15,6 +15,7 @@ pub(crate) use device::{DeviceChanges, make_device, make_media_data};
 pub(crate) use dom::BlitzNode;
 pub(crate) use prefs::init_stylo_prefs;
 pub(crate) use presentational_hints::PresentationalHints;
+pub(crate) use traversal::{content_image, content_image_url, is_content_image_set};
 pub use user_agent::UserAgentStylesheet;
 
 use crate::BaseDocument;

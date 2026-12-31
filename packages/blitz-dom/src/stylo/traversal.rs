@@ -363,9 +363,9 @@ fn sync_pseudo_element_styles(
     }
 }
 
-/// Whether a node's `background-image`/`mask-image` layers need flushing to
-/// dedicated storage on the node: the URLs referenced by the new style differ
-/// from the image data currently stored on the node.
+/// Whether a node's `content`, `background-image`, or `mask-image` layers need
+/// flushing to dedicated storage on the node: the URLs referenced by the new
+/// style differ from the image data currently stored on the node.
 fn needs_style_image_flush(node: &Node, style: &ComputedValues) -> bool {
     use crate::node::ImageResourceData;
     use style::url::ComputedUrl;
@@ -390,10 +390,62 @@ fn needs_style_image_flush(node: &Node, style: &ComputedValues) -> bool {
         })
     }
 
+    fn content_out_of_sync(style: &ComputedValues, stored: Option<&ImageResourceData>) -> bool {
+        match (content_image_url(style), stored) {
+            (Some(ComputedUrl::Valid(url)), Some(data)) => **url != *data.url,
+            (Some(ComputedUrl::Valid(_)), None) => true,
+            (_, Some(_)) => true,
+            (_, None) => false,
+        }
+    }
+
     node.data.downcast_element().is_some_and(|el| {
-        out_of_sync(
-            &style.get_background().background_image.0,
-            &el.background_images,
-        ) || out_of_sync(&style.get_svg().mask_image.0, &el.mask_images)
+        content_out_of_sync(style, el.content_image.as_ref())
+            || out_of_sync(
+                &style.get_background().background_image.0,
+                &el.background_images,
+            )
+            || out_of_sync(&style.get_svg().mask_image.0, &el.mask_images)
     })
+}
+
+pub(crate) fn content_image_url(style: &ComputedValues) -> Option<&style::url::ComputedUrl> {
+    content_image(style).map(|(url, _)| url)
+}
+
+pub(crate) fn is_content_image_set(style: &ComputedValues) -> bool {
+    use style::values::computed::{Content, ContentItem, image::Image};
+
+    matches!(
+        &style.get_counters().content,
+        Content::Items(content) if matches!(
+            content.items[..content.alt_start],
+            [ContentItem::Image(Image::ImageSet(_))]
+        )
+    )
+}
+
+/// The single image that `content` resolves to, together with its resolution
+/// in pixels per CSS pixel (`1.0` for plain `url()`, or the selected candidate's
+/// `dppx` for `image-set()`).
+pub(crate) fn content_image(style: &ComputedValues) -> Option<(&style::url::ComputedUrl, f32)> {
+    use style::values::computed::{Content, ContentItem, image::Image};
+
+    match &style.get_counters().content {
+        Content::Items(item_data) => {
+            let items = &item_data.items[0..item_data.alt_start];
+            match items {
+                [ContentItem::Image(Image::Url(url))] => Some((url, 1.0)),
+                [ContentItem::Image(Image::ImageSet(set))] => {
+                    let item = set.items.get(set.selected_index)?;
+                    match &item.image {
+                        Image::Url(url) => Some((url, item.resolution.dppx())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }

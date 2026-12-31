@@ -81,6 +81,8 @@ pub struct ElementData {
     ///   - The text editor for input/textarea elements
     pub special_data: SpecialElementData,
 
+    pub content_image: Option<ImageResourceData>,
+
     pub background_images: ThinVec<Option<ImageResourceData>>,
 
     pub mask_images: ThinVec<Option<ImageResourceData>>,
@@ -299,6 +301,7 @@ impl std::fmt::Debug for ElementData {
             .field("is_focussable", &self.is_focussable)
             .field("style_attribute", &self.style_attribute)
             .field("special_data", &self.special_data)
+            .field("content_image", &self.content_image)
             .field("background_images", &self.background_images)
             .field("mask_images", &self.mask_images)
             .field("inline_layout_data", &self.inline_layout_data)
@@ -325,6 +328,7 @@ impl Clone for ElementData {
             is_focussable: self.is_focussable,
             style_attribute: self.style_attribute.clone(),
             special_data: self.special_data.clone(),
+            content_image: self.content_image.clone(),
             background_images: self.background_images.clone(),
             mask_images: self.mask_images.clone(),
             inline_layout_data: self.inline_layout_data.clone(),
@@ -445,6 +449,7 @@ impl ElementData {
             list_item_data: None,
             special_data: SpecialElementData::None,
             template_contents: None,
+            content_image: None,
             background_images: ThinVec::new(),
             mask_images: ThinVec::new(),
 
@@ -596,7 +601,21 @@ impl ElementData {
         }
     }
 
+    /// Whether a CSS `content` image has finished loading on this element.
+    pub fn has_loaded_content_image(&self) -> bool {
+        self.content_image
+            .as_ref()
+            .is_some_and(|data| data.status == Status::Ok)
+    }
+
     pub fn image_data(&self) -> Option<&ImageData> {
+        if let Some(content) = self
+            .content_image
+            .as_ref()
+            .filter(|data| data.status == Status::Ok)
+        {
+            return Some(&content.image);
+        }
         match &self.special_data {
             SpecialElementData::Image(data) => Some(&**data),
             _ => None,
@@ -604,6 +623,13 @@ impl ElementData {
     }
 
     pub fn image_data_mut(&mut self) -> Option<&mut ImageData> {
+        if let Some(content) = self
+            .content_image
+            .as_mut()
+            .filter(|data| data.status == Status::Ok)
+        {
+            return Some(&mut content.image);
+        }
         match self.special_data {
             SpecialElementData::Image(ref mut data) => Some(&mut **data),
             _ => None,

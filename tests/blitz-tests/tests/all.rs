@@ -23,6 +23,7 @@ mod checked_attribute;
 mod clipboard;
 mod comment_layout;
 mod composition_events;
+mod content_url_images;
 mod custom_widget_layout;
 mod detached_attribute;
 mod details_element;
