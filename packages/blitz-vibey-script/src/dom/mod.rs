@@ -9,8 +9,11 @@
 pub(crate) mod document;
 pub(crate) mod element;
 pub(crate) mod event;
+pub(crate) mod hyperlink;
 pub(crate) mod node;
+pub(crate) mod selection;
 pub(crate) mod style;
+pub(crate) mod stylesheet;
 
 use blitz_dom::node::NodeData;
 use blitz_dom::{LocalName, Namespace, NodeId, QualName};
@@ -28,6 +31,22 @@ use crate::state::{DomCtx, DomProtos};
 pub(crate) struct NodeRef {
     #[unsafe_ignore_trace]
     pub node_id: NodeId,
+}
+
+/// Generated boxes may be replaced on restyle. Keep their owner instead.
+#[derive(Trace, Finalize, JsData)]
+pub(crate) struct ComputedStyleRef {
+    #[unsafe_ignore_trace]
+    pub owner: NodeId,
+    #[unsafe_ignore_trace]
+    pub target: StyleTarget,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StyleTarget {
+    Element,
+    Before,
+    After,
 }
 
 /// Fetch the [`DomCtx`] from the Boa context's host-defined data
@@ -207,7 +226,7 @@ pub(crate) fn to_rust_string(value: &JsValue, context: &mut Context) -> JsResult
     Ok(value.to_string(context)?.to_std_string_lossy())
 }
 
-type NativeFnPtr = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+pub(crate) type NativeFnPtr = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
 /// Define a method on a prototype object
 pub(crate) fn define_method(
@@ -317,12 +336,15 @@ pub(crate) const ON_EVENT_TYPES: &[&str] = &[
     "keypress",
     "input",
     "change",
+    "select",
     "focus",
     "blur",
     "focusin",
     "focusout",
     "submit",
+    "reset",
     "scroll",
+    "scrollend",
     "wheel",
     "load",
 ];
@@ -347,6 +369,7 @@ pub(crate) fn init_protos(ctx: &DomCtx, context: &mut Context) {
     let element_proto = JsObject::with_object_proto(context.intrinsics());
     element_proto.set_prototype(Some(node_proto.clone()));
     element::init_element_proto(&element_proto, context);
+    hyperlink::init_hyperlink_accessors(&element_proto, context);
 
     let character_data_proto = JsObject::with_object_proto(context.intrinsics());
     character_data_proto.set_prototype(Some(node_proto.clone()));
@@ -439,6 +462,20 @@ pub(crate) fn dom_exception(
     JsNativeError::typ()
         .with_message(format!("{name}: {message}"))
         .into()
+}
+
+/// Call a global JS helper function (defined by the runtime bootstrap script)
+/// with `this` set to `undefined`. Returns `undefined` if the helper is missing.
+pub(crate) fn call_js_helper(
+    name: &str,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let helper = context.global_object().get(JsString::from(name), context)?;
+    match helper.as_object().filter(|obj| obj.is_callable()) {
+        Some(helper) => helper.call(&JsValue::undefined(), args, context),
+        None => Ok(JsValue::undefined()),
+    }
 }
 
 /// Wrap a native `CSSStyleDeclaration` object in the JS `Proxy` (defined by the

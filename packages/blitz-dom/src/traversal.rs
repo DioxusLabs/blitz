@@ -1,21 +1,7 @@
 use blitz_traits::node_id::NodeId;
 use std::cmp::Ordering;
 
-use style::{dom::TNode as _, values::specified::box_::DisplayInside};
-
 use crate::{BaseDocument, Node};
-
-macro_rules! iter_children {
-    ($node_expr:expr, $cb:expr) => {{
-        let node = &mut $node_expr;
-        let children = core::mem::take(&mut node.children);
-        for child_id in children.iter().copied() {
-            $cb(child_id)
-        }
-        $node_expr.children = children;
-    }};
-}
-pub(crate) use iter_children;
 
 macro_rules! iter_children_and_pseudos {
     ($node_expr:expr, $cb:expr) => {{
@@ -44,7 +30,7 @@ macro_rules! iter_children_and_pseudos {
 pub(crate) use iter_children_and_pseudos;
 
 #[derive(Clone)]
-/// An pre-order tree traverser for a [BaseDocument](crate::document::BaseDocument).
+/// An pre-order tree traverser for a [BaseDocument].
 pub struct TreeTraverser<'a> {
     doc: &'a BaseDocument,
     stack: Vec<NodeId>,
@@ -75,7 +61,7 @@ impl Iterator for TreeTraverser<'_> {
 }
 
 #[derive(Clone)]
-/// An ancestor traverser for a [BaseDocument](crate::document::BaseDocument).
+/// An ancestor traverser for a [BaseDocument].
 pub struct AncestorTraverser<'a> {
     doc: &'a BaseDocument,
     current: NodeId,
@@ -96,31 +82,6 @@ impl Iterator for AncestorTraverser<'_> {
         let current_node = self.doc.get_node(self.current)?;
         self.current = current_node.parent?;
         Some(self.current)
-    }
-}
-
-impl Node {
-    #[allow(dead_code)]
-    pub(crate) fn should_traverse_layout_children(&mut self) -> bool {
-        let prefer_layout_children = match self.display_constructed_as().inside() {
-            DisplayInside::None => return false,
-            DisplayInside::Contents => false,
-            DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell => {
-                // Prefer layout children for "block" but not "inline" contexts
-                self.element_data()
-                    .is_none_or(|el| el.inline_layout_data.is_none())
-            }
-            DisplayInside::Flex | DisplayInside::Grid => true,
-            DisplayInside::Table => false,
-            DisplayInside::TableRowGroup => false,
-            DisplayInside::TableColumn => false,
-            DisplayInside::TableColumnGroup => false,
-            DisplayInside::TableHeaderGroup => false,
-            DisplayInside::TableFooterGroup => false,
-            DisplayInside::TableRow => false,
-        };
-        let has_layout_children = self.layout_children.get_mut().is_some();
-        prefer_layout_children & has_layout_children
     }
 }
 
@@ -306,20 +267,26 @@ impl BaseDocument {
         }
     }
 
-    pub fn node_layout_ancestors(&self, node_id: NodeId) -> Vec<NodeId> {
+    /// `node_id` and its ancestor elements in the DOM, root first. These are
+    /// the elements that match `:hover`/`:active` when `node_id` does.
+    pub fn node_element_ancestors(&self, node_id: NodeId) -> Vec<NodeId> {
         let mut ancestors = Vec::with_capacity(12);
         let mut maybe_id = Some(node_id);
         while let Some(id) = maybe_id {
+            let node = &self.nodes[id];
+            if !node.is_element() {
+                break;
+            }
             ancestors.push(id);
-            maybe_id = self.nodes[id].layout_parent.get();
+            maybe_id = node.parent;
         }
         ancestors.reverse();
         ancestors
     }
 
-    pub fn maybe_node_layout_ancestors(&self, node_id: Option<NodeId>) -> Vec<NodeId> {
+    pub fn maybe_node_element_ancestors(&self, node_id: Option<NodeId>) -> Vec<NodeId> {
         node_id
-            .map(|id| self.node_layout_ancestors(id))
+            .map(|id| self.node_element_ancestors(id))
             .unwrap_or_default()
     }
 
@@ -367,6 +334,16 @@ impl BaseDocument {
         let parent_id = chain_a[common_depth - 1];
         let parent = &self.nodes[parent_id];
 
+        // Pseudo-element nodes are not in `parent.children`, so the sibling scan below
+        // cannot find them. In box order, ::before comes before all of the children of
+        // the parent, and ::after comes after them.
+        if parent.before() == Some(divergent_a) || parent.after() == Some(divergent_b) {
+            return Ordering::Less;
+        }
+        if parent.after() == Some(divergent_a) || parent.before() == Some(divergent_b) {
+            return Ordering::Greater;
+        }
+
         for &child_id in &parent.children {
             if child_id == divergent_a {
                 return Ordering::Less;
@@ -378,6 +355,22 @@ impl BaseDocument {
 
         // Should not reach here if tree is well-formed
         Ordering::Equal
+    }
+
+    /// The index of a node and of each of its ancestors among their siblings, root first.
+    /// Comparing these compares the document order of the nodes, so they make a sort key
+    /// where [`compare_document_order`](Self::compare_document_order) would be called
+    /// many times.
+    pub(crate) fn tree_path(&self, node_id: NodeId) -> Vec<usize> {
+        let mut path = Vec::with_capacity(16);
+        let mut node = &self.nodes[node_id];
+        while let Some(parent_id) = node.parent {
+            let parent = &self.nodes[parent_id];
+            path.push(parent.index_of_child(node.id).unwrap_or(usize::MAX));
+            node = parent;
+        }
+        path.reverse();
+        path
     }
 
     /// Build ancestor chain from root to node (inclusive), ordered [root, ..., node].

@@ -2,10 +2,12 @@
 //! [`Node`]. Geometry is shared between painting (blitz-paint) and thumb
 //! hit-testing so the two cannot drift.
 
-use blitz_traits::node_id::NodeId;
+use std::time::Duration;
+
+use blitz_traits::{node_id::NodeId, time::Timestamp};
 use kurbo::Rect as KurboRect;
+use stylo_taffy::CopyStyleGetters;
 use taffy::AbsoluteAxis;
-use web_time::Duration;
 
 use super::Node;
 
@@ -22,6 +24,41 @@ pub(crate) fn opacity_at(elapsed: Duration) -> f32 {
     match elapsed.checked_sub(FADE_DELAY) {
         None => 1.0,
         Some(fading) => 1.0 - (fading.as_secs_f32() / FADE_DURATION.as_secs_f32()).min(1.0),
+    }
+}
+
+/// The fade-out state of one scroll container's overlay scrollbars.
+///
+/// Time enters only through [`advance`](Self::advance), called with each frame's time;
+/// the [`opacity`](Self::opacity) it resolves is what gets painted. Activity starts
+/// pending and anchors the fade-out delay on the next resolved frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScrollbarFade {
+    shown_at: Option<Timestamp>,
+    opacity: f32,
+}
+
+impl ScrollbarFade {
+    /// Scrollbars shown at full opacity, with their fade-out timed from the next frame.
+    pub(crate) fn shown() -> Self {
+        Self {
+            shown_at: None,
+            opacity: 1.0,
+        }
+    }
+
+    /// The opacity resolved by the most recent frame.
+    pub(crate) fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    /// Resolve the opacity for the frame at `now`. Returns `false` once the fade has
+    /// completed (the scrollbars are hidden, and the entry can be dropped).
+    pub(crate) fn advance(&mut self, now: Timestamp) -> bool {
+        let shown_at = *self.shown_at.get_or_insert(now);
+        let elapsed = now - shown_at;
+        self.opacity = opacity_at(elapsed);
+        elapsed < FADE_DELAY + FADE_DURATION
     }
 }
 
@@ -62,7 +99,7 @@ impl Node {
             return ScrollbarColor::Auto;
         };
         let current_color = style.clone_color();
-        match style.clone_scrollbar_color() {
+        match style.get_scrollbar_color() {
             style::values::computed::ScrollbarColor::Auto => ScrollbarColor::Auto,
             style::values::computed::ScrollbarColor::Colors { thumb, track } => {
                 ScrollbarColor::Colors {
@@ -88,11 +125,11 @@ impl Node {
         let (overflow, scroll_extent) = match axis {
             AbsoluteAxis::Horizontal => (
                 style.clone_overflow_x(),
-                self.final_layout().scroll_width() as f64,
+                (self.scroll_width() - self.client_width()) as f64,
             ),
             AbsoluteAxis::Vertical => (
                 style.clone_overflow_y(),
-                self.final_layout().scroll_height() as f64,
+                (self.scroll_height() - self.client_height()) as f64,
             ),
         };
         match overflow {
@@ -125,10 +162,10 @@ impl Node {
         const THUMB_MARGIN: f64 = 2.0;
         const MIN_THUMB_LENGTH: f64 = 32.0;
 
-        let layout = self.final_layout();
-        let scroll_extent = match axis {
-            AbsoluteAxis::Horizontal => layout.scroll_width() as f64,
-            AbsoluteAxis::Vertical => layout.scroll_height() as f64,
+        let (min, max) = self.scroll_range();
+        let (scroll_extent, scroll_min) = match axis {
+            AbsoluteAxis::Horizontal => (max.x - min.x, min.x),
+            AbsoluteAxis::Vertical => (max.y - min.y, min.y),
         };
         if scroll_extent <= 0.5 {
             return None;
@@ -147,7 +184,7 @@ impl Node {
         let thumb_len = (viewport_len * viewport_len / (viewport_len + scroll_extent))
             .max(MIN_THUMB_LENGTH)
             .min(viewport_len);
-        let progress = (scroll_offset / scroll_extent).clamp(0.0, 1.0);
+        let progress = ((scroll_offset - scroll_min) / scroll_extent).clamp(0.0, 1.0);
         // Round a sub-pixel displacement up to a whole pixel so any nonzero
         // scroll visibly moves the thumb off the origin.
         let thumb_start = match progress * (viewport_len - thumb_len) {
@@ -179,12 +216,12 @@ impl Node {
         let port = self.scrollport();
         let (scroll_extent, viewport_len, thumb_len) = match axis {
             AbsoluteAxis::Horizontal => (
-                self.final_layout().scroll_width() as f64,
+                (self.scroll_width() - self.client_width()) as f64,
                 port.width(),
                 thumb.width(),
             ),
             AbsoluteAxis::Vertical => (
-                self.final_layout().scroll_height() as f64,
+                (self.scroll_height() - self.client_height()) as f64,
                 port.height(),
                 thumb.height(),
             ),

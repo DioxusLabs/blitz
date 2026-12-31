@@ -8,8 +8,10 @@ use std::rc::Rc;
 use blitz_dom::{BaseDocument, NodeId};
 use boa_engine::object::JsObject;
 use boa_engine::{Finalize, JsData, Trace};
+use url::Url;
 
 use crate::clock::ScriptClock;
+use crate::fetch::ScriptFetcher;
 use crate::timers::TimerQueue;
 
 /// Prototype objects for the DOM wrapper classes
@@ -68,6 +70,8 @@ pub(crate) struct RuntimeState {
     /// by the *same* JS object: scripts rely on object identity (`===`) and on
     /// expando properties persisting across accesses.
     pub node_wrappers: HashMap<NodeId, JsObject>,
+    /// The document's single JS Selection wrapper.
+    pub selection: Option<JsObject>,
     /// Event listeners registered on nodes, keyed by node id then event type.
     pub node_listeners: HashMap<NodeId, ListenerMap>,
     /// Event listeners registered on `window`.
@@ -86,6 +90,14 @@ pub(crate) struct RuntimeState {
     /// listeners, timer callbacks and promise jobs). Drained with
     /// [`ScriptDocument::take_js_errors`](crate::ScriptDocument::take_js_errors).
     pub uncaught_errors: Vec<String>,
+    /// Set while a window `error` event is being dispatched for an uncaught
+    /// exception, so that exceptions thrown by `error` handlers themselves are
+    /// only recorded and not re-dispatched
+    pub dispatching_error_event: bool,
+    /// The document base URL, against which `fetch()` URLs are resolved
+    pub base_url: Option<Url>,
+    /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)
+    pub fetcher: Option<Rc<RefCell<Box<dyn ScriptFetcher>>>>,
 }
 
 /// Maximum number of errors stored in [`RuntimeState::uncaught_errors`] between
@@ -128,9 +140,15 @@ pub(crate) struct DomCtx {
 
 impl DomCtx {
     pub fn new(doc: Rc<RefCell<BaseDocument>>) -> Self {
+        // Start the script clock at the document's frame time, so that timers and `Date`
+        // run on the same timeline as the document's animations
+        let state = RuntimeState {
+            clock: ScriptClock::new(doc.borrow().frame_time()),
+            ..Default::default()
+        };
         Self {
             doc,
-            state: Rc::new(RefCell::new(RuntimeState::default())),
+            state: Rc::new(RefCell::new(state)),
         }
     }
 }

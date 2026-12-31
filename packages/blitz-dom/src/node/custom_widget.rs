@@ -80,6 +80,8 @@ pub trait Widget {
     /// The widget was removed from the DOM
     fn disconnected(&mut self) {}
     /// One of the widget's attributes changed
+    ///
+    /// Existing attributes are replayed on attachment with no old value.
     fn attribute_changed(&mut self, name: &str, old_value: Option<&str>, new_value: Option<&str>) {
         let _ = (name, old_value, new_value);
     }
@@ -106,6 +108,10 @@ pub trait Widget {
     }
 
     /// Handle input events (mouse, keyboard, etc)
+    ///
+    /// A drag over the widget is refused unless the widget sets the `dropEffect` of the
+    /// data transfer of the [`blitz_traits::events::UiEventData::DragOver`] event to the operation that a drop
+    /// would perform.
     fn handle_event(&mut self, event: &UiEvent) {
         let _ = event;
     }
@@ -120,7 +126,8 @@ pub trait Widget {
         IntrinsicSizes::default()
     }
 
-    /// Callback for the widget to paint it's content.
+    /// Paint the widget's content. `width` and `height` are the layout dimensions
+    /// rounded to whole device pixels at `scale`.
     ///
     /// Output is recorded to an AnyRender `Scene`.
     /// If the widget wants to render to a WGPU texture or similar then it should:

@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use blitz_dom::{DocumentConfig, FontContext};
+use blitz_dom::{DocumentConfig, FontContext, StyleThreading};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
     net::{AbortController, AbortSignal, Request, Url},
@@ -11,7 +11,7 @@ use linebender_resource_handle::Blob;
 
 use crate::StdNetProvider;
 use crate::favicon::favicon_candidate;
-use crate::history::{BrowserNavProvider, History, SyncStore};
+use crate::history::{BrowserNavProvider, History, NewTabRequests, SyncStore};
 
 pub enum DocumentLoaderStatus {
     Loading,
@@ -52,14 +52,17 @@ pub fn make_doc_config(
     DocumentConfig {
         viewport: None,
         base_url,
-        ua_stylesheets: None,
         net_provider: Some(net_provider as _),
-        navigation_provider: Some(Arc::new(BrowserNavProvider { history })),
+        navigation_provider: Some(Arc::new(BrowserNavProvider {
+            history,
+            new_tab_requests: consume_context::<NewTabRequests>(),
+        })),
         shell_provider: Some(consume_context::<Arc<dyn ShellProvider>>()),
         html_parser_provider: Some(Arc::new(HtmlProvider)),
         font_ctx: Some(font_ctx),
         media_type: None,
         abort_signal,
+        style_threading: StyleThreading::Parallel,
         ..Default::default()
     }
 }
@@ -195,7 +198,7 @@ async fn build_page_document(
     _net_provider: &Arc<StdNetProvider>,
     _signal: &AbortSignal,
 ) -> (SubDocumentAttr, String, Option<String>) {
-    let document = HtmlDocument::from_html(html, config).into_inner();
+    let document = HtmlDocument::from_markup(html, config).into_inner();
     let title = document
         .find_title_node()
         .map(|n| n.text_content())
@@ -219,7 +222,7 @@ async fn build_page_document(
     use blitz_vibey_script::ScriptDocument;
     use std::collections::HashMap;
 
-    let document = ScriptDocument::from_html(html, config);
+    let document = ScriptDocument::from_markup(html, config);
 
     // The `ScriptFetcher` API is synchronous, so prefetch external script
     // sources asynchronously and serve them from memory.

@@ -1,6 +1,7 @@
-use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
+use blitz_traits::navigation::{NavigationOptions, NavigationProvider, NavigationTarget};
 use blitz_traits::net::Request;
 use dioxus_native::prelude::*;
+use tokio::sync::mpsc;
 
 pub type SyncStore<T> = Store<T, CopyValue<T, SyncStorage>>;
 
@@ -21,35 +22,31 @@ impl History {
 
 #[store]
 impl<Lens> Store<History, Lens> {
-    fn current_idx(&self) -> usize {
+    pub(crate) fn current_idx(&self) -> usize {
         *self.current().read()
     }
 
-    fn current_url(&self) -> impl Readable<Target = Request> {
-        self.urls().get(self.current_idx()).unwrap()
-    }
-
-    fn has_back(&self) -> bool {
+    pub(crate) fn has_back(&self) -> bool {
         self.current_idx() > 0
     }
 
-    fn has_forward(&self) -> bool {
+    pub(crate) fn has_forward(&self) -> bool {
         self.current_idx() < self.urls().len() - 1
     }
 
-    fn go_back(&mut self) {
+    pub(crate) fn go_back(&mut self) {
         if self.has_back() {
             *self.current().write() -= 1;
         }
     }
 
-    fn go_forward(&mut self) {
+    pub(crate) fn go_forward(&mut self) {
         if self.has_forward() {
             *self.current().write() += 1;
         }
     }
 
-    fn navigate(&self, req: Request)
+    pub(crate) fn navigate(&self, req: Request)
     where
         Lens: Writable,
     {
@@ -74,7 +71,7 @@ pub trait HistoryNav {
 
 impl HistoryNav for SyncStore<History> {
     fn current_url(&self) -> impl Readable<Target = Request> {
-        HistoryStoreImplExt::current_url(self)
+        self.urls().get(self.current_idx()).unwrap()
     }
 
     fn has_back(&self) -> bool {
@@ -98,12 +95,23 @@ impl HistoryNav for SyncStore<History> {
     }
 }
 
+#[derive(Clone)]
+pub struct NewTabRequests(pub mpsc::UnboundedSender<Request>);
+
 pub struct BrowserNavProvider {
     pub history: SyncStore<History>,
+    pub new_tab_requests: NewTabRequests,
 }
 
 impl NavigationProvider for BrowserNavProvider {
     fn navigate_to(&self, options: NavigationOptions) {
-        HistoryNav::navigate(&self.history, options.into_request());
+        match options.target {
+            NavigationTarget::Blank => {
+                let _ = self.new_tab_requests.0.send(options.into_request());
+            }
+            NavigationTarget::Self_ | NavigationTarget::Parent | NavigationTarget::Top => {
+                HistoryNav::navigate(&self.history, options.into_request());
+            }
+        }
     }
 }

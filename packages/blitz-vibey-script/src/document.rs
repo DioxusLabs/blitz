@@ -6,17 +6,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Waker};
 
-use blitz_dom::{
-    BaseDocument, DEFAULT_CSS, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver,
-};
+use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver};
 use blitz_html::{DocumentHtmlParser, HtmlProvider};
 use blitz_traits::events::{DomEvent, UiEvent};
+use blitz_traits::time::Timestamp;
 use url::Url;
 use web_time::Instant;
 
 use crate::event_handler::ScriptEventHandler;
-use crate::fetch::{DefaultScriptFetcher, ScriptFetcher};
-use crate::runtime::ScriptRuntime;
+use crate::fetch::{DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load};
+use crate::runtime::{FRAME_INTERVAL, ScriptRuntime};
 
 /// A `<script>` element found in the document
 struct PendingScript {
@@ -49,26 +48,41 @@ pub struct ScriptDocument {
 }
 
 impl ScriptDocument {
-    /// Parse HTML into a [`ScriptDocument`].
+    /// Parse HTML into a [`ScriptDocument`], without sniffing for XML/XHTML.
     ///
     /// Note: this does *not* execute any scripts yet. Call
     /// [`execute_scripts`](Self::execute_scripts) to do so (or rely on the
     /// first `poll` doing it automatically).
-    pub fn from_html(html: &str, mut config: DocumentConfig) -> Self {
-        if let Some(ss) = &mut config.ua_stylesheets {
-            if !ss.iter().any(|s| s == DEFAULT_CSS) {
-                ss.push(String::from(DEFAULT_CSS));
-            }
-        } else {
-            config.ua_stylesheets = Some(vec![String::from(DEFAULT_CSS)]);
-        }
+    pub fn from_html(html: &str, config: DocumentConfig) -> Self {
+        Self::parse_with(html, config, DocumentHtmlParser::parse_into_mutator)
+    }
+
+    /// Parse HTML or XML (XHTML) into a [`ScriptDocument`], sniffing the content to
+    /// decide between HTML and XML parsing.
+    ///
+    /// Note: this does *not* execute any scripts yet. Call
+    /// [`execute_scripts`](Self::execute_scripts) to do so (or rely on the
+    /// first `poll` doing it automatically).
+    pub fn from_markup(markup: &str, config: DocumentConfig) -> Self {
+        Self::parse_with(
+            markup,
+            config,
+            DocumentHtmlParser::parse_markup_into_mutator,
+        )
+    }
+
+    fn parse_with(
+        content: &str,
+        mut config: DocumentConfig,
+        parse: impl for<'a, 'd> Fn(&'a mut blitz_dom::DocumentMutator<'d>, &str),
+    ) -> Self {
         if config.html_parser_provider.is_none() {
             config.html_parser_provider = Some(Arc::new(HtmlProvider));
         }
 
         let mut doc = BaseDocument::new(config);
         let mut mutr = doc.mutate();
-        DocumentHtmlParser::parse_into_mutator(&mut mutr, html);
+        parse(&mut mutr, content);
         drop(mutr);
 
         Self::from_base_document(doc)
@@ -110,36 +124,38 @@ impl ScriptDocument {
     ///
     /// Useful for embedders which drive timers manually by polling
     /// [`next_timer_deadline`](Self::next_timer_deadline) and calling
-    /// [`poll`](blitz_traits::Document::poll), and therefore don't need wakeups.
+    /// [`poll`](Document::poll), and therefore don't need wakeups.
     pub fn without_timer_thread(mut self) -> Self {
         self.timer_thread_enabled = false;
         self
     }
 
     /// Switch the document's clock (which drives JS timer deadlines and
-    /// `Date`) to virtual time: time stops and only advances via
+    /// `Date`) to virtual time: time stops at the document's current frame time
+    /// and only advances via
     /// [`advance_clock_to`](Self::advance_clock_to).
     ///
     /// Intended for embedders which drive timers manually by polling
     /// [`next_timer_deadline`](Self::next_timer_deadline) and calling
-    /// [`poll`](blitz_traits::Document::poll): instead of sleeping until the
+    /// [`poll`](Document::poll): instead of sleeping until the
     /// next deadline they can jump the clock straight to it, preserving timer
     /// ordering without wall-clock waiting. Should be combined with
     /// [`without_timer_thread`](Self::without_timer_thread) (the timer thread
     /// sleeps in real time).
     pub fn with_virtual_time(self) -> Self {
-        self.runtime.ctx.state.borrow().clock.make_virtual();
+        let now = self.inner().frame_time();
+        self.runtime.ctx.state.borrow().clock.make_virtual(now);
         self
     }
 
     /// The current time according to the document's clock (virtual or real)
-    pub fn clock_now(&self) -> Instant {
+    pub fn clock_now(&self) -> Timestamp {
         self.runtime.ctx.state.borrow().clock.now()
     }
 
     /// Advance a virtual clock to `deadline` (never backwards). Does nothing
     /// unless [`with_virtual_time`](Self::with_virtual_time) was used.
-    pub fn advance_clock_to(&mut self, deadline: Instant) {
+    pub fn advance_clock_to(&mut self, deadline: Timestamp) {
         self.runtime.ctx.state.borrow().clock.advance_to(deadline);
     }
 
@@ -169,6 +185,13 @@ impl ScriptDocument {
                         self.record_error(format!("could not resolve script URL {src:?}"));
                         continue;
                     };
+                    if !document_may_load(self.base_url.as_ref(), &url) {
+                        self.record_error(format!(
+                            "failed to fetch script {url}: {}",
+                            FetchError::Forbidden(url.clone())
+                        ));
+                        continue;
+                    }
                     let fetch_result = self.fetcher.borrow().fetch(&url);
                     let code = match fetch_result {
                         Ok(code) => code,
@@ -209,7 +232,8 @@ impl ScriptDocument {
     }
 
     /// The resolved URLs of the document's external (`<script src="...">`) scripts,
-    /// in document order.
+    /// in document order, omitting those the document may not load
+    /// (see [`document_may_load`]).
     ///
     /// The [`ScriptFetcher`] API is synchronous, so embedders with asynchronous
     /// networking can use this to prefetch script sources before calling
@@ -220,6 +244,7 @@ impl ScriptDocument {
             .iter()
             .filter_map(|script| script.src.as_deref())
             .filter_map(|src| self.resolve_script_url(src))
+            .filter(|url| document_may_load(self.base_url.as_ref(), url))
             .collect()
     }
 
@@ -255,7 +280,7 @@ impl ScriptDocument {
     /// drain them and decide how to surface them (log, record as test
     /// failures, ...). At most 256 errors are retained between drains. When the
     /// `tracing` feature is enabled errors are additionally logged via
-    /// [`tracing::error!`].
+    /// `tracing::error!`.
     pub fn take_js_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.runtime.ctx.state.borrow_mut().uncaught_errors)
     }
@@ -267,13 +292,61 @@ impl ScriptDocument {
         self.runtime.ctx.state.borrow_mut().record_error(message);
     }
 
+    /// Boa's runtime limits for this document's JavaScript: loop iterations,
+    /// recursion depth and VM stack size.
+    ///
+    /// Embedders that run untrusted pages can bound a synchronous infinite
+    /// loop such as `while (true) {}` with
+    /// [`set_loop_iteration_limit`](boa_engine::vm::RuntimeLimits::set_loop_iteration_limit).
+    /// Exceeding a limit throws an error that JavaScript cannot catch. The
+    /// script stops, and the error is reported through
+    /// [`take_js_errors`](Self::take_js_errors).
+    pub fn runtime_limits_mut(&mut self) -> &mut boa_engine::vm::RuntimeLimits {
+        self.runtime.context.runtime_limits_mut()
+    }
+
     /// The deadline of the soonest pending JS timer (if any).
     ///
     /// Embedders which drive the document manually (rather than through an
     /// event loop `Waker`) can sleep until this deadline and then call
     /// [`poll`](Document::poll) to run due timers.
-    pub fn next_timer_deadline(&self) -> Option<Instant> {
+    pub fn next_timer_deadline(&self) -> Option<Timestamp> {
         self.runtime.next_timer_deadline()
+    }
+
+    /// When the document next needs a frame (a [`poll`](Document::poll) and a style
+    /// resolve) for something other than a timer, if it does: now if it has queued events
+    /// to dispatch, and a frame interval from now if it is animating.
+    pub fn next_frame_deadline(&self) -> Option<Timestamp> {
+        let inner = self.inner.borrow();
+        if inner.has_pending_events() {
+            Some(self.clock_now())
+        } else if inner.is_animating() {
+            Some(self.clock_now() + FRAME_INTERVAL)
+        } else {
+            None
+        }
+    }
+
+    /// When the document next has work to do: the sooner of
+    /// [`next_timer_deadline`](Self::next_timer_deadline) and
+    /// [`next_frame_deadline`](Self::next_frame_deadline).
+    pub fn next_deadline(&self) -> Option<Timestamp> {
+        match (self.next_timer_deadline(), self.next_frame_deadline()) {
+            (Some(timer), Some(frame)) => Some(timer.min(frame)),
+            (timer, frame) => timer.or(frame),
+        }
+    }
+
+    fn flush_pending_dom_events(&mut self) -> bool {
+        if !self.inner.borrow().has_pending_events() {
+            return false;
+        }
+        let handler = ScriptEventHandler {
+            runtime: &mut self.runtime,
+        };
+        EventDriver::new(&mut self.inner, handler).flush_pending_events();
+        true
     }
 
     /// Dispatch a synthetic DOM event (e.g. a click created with
@@ -346,6 +419,7 @@ impl ScriptDocument {
         let Some(deadline) = self.runtime.next_timer_deadline() else {
             return;
         };
+        let deadline = Instant::now() + (deadline - self.clock_now());
 
         let sender = self.timer_thread.get_or_insert_with(|| {
             let (tx, rx) = channel::<Instant>();
@@ -440,7 +514,12 @@ impl Document for ScriptDocument {
             ran = true;
         }
 
-        ran |= self.runtime.run_due_timers();
+        ran |= self.flush_pending_dom_events();
+        if self.runtime.run_due_timers() {
+            ran = true;
+            ran |= self.flush_pending_dom_events();
+        }
+
         self.arm_timer_thread();
         ran
     }

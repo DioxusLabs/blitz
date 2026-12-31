@@ -24,7 +24,7 @@ fn doc_for(css: &str, scale: f32) -> HtmlDocument {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     doc
 }
 

@@ -1,17 +1,19 @@
-use super::{ElementCx, PhysicalTracks, to_image_quality, to_peniko_image};
+use super::{ALMOST_OPAQUE, ElementCx, to_image_quality, to_peniko_image};
 use crate::color::{Color, ToColorColor};
 use crate::gradient::to_peniko_gradient;
-use anyrender::PaintScene;
+use anyrender::{AntiAliasing, NonUniformRoundedRect, PaintScene};
+use blitz_dom::CopyStyleGetters;
+use blitz_dom::NodeId;
 use blitz_dom::node::{ImageData, ImageResourceData, SpecialElementData};
-use kurbo::{self, Affine, BezPath, Point, Rect, Shape, Size, Vec2};
-use peniko::{self, Fill};
+use kurbo::{self, Affine, Point, Rect, Shape, Size, Vec2};
+use peniko::{self, BlendMode, Compose, Fill, Mix};
 use style::{
+    computed_values::border_collapse::T as BorderCollapse,
     properties::{
         generated::longhands::{
             background_attachment::single_value::computed_value::T as StyloBackgroundAttachment,
             background_clip::single_value::computed_value::T as StyloBackgroundClip,
             background_origin::single_value::computed_value::T as StyloBackgroundOrigin,
-            mask_origin::single_value::computed_value::T as StyloMaskOrigin,
         },
         style_structs::{Background, SVG},
     },
@@ -49,26 +51,19 @@ impl From<StyloBackgroundClip> for BoxModelBox {
 
             // TODO: support BorderArea
             StyloBackgroundClip::BorderArea => Self::BorderBox,
+            StyloBackgroundClip::BorderAreaText => Self::BorderBox,
+            StyloBackgroundClip::Text => Self::BorderBox,
         }
     }
 }
 
+// Also covers MaskOrigin as the type is the same
 impl From<StyloBackgroundOrigin> for BoxModelBox {
     fn from(value: StyloBackgroundOrigin) -> Self {
         match value {
             StyloBackgroundOrigin::BorderBox => Self::BorderBox,
             StyloBackgroundOrigin::PaddingBox => Self::PaddingBox,
             StyloBackgroundOrigin::ContentBox => Self::ContentBox,
-        }
-    }
-}
-
-impl From<StyloMaskOrigin> for BoxModelBox {
-    fn from(value: StyloMaskOrigin) -> Self {
-        match value {
-            StyloMaskOrigin::BorderBox => Self::BorderBox,
-            StyloMaskOrigin::PaddingBox => Self::PaddingBox,
-            StyloMaskOrigin::ContentBox => Self::ContentBox,
         }
     }
 }
@@ -87,6 +82,7 @@ pub(super) struct ImageLayerStyles<'a> {
     pub repeat: &'a BackgroundRepeat,
     pub size: &'a BackgroundSize,
     pub clip: BoxModelBox,
+    pub text_clip: bool,
     pub origin: BoxModelBox,
     pub attachment: StyloBackgroundAttachment,
 }
@@ -105,6 +101,7 @@ impl<'a> ImageLayerStyles<'a> {
             repeat: get_cyclic(&bg_styles.background_repeat.0, idx),
             size: get_cyclic(&bg_styles.background_size.0, idx),
             clip: (*get_cyclic(&bg_styles.background_clip.0, idx)).into(),
+            text_clip: *get_cyclic(&bg_styles.background_clip.0, idx) == StyloBackgroundClip::Text,
             origin: (*get_cyclic(&bg_styles.background_origin.0, idx)).into(),
             attachment: *get_cyclic(&bg_styles.background_attachment.0, idx),
         }
@@ -123,6 +120,7 @@ impl<'a> ImageLayerStyles<'a> {
             repeat: get_cyclic(&svg_styles.mask_repeat.0, idx),
             size: get_cyclic(&svg_styles.mask_size.0, idx),
             clip: (*get_cyclic(&svg_styles.mask_clip.0, idx)).into(),
+            text_clip: false,
             origin: (*get_cyclic(&svg_styles.mask_origin.0, idx)).into(),
             // There is no `mask-attachment` property
             attachment: StyloBackgroundAttachment::Scroll,
@@ -137,15 +135,30 @@ impl ElementCx<'_, '_> {
         let layer_count = bg_styles.background_image.0.len();
 
         // The background color is clipped by the clip of the last layer in the list
-        let background_clip: BoxModelBox =
-            (*get_cyclic(&bg_styles.background_clip.0, layer_count - 1)).into();
+        let last_clip = *get_cyclic(&bg_styles.background_clip.0, layer_count - 1);
+        let background_clip: BoxModelBox = last_clip.into();
         let background_clip_path = self.box_path(background_clip);
 
         // Draw background color (if any)
-        self.draw_solid_bg(scene, &background_clip_path);
+        let mut text_run = last_clip == StyloBackgroundClip::Text;
+        if text_run {
+            self.begin_text_clip_group(scene);
+        }
+        // The canvas already paints this element's background color.
+        if self.context.canvas_background_node_id != Some(self.node.id) {
+            self.draw_solid_bg(scene, &background_clip_path);
+        }
 
         for idx in (0..layer_count).rev() {
             let layer = ImageLayerStyles::from_background(bg_styles, image_data, idx);
+            if layer.text_clip != text_run {
+                if text_run {
+                    self.end_text_clip_group(scene);
+                } else {
+                    self.begin_text_clip_group(scene);
+                }
+                text_run = layer.text_clip;
+            }
             if layer_paints_nothing(&layer) {
                 continue;
             }
@@ -154,6 +167,7 @@ impl ElementCx<'_, '_> {
             self.context.layer_manager.maybe_with_layer(
                 scene,
                 true,
+                peniko::BlendMode::default(),
                 1.0,
                 self.transform,
                 &background_clip_path,
@@ -164,14 +178,49 @@ impl ElementCx<'_, '_> {
                 },
             );
         }
+        if text_run {
+            self.end_text_clip_group(scene);
+        }
+    }
+
+    /// Starts an isolated group for `background-clip: text` layers; layers drawn
+    /// until [`end_text_clip_group`](Self::end_text_clip_group) are clipped to text.
+    fn begin_text_clip_group(&self, scene: &mut impl PaintScene) {
+        scene.push_layer(
+            Fill::NonZero,
+            Mix::Normal,
+            ALMOST_OPAQUE,
+            self.transform,
+            &self.frame.border_box_shape(),
+            None,
+            None,
+        );
+    }
+
+    /// Ends the group started by [`begin_text_clip_group`](Self::begin_text_clip_group):
+    /// draws the text mask in a `DestIn` layer, then pops both layers.
+    fn end_text_clip_group(&self, scene: &mut impl PaintScene) {
+        scene.push_layer(
+            Fill::NonZero,
+            BlendMode::new(Mix::Normal, Compose::DestIn),
+            1.0,
+            self.transform,
+            &self.frame.border_box_shape(),
+            None,
+            None,
+        );
+        self.context
+            .draw_text_mask(scene, self.node.id, self.transform, true);
+        scene.pop_layer();
+        scene.pop_layer();
     }
 
     /// The path of the given CSS box model box for this element
-    pub(super) fn box_path(&self, css_box: BoxModelBox) -> BezPath {
+    pub(super) fn box_path(&self, css_box: BoxModelBox) -> NonUniformRoundedRect {
         match css_box {
-            BoxModelBox::BorderBox => self.frame.border_box_path(),
-            BoxModelBox::PaddingBox => self.frame.padding_box_path(),
-            BoxModelBox::ContentBox => self.frame.content_box_path(),
+            BoxModelBox::BorderBox => self.frame.border_box_shape(),
+            BoxModelBox::PaddingBox => self.frame.padding_box_shape(),
+            BoxModelBox::ContentBox => self.frame.content_box_shape(),
         }
     }
 
@@ -179,8 +228,8 @@ impl ElementCx<'_, '_> {
     fn box_rect(&self, css_box: BoxModelBox) -> Rect {
         match css_box {
             BoxModelBox::BorderBox => self.frame.border_box,
-            BoxModelBox::PaddingBox => self.frame.padding_box,
-            BoxModelBox::ContentBox => self.frame.content_box,
+            BoxModelBox::PaddingBox => self.frame.padding_box(),
+            BoxModelBox::ContentBox => self.frame.content_box(),
         }
     }
 
@@ -219,43 +268,123 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    /// Paint the backgrounds of the table's column groups, columns, row groups and rows
+    /// (in that order, bottom to top: CSS 2.1 §17.5.1).
+    ///
+    /// These backgrounds are only painted behind the table's cells (not in the
+    /// `border-spacing` between them, nor where a row has no cell), so they are
+    /// painted cell by cell.
     pub(super) fn draw_table_row_backgrounds(&self, scene: &mut impl PaintScene) {
         let SpecialElementData::TableRoot(table) = &self.element.special_data else {
             return;
         };
-        let Some(grid_info) = &mut *table.computed_grid_info.borrow_mut() else {
-            return;
-        };
 
-        let cols = PhysicalTracks::from_tracks(&grid_info.columns);
-        let inner_width = cols.span() as f64;
-
-        let rows = PhysicalTracks::from_tracks(&grid_info.rows);
-        let row_origin = rows.origin();
-        for (row, row_position) in table.rows.iter().zip(rows.iter()) {
-            let row_node = &self.context.dom.get_node(row.node_id).unwrap();
-            let Some(style) = row_node.primary_styles() else {
-                continue;
-            };
-
-            let y = (row_position.start - row_origin) as f64;
-            let height = (row_position.end - row_position.start) as f64;
-            let shape = Rect::new(0.0, y, inner_width, y + height).scale_from_origin(self.scale);
-
+        let background_color = |node_id: NodeId| -> Option<Color> {
+            let node = self.context.dom.get_node(node_id)?;
+            let style = node.primary_styles()?;
             let current_color = style.clone_color();
-            let background_color = &style.get_background().background_color;
-            let bg_color = background_color
+            let color = style
+                .get_background()
+                .background_color
                 .resolve_to_absolute(&current_color)
                 .as_srgb_color();
+            (color != Color::TRANSPARENT).then_some(color)
+        };
 
-            if bg_color != Color::TRANSPARENT {
-                // Fill the color
-                scene.fill(Fill::NonZero, self.transform, bg_color, None, &shape);
+        // Resolve the (group, track) background colors once per track rather than once per cell
+        let column_colors: Vec<[Option<Color>; 2]> = table
+            .columns
+            .iter()
+            .map(|col| {
+                [
+                    col.group.and_then(background_color),
+                    background_color(col.node_id),
+                ]
+            })
+            .collect();
+        let row_colors: Vec<[Option<Color>; 2]> = table
+            .rows
+            .iter()
+            .map(|row| {
+                [
+                    row.group.and_then(background_color),
+                    background_color(row.node_id),
+                ]
+            })
+            .collect();
+        let has_color =
+            |colors: &[[Option<Color>; 2]]| colors.iter().flatten().any(Option::is_some);
+        if !has_color(&column_colors) && !has_color(&row_colors) {
+            return;
+        }
+
+        let cell_rect = |cell_id: NodeId| -> Option<Rect> {
+            let layout = self.context.dom.get_node(cell_id)?.final_layout();
+            Some(Rect::new(
+                layout.location.x as f64,
+                layout.location.y as f64,
+                (layout.location.x + layout.size.width) as f64,
+                (layout.location.y + layout.size.height) as f64,
+            ))
+        };
+
+        // In the collapsed borders model the borders are laid out as gutters between the
+        // cells, but a cell's border box (and so its background) extends to the middle of
+        // the borders around it. The gutter is split on a whole pixel so that the
+        // backgrounds of adjacent cells tile exactly.
+        let collapsed = table.border_collapse == BorderCollapse::Collapse;
+        let (gutter, bounds) = if collapsed {
+            let gap = table.style.gap.map(|gap| gap.into_raw().value() as f64);
+            let bounds = table
+                .cells
+                .iter()
+                .filter_map(|cell| cell_rect(cell.node_id))
+                .reduce(|a, b| a.union(b));
+            (Size::new(gap.width, gap.height), bounds)
+        } else {
+            (Size::ZERO, None)
+        };
+        let before = Size::new((gutter.width / 2.0).ceil(), (gutter.height / 2.0).ceil());
+        let after = gutter - before;
+
+        for cell in &table.cells {
+            let no_colors = [None, None];
+            let column = column_colors
+                .get(cell.column as usize)
+                .unwrap_or(&no_colors);
+            let row = row_colors.get(cell.row as usize).unwrap_or(&no_colors);
+            let mut colors = column.iter().chain(row).flatten().peekable();
+            if colors.peek().is_none() {
+                continue;
+            }
+            let Some(mut rect) = cell_rect(cell.node_id) else {
+                continue;
+            };
+            if let Some(bounds) = bounds {
+                rect = Rect::new(
+                    rect.x0 - before.width,
+                    rect.y0 - before.height,
+                    rect.x1 + after.width,
+                    rect.y1 + after.height,
+                )
+                .intersect(bounds);
+            }
+
+            let shape = rect.scale_from_origin(self.scale);
+            for color in colors {
+                scene.fill(
+                    Fill::NonZero,
+                    self.transform,
+                    *color,
+                    None,
+                    &shape,
+                    AntiAliasing::Enabled,
+                );
             }
         }
     }
 
-    fn draw_solid_bg(&self, scene: &mut impl PaintScene, shape: &BezPath) {
+    fn draw_solid_bg(&self, scene: &mut impl PaintScene, shape: &impl Shape) {
         let current_color = self.style.clone_color();
         let background_color = &self.style.get_background().background_color;
         let bg_color = background_color
@@ -264,7 +393,14 @@ impl ElementCx<'_, '_> {
 
         if bg_color != Color::TRANSPARENT {
             // Fill the color
-            scene.fill(Fill::NonZero, self.transform, bg_color, None, shape);
+            scene.fill(
+                Fill::NonZero,
+                self.transform,
+                bg_color,
+                None,
+                shape,
+                AntiAliasing::Enabled,
+            );
         }
     }
 
@@ -283,10 +419,15 @@ impl ElementCx<'_, '_> {
         let viewport_rect = Rect::new(
             0.0,
             0.0,
-            self.context.width as f64,
-            self.context.height as f64,
+            self.context.width as f64 / self.context.visual_zoom,
+            self.context.height as f64 / self.context.visual_zoom,
         );
-        let transform = Affine::translate((self.context.initial_x, self.context.initial_y));
+        let transform = if self.context.visual_zoom == 1.0 {
+            Affine::translate((self.context.initial_x, self.context.initial_y))
+        } else {
+            Affine::translate((self.context.initial_x, self.context.initial_y))
+                * Affine::scale(self.context.visual_zoom)
+        };
         (viewport_rect, transform)
     }
 
@@ -309,8 +450,6 @@ impl ElementCx<'_, '_> {
 
     #[cfg(feature = "svg")]
     fn draw_svg_image_layer(&self, scene: &mut impl PaintScene, layer: &ImageLayerStyles) {
-        use kurbo::Affine;
-
         let Some(bg_image) = layer.image_data else {
             return;
         };
@@ -331,8 +470,6 @@ impl ElementCx<'_, '_> {
 
         let frame_w = (origin_rect.width() / self.scale) as f32;
         let frame_h = (origin_rect.height() / self.scale) as f32;
-
-        let svg_size = svg.tree.size();
 
         // Size the SVG per the CSS default sizing algorithm
         // (https://drafts.csswg.org/css-images/#default-sizing). An SVG image
@@ -362,8 +499,11 @@ impl ElementCx<'_, '_> {
             return;
         }
 
-        let x_ratio = (bg_size.width / svg_size.width() as f64) * self.scale;
-        let y_ratio = (bg_size.height / svg_size.height() as f64) * self.scale;
+        let viewport = super::svg_viewport_affine(
+            svg,
+            (bg_size.width * self.scale) as f32,
+            (bg_size.height * self.scale) as f32,
+        );
 
         let bg_pos = compute_layer_position(
             layer,
@@ -376,9 +516,9 @@ impl ElementCx<'_, '_> {
                 origin_rect.x0 + bg_pos.x * self.scale,
                 origin_rect.y0 + bg_pos.y * self.scale,
             ))
-            * Affine::scale_non_uniform(x_ratio, y_ratio);
+            * viewport;
 
-        anyrender_svg::render_svg_tree(scene, &svg.tree, transform);
+        self.context.draw_svg_image(scene, &svg.tree, transform);
     }
 
     fn draw_raster_image_layer(&self, scene: &mut impl PaintScene, layer: &ImageLayerStyles) {
@@ -435,20 +575,20 @@ impl ElementCx<'_, '_> {
             y_ratio,
         );
 
-        let transform = base_transform
-            .pre_scale_non_uniform(x_ratio, y_ratio)
-            .then_translate(Vec2 {
-                x: x.translate,
-                y: y.translate,
-            });
+        let base_transform = base_transform.pre_translate(Vec2 {
+            x: x.translate,
+            y: y.translate,
+        });
         let tile_rect = Rect::new(0.0, 0.0, x.rect_len, y.rect_len);
 
         for hc in 0..y.count {
             for wc in 0..x.count {
-                let transform = transform.then_translate(Vec2 {
-                    x: wc as f64 * x.stride,
-                    y: hc as f64 * y.stride,
-                });
+                let transform = base_transform
+                    .pre_translate(Vec2 {
+                        x: wc as f64 * x.stride,
+                        y: hc as f64 * y.stride,
+                    })
+                    .pre_scale_non_uniform(x_ratio, y_ratio);
 
                 scene.fill(
                     peniko::Fill::NonZero,
@@ -456,6 +596,7 @@ impl ElementCx<'_, '_> {
                     to_peniko_image(image_data, quality).as_ref(),
                     None,
                     &tile_rect,
+                    AntiAliasing::Enabled,
                 );
             }
         }
@@ -530,14 +671,14 @@ impl ElementCx<'_, '_> {
         );
         let brush = anyrender::Paint::Gradient(&gradient);
 
-        let transform = base_transform.then_translate(Vec2 {
+        let transform = base_transform.pre_translate(Vec2 {
             x: x.translate,
             y: y.translate,
         });
 
         for hc in 0..y.count {
             for wc in 0..x.count {
-                let transform = transform.then_translate(Vec2 {
+                let transform = transform.pre_translate(Vec2 {
                     x: wc as f64 * x.stride,
                     y: hc as f64 * y.stride,
                 });
@@ -548,6 +689,7 @@ impl ElementCx<'_, '_> {
                     brush.clone(),
                     gradient_transform,
                     &tile_rect,
+                    AntiAliasing::Enabled,
                 );
             }
         }

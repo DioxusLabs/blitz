@@ -1,17 +1,27 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use blitz_dom::{BaseDocument, DocumentConfig};
+use blitz_dom::{BaseDocument, DocumentConfig, StyleThreading};
 use blitz_html::{HtmlDocument, HtmlProvider};
-use blitz_traits::net::{Request, Url};
+use blitz_traits::net::Request;
+#[cfg(feature = "devtools")]
+use blitz_traits::shell::ShellProvider;
+#[cfg(feature = "devtools")]
+use dioxus_native::use_window_event;
+#[cfg(feature = "devtools")]
+use dioxus_native::winit::event::WindowEvent;
+#[cfg(feature = "devtools")]
+use dioxus_native::winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use dioxus_native::{NodeHandle, SubDocumentAttr, prelude::*};
 
+use crate::IS_MOBILE;
+#[cfg(feature = "cache")]
+use crate::StdNetProvider;
 use crate::about_pages::AboutPage;
 use crate::history::HistoryNav;
 use crate::icons::{self, IconButton};
 use crate::nav::{is_enter_key, open_in_external_browser, req_from_string};
 use crate::tab::{Tab, TabId, TabStoreExt, TabStoreImplExt, active_tab};
 use crate::url_suggestions::{Suggestion, SuggestionKind, UrlSuggester, UrlSuggestions};
-use crate::{IS_MOBILE, StdNetProvider};
 
 fn with_sub_doc(tab: Store<Tab>, mut cb: impl FnMut(&mut BaseDocument)) {
     let node_handle_lens = tab.node_handle();
@@ -30,7 +40,7 @@ pub fn Toolbar(
     mut url_input_value: Signal<String>,
     tabs: Store<Vec<Tab>>,
     active_tab_id: Signal<TabId>,
-    open_new_tab: Callback<Url>,
+    open_new_tab: Callback<Request>,
     mut show_fps: Signal<bool>,
 ) -> Element {
     let home_url = use_hook(|| AboutPage::NewTab.parsed_url());
@@ -156,7 +166,7 @@ pub fn Toolbar(
         // existing tab already showing the page if there is one, otherwise
         // open it in a new tab.
         if page == AboutPage::NewTab {
-            open_new_tab(page.parsed_url());
+            open_new_tab(Request::get(page.parsed_url()));
             return;
         }
         let existing = tabs.iter().find_map(|tab| {
@@ -167,7 +177,7 @@ pub fn Toolbar(
         });
         match existing {
             Some(id) => active_tab_id.set(id),
-            None => open_new_tab(page.parsed_url()),
+            None => open_new_tab(Request::get(page.parsed_url())),
         }
     });
     let open_action = use_callback(move |_| {
@@ -194,13 +204,13 @@ pub fn Toolbar(
         let config = DocumentConfig {
             viewport: None,
             base_url: None,
-            ua_stylesheets: None,
             net_provider: None,
             navigation_provider: None,
             shell_provider: None,
             html_parser_provider: Some(Arc::new(HtmlProvider)),
             font_ctx: Some(tab.loader_rc().font_ctx.clone()),
             media_type: None,
+            style_threading: StyleThreading::Parallel,
             ..Default::default()
         };
         let mut document = HtmlDocument::from_html(view_source_html, config).into_inner();
@@ -257,13 +267,58 @@ pub fn Toolbar(
         }
     });
 
-    let devtools_action = use_callback(move |_| {
-        menu_open.set(false);
-        let tab = active_tab(tabs, active_tab_id());
-        with_sub_doc(tab, |sub_doc| {
-            sub_doc.devtools_mut().toggle_highlight_hover()
+    #[cfg(feature = "devtools")]
+    let open_devtools_action = {
+        let shell_provider = use_context::<Arc<dyn ShellProvider>>();
+        use_callback(move |_| {
+            menu_open.set(false);
+            let tab = active_tab(tabs, active_tab_id());
+            // About pages are rendered into the browser UI's own document
+            // rather than a sub-document
+            let mut doc_id = url_input_handle.peek().as_ref().map(|h| h.doc().id());
+            with_sub_doc(tab, |sub_doc| doc_id = Some(sub_doc.id()));
+            if let Some(doc_id) = doc_id {
+                shell_provider.open_devtools(doc_id);
+            }
+        })
+    };
+
+    // Chrome's devtools shortcuts: F12, and Cmd+Option+I (macOS) /
+    // Ctrl+Shift+I (other platforms)
+    #[cfg(feature = "devtools")]
+    {
+        let mut modifiers = ModifiersState::empty();
+        use_window_event(move |event, _target| match event {
+            WindowEvent::ModifiersChanged(new_modifiers) => {
+                modifiers = new_modifiers.state();
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state.is_pressed() && !event.repeat =>
+            {
+                let is_shortcut = match event.physical_key {
+                    PhysicalKey::Code(KeyCode::F12) => true,
+                    PhysicalKey::Code(KeyCode::KeyI) if cfg!(target_os = "macos") => {
+                        modifiers.meta_key() && modifiers.alt_key()
+                    }
+                    PhysicalKey::Code(KeyCode::KeyI) => {
+                        modifiers.control_key() && modifiers.shift_key()
+                    }
+                    _ => false,
+                };
+                if is_shortcut {
+                    open_devtools_action(());
+                }
+            }
+            _ => {}
         });
-    });
+    }
+
+    #[cfg(feature = "devtools")]
+    let open_devtools_item = rsx!(
+        div { class: "menu-item", onclick: move |_| open_devtools_action(()), "Open DevTools" }
+    );
+    #[cfg(not(feature = "devtools"))]
+    let open_devtools_item = rsx!();
 
     let incremental_action = use_callback(move |_| {
         menu_open.set(false);
@@ -376,15 +431,15 @@ pub fn Toolbar(
                     onkeydown: move |evt| {
                         let key = evt.key();
                         match &key {
-                            Key::ArrowDown => {
+                            Key::Named(NamedKey::ArrowDown) => {
                                 evt.prevent_default();
                                 move_selection_down(());
                             }
-                            Key::ArrowUp => {
+                            Key::Named(NamedKey::ArrowUp) => {
                                 evt.prevent_default();
                                 move_selection_up(());
                             }
-                            Key::Escape => {
+                            Key::Named(NamedKey::Escape) => {
                                 evt.prevent_default();
                                 blur_urlbar(());
                             }
@@ -430,7 +485,7 @@ pub fn Toolbar(
                         }
                         {screenshot_item}
                         {capture_item}
-                        div { class: "menu-item", onclick: move |_| devtools_action(()), "Toggle DevTools" }
+                        {open_devtools_item}
                         div { class: "menu-item", onclick: move |_| incremental_action(()),
                             if incremental_layout() { "Disable Incremental Layout" } else { "Enable Incremental Layout" }
                         }

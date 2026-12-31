@@ -15,12 +15,12 @@ fn create_renderer() -> anyrender_vello::VelloWindowRenderer {
     )
 }
 
-#[cfg(feature = "vello-hybrid")]
+#[cfg(feature = "vello-gpu")]
 /// Create renderer
-fn create_renderer() -> anyrender_vello_hybrid::VelloHybridWindowRenderer {
-    use anyrender_vello_hybrid::{VelloHybridRendererOptions, VelloHybridWindowRenderer};
-    VelloHybridWindowRenderer::with_options(
-        VelloHybridRendererOptions::default()
+fn create_renderer() -> anyrender_vello_gpu::VelloGpuWindowRenderer {
+    use anyrender_vello_gpu::{VelloGpuRendererOptions, VelloGpuWindowRenderer};
+    VelloGpuWindowRenderer::with_options(
+        VelloGpuRendererOptions::default()
             .features(FEATURES)
             .limits(limits()),
     )
@@ -48,7 +48,7 @@ pub fn launch_html() {
     application.add_window(window);
 
     // Run event loop
-    event_loop.run_app(application).unwrap()
+    event_loop.run_app(Box::new(application)).unwrap()
 }
 
 static HTML: &str = r#"

@@ -1,7 +1,7 @@
 use markup5ever::{LocalName, local_name};
 use taffy::{
-    AvailableSpace, BoxSizing, CoreStyle, LayoutInput, LayoutOutput, MaybeMath, MaybeResolve,
-    RequestedAxis, ResolveOrZero as _, RunMode, Size, SizingMode,
+    AvailableSpace, BoxSizing, CalcHandle, CoreStyle, LayoutInput, LayoutOutput, MaybeMath,
+    MaybeResolve, RequestedAxis, ResolveOrZero as _, RunMode, Size, SizingMode,
 };
 
 /// Whether an element is a replaced element laid out as a leaf box with an
@@ -17,7 +17,7 @@ pub(crate) fn is_replaced_element(tag_name: &LocalName) -> bool {
 }
 
 /// The intrinsic dimensions of a replaced element per CSS Images 3
-/// (https://drafts.csswg.org/css-images/#intrinsic-dimensions): an intrinsic
+/// (<https://drafts.csswg.org/css-images/#intrinsic-dimensions>): an intrinsic
 /// width, an intrinsic height, and an intrinsic aspect ratio, each of which
 /// may independently be absent.
 #[derive(Debug, Clone, Copy, Default)]
@@ -52,7 +52,7 @@ enum Violation {
 pub fn compute_replaced_layout(
     inputs: LayoutInput,
     style: &impl CoreStyle,
-    resolve_calc_value: impl Fn(*const (), f32) -> f32,
+    resolve_calc_value: impl Fn(CalcHandle, f32) -> f32,
     context: &ReplacedContext,
 ) -> LayoutOutput {
     let LayoutInput {
@@ -82,8 +82,8 @@ pub fn compute_replaced_layout(
         Size::ZERO
     };
 
-    // The scrollable overflow rect is measured from the scroll origin at the
-    // padding-box corner: the content-box size offset by the start padding. A
+    // The scrollable overflow rect is measured from the client area's
+    // top-left corner: the content-box size offset by the start padding. A
     // scroll container's own padding at the end of the content is part of its
     // scrollable overflow region, so it is included. Boxes that are not scroll
     // containers do not extend their overflow region by their own padding.
@@ -95,24 +95,35 @@ pub fn compute_replaced_layout(
     let overflow_rect_for = |content_box_size: Size<f32>| {
         let start_padding = if is_rtl { padding.right } else { padding.left };
         let end_padding = if is_rtl { padding.left } else { padding.right };
-        taffy::Rect {
-            left: 0.0,
-            right: start_padding
-                + content_box_size.width
-                + if is_scroll_container {
-                    end_padding
+        let client_width = content_box_size.width + padding.left + padding.right;
+        taffy::ScrollableOverflow::new(
+            taffy::Rect {
+                left: 0.0,
+                right: if is_rtl {
+                    client_width
                 } else {
-                    0.0
+                    start_padding
+                        + content_box_size.width
+                        + if is_scroll_container {
+                            end_padding
+                        } else {
+                            0.0
+                        }
                 },
-            top: 0.0,
-            bottom: padding.top
-                + content_box_size.height
-                + if is_scroll_container {
-                    padding.bottom
-                } else {
-                    0.0
-                },
-        }
+                top: 0.0,
+                bottom: padding.top
+                    + content_box_size.height
+                    + if is_scroll_container {
+                        padding.bottom
+                    } else {
+                        0.0
+                    },
+            },
+            taffy::Point {
+                x: is_scroll_container && is_rtl,
+                y: false,
+            },
+        )
     };
 
     // Return early if both width and height are known
@@ -141,10 +152,8 @@ pub fn compute_replaced_layout(
     // element get no preferred aspect ratio at all.
     let is_usable_ratio = |ratio: &f32| ratio.is_finite() && *ratio > 0.0;
     let intrinsic = context.intrinsic_sizes;
-    let aspect_ratio: Option<f32> = style
-        .aspect_ratio()
-        .filter(is_usable_ratio)
-        .or(intrinsic.ratio.filter(is_usable_ratio));
+    let style_aspect_ratio = style.aspect_ratio().filter(is_usable_ratio);
+    let aspect_ratio: Option<f32> = style_aspect_ratio.or(intrinsic.ratio.filter(is_usable_ratio));
 
     // Concrete object size per the CSS default sizing algorithm with no
     // specified size (https://drafts.csswg.org/css-images/#default-sizing):
@@ -175,10 +184,18 @@ pub fn compute_replaced_layout(
         },
         (None, None) => match intrinsic_ratio {
             Some(ratio) => {
-                if let AvailableSpace::Definite(available_width) = available_space.width {
+                // A ratio-only replaced element stretches to fit the width it is laid out
+                // in: the available width if definite, else (under a max-content constraint)
+                // its containing block, per CSS2 §10.3.2.
+                let stretch_fit_width = match available_space.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    AvailableSpace::MaxContent => parent_size.width,
+                    AvailableSpace::MinContent => None,
+                };
+                if let Some(width) = stretch_fit_width {
                     Size {
-                        width: available_width,
-                        height: available_width / ratio,
+                        width,
+                        height: width / ratio,
                     }
                 } else {
                     // Contain within the default object size
@@ -192,7 +209,19 @@ pub fn compute_replaced_layout(
             None => default_size,
         },
     };
+    // The `aspect-ratio` property coerces the natural height to match the natural width, in the
+    // box-sizing box (https://github.com/w3c/csswg-drafts/issues/11236).
+    let inherent_size = match style_aspect_ratio {
+        Some(ratio) => Size {
+            width: inherent_size.width,
+            height: ((inherent_size.width + box_sizing_adjustment.width) / ratio
+                - box_sizing_adjustment.height)
+                .max(0.0),
+        },
+        None => inherent_size,
+    };
 
+    // Percentages are only resolved against zero in the inline axis.
     // See https://www.w3.org/TR/css-sizing-3/#replaced-percentage-min-contribution
     let basis_for_max_and_preferred = Size {
         width: if available_space.width == AvailableSpace::MinContent {
@@ -200,29 +229,55 @@ pub fn compute_replaced_layout(
         } else {
             parent_size.width
         },
-        height: if available_space.height == AvailableSpace::MinContent {
-            Some(0.0)
-        } else {
-            parent_size.height
-        },
+        height: parent_size.height,
+    };
+
+    // `stretch` fills the containing block (less margins) when its size is definite, and
+    // behaves as `auto` otherwise. The content size can't be negative.
+    // See https://drafts.csswg.org/css-sizing-4/#stretch-fit-sizing
+    let margin = style
+        .margin()
+        .resolve_or_zero(parent_size.width, &resolve_calc_value);
+    let stretch_size = Size {
+        width: parent_size
+            .width
+            .filter(|_| available_space.width.is_definite())
+            .map(|width| (width - margin.horizontal_axis_sum() - pb_sum.width).max(0.0)),
+        height: parent_size
+            .height
+            .filter(|_| available_space.height.is_definite())
+            .map(|height| (height - margin.vertical_axis_sum() - pb_sum.height).max(0.0)),
     };
 
     // Resolve sizes
-    let style_size = style
-        .size()
+    let size_style = style.size();
+    let style_size = size_style
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
+    let style_size = Size {
+        width: if size_style.width.is_stretch() {
+            stretch_size.width
+        } else {
+            style_size.width
+        },
+        height: if size_style.height.is_stretch() {
+            stretch_size.height
+        } else {
+            style_size.height
+        },
+    };
     let mut min_size = style
         .min_size()
         .maybe_resolve(parent_size, &resolve_calc_value)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
     let max_size = style
         .max_size()
         .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
-        .or(available_space.into_options())
-        .maybe_min(available_space.into_options())
         .maybe_max(min_size)
-        .maybe_sub(box_sizing_adjustment);
+        .maybe_sub(box_sizing_adjustment)
+        .maybe_max(Size::ZERO);
 
     // For ContentSize mode, ignore preferred/min size styles in the axis being measured: the
     // parent layout algorithm applies them itself, and content-based measurement should return
@@ -252,6 +307,7 @@ pub fn compute_replaced_layout(
             .max_size()
             .maybe_resolve(basis_for_max_and_preferred, &resolve_calc_value)
             .maybe_sub(box_sizing_adjustment)
+            .maybe_max(Size::ZERO)
             .maybe_max(min_size);
 
         let content_box_known_dimensions = known_dimensions.maybe_sub(pb_sum);
@@ -395,4 +451,13 @@ pub fn compute_replaced_layout(
     };
 
     LayoutOutput::from_sizes(size + pb_sum, overflow_rect_for(size))
+}
+
+/// Inline-level elements that are laid out as atomic inline boxes (with their own
+/// layout box) rather than being flattened into the surrounding text layout.
+pub(crate) fn is_inline_box_element(tag_name: &LocalName) -> bool {
+    is_replaced_element(tag_name)
+        || *tag_name == local_name!("input")
+        || *tag_name == local_name!("textarea")
+        || *tag_name == local_name!("button")
 }

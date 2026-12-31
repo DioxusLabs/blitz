@@ -4,25 +4,28 @@
 //!
 //! ## Feature flags
 //!  - `default`: Enables the features listed below.
-//!  - `accessibility`: Enables [`accesskit`] accessibility support.
-//!  - `hot-reload`: Enables hot-reloading of Dioxus RSX.
+//!  - `winit`: Enables `winit` integration (default event loop, Android activity helpers, X11 drag-and-drop workaround, and WASM canvas sizing fallback). Disable to depend only on `winit-core`.
+//!  - `accessibility`: Enables `accesskit` accessibility support.
+//!  - `file-dialog`: Enables native file dialogs.
 //!  - `tracing`: Enables tracing support.
 
 mod application;
 mod convert_events;
+mod dnd;
 mod event;
-mod net;
+mod input;
+mod platform_prefs;
 mod window;
 
 #[cfg(feature = "accessibility")]
 mod accessibility;
+#[cfg(feature = "devtools")]
+mod devtools;
 
 pub use crate::application::BlitzApplication;
 pub use crate::event::{BlitzShellEvent, BlitzShellProxy};
+pub use crate::input::ViewInputState;
 pub use crate::window::{View, WindowConfig};
-
-#[cfg(feature = "data-uri")]
-pub use crate::net::DataUriNetProvider;
 
 #[cfg(all(
     feature = "file-dialog",
@@ -38,12 +41,15 @@ pub use crate::net::DataUriNetProvider;
 ))]
 use blitz_traits::shell::FileDialogFilter;
 use blitz_traits::shell::ShellProvider;
+use dpi::{LogicalPosition, LogicalSize};
 use std::sync::{Arc, Mutex};
-use winit::cursor::{Cursor, CursorIcon};
-use winit::dpi::{LogicalPosition, LogicalSize};
-pub use winit::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
-pub use winit::window::Window;
-use winit::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
+#[cfg(feature = "winit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "winit")))]
+pub use winit::event_loop::EventLoop;
+use winit_core::cursor::{Cursor, CursorIcon};
+pub use winit_core::event_loop::{ControlFlow, EventLoopProxy};
+pub use winit_core::window::Window;
+use winit_core::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData};
 
 #[derive(Default)]
 pub struct Config {
@@ -51,6 +57,8 @@ pub struct Config {
     pub base_url: Option<String>,
 }
 
+#[cfg(feature = "winit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "winit")))]
 /// Build an event loop for the application
 pub fn create_default_event_loop() -> EventLoop {
     let mut ev_builder = EventLoop::builder();
@@ -66,18 +74,39 @@ pub fn create_default_event_loop() -> EventLoop {
     event_loop
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(
+    target_os = "android",
+    any(feature = "winit", feature = "accessibility")
+))]
 static ANDROID_APP: std::sync::OnceLock<android_activity::AndroidApp> = std::sync::OnceLock::new();
 
-#[cfg(target_os = "android")]
-#[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
+#[cfg(all(
+    target_os = "android",
+    any(feature = "winit", feature = "accessibility")
+))]
+#[cfg_attr(
+    docsrs,
+    doc(cfg(all(
+        target_os = "android",
+        any(feature = "winit", feature = "accessibility")
+    )))
+)]
 /// Set the current [`AndroidApp`](android_activity::AndroidApp).
 pub fn set_android_app(app: android_activity::AndroidApp) {
     ANDROID_APP.set(app).unwrap()
 }
 
-#[cfg(target_os = "android")]
-#[cfg_attr(docsrs, doc(cfg(target_os = "android")))]
+#[cfg(all(
+    target_os = "android",
+    any(feature = "winit", feature = "accessibility")
+))]
+#[cfg_attr(
+    docsrs,
+    doc(cfg(all(
+        target_os = "android",
+        any(feature = "winit", feature = "accessibility")
+    )))
+)]
 /// Get the current [`AndroidApp`](android_activity::AndroidApp).
 /// This will panic if the android activity has not been setup with [`set_android_app`].
 pub fn current_android_app() -> android_activity::AndroidApp {
@@ -87,15 +116,17 @@ pub fn current_android_app() -> android_activity::AndroidApp {
 pub struct BlitzShellProvider {
     window: Arc<dyn Window>,
     proxy: BlitzShellProxy,
+    doc_id: usize,
     /// The most recently reported IME cursor area (logical position and size). Winit requires
     /// an initial cursor area when enabling the IME with the `cursor_area` capability.
     ime_cursor_area: Mutex<(LogicalPosition<f32>, LogicalSize<f32>)>,
 }
 impl BlitzShellProvider {
-    pub fn new(window: Arc<dyn Window>, proxy: BlitzShellProxy) -> Self {
+    pub fn new(window: Arc<dyn Window>, proxy: BlitzShellProxy, doc_id: usize) -> Self {
         Self {
             window,
             proxy,
+            doc_id,
             ime_cursor_area: Mutex::new(Default::default()),
         }
     }
@@ -103,7 +134,9 @@ impl BlitzShellProvider {
 
 impl ShellProvider for BlitzShellProvider {
     fn request_redraw(&self) {
-        self.window.request_redraw();
+        self.proxy.send_event(BlitzShellEvent::RequestRedraw {
+            doc_id: self.doc_id,
+        });
     }
     fn set_cursor(&self, icon: Option<CursorIcon>) {
         match icon {
@@ -163,40 +196,24 @@ impl ShellProvider for BlitzShellProvider {
         let _ = self.window.drag_window();
     }
 
-    #[cfg(all(
-        feature = "clipboard",
-        any(
-            target_os = "windows",
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "dragonfly",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd"
-        )
-    ))]
-    fn get_clipboard_text(&self) -> Result<String, blitz_traits::shell::ClipboardError> {
-        let mut cb = arboard::Clipboard::new().unwrap();
-        cb.get_text()
-            .map_err(|_| blitz_traits::shell::ClipboardError)
+    #[cfg(feature = "devtools")]
+    fn open_devtools(&self, doc_id: usize) {
+        self.proxy
+            .send_event(BlitzShellEvent::OpenDevtools { doc_id });
     }
 
-    #[cfg(all(
-        feature = "clipboard",
-        any(
-            target_os = "windows",
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "dragonfly",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd"
-        )
-    ))]
+    fn request_clipboard_text(&self) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.proxy
+            .send_event(BlitzShellEvent::RequestClipboardText {
+                window_id: self.window.id(),
+            });
+        Ok(())
+    }
+
     fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
-        let mut cb = arboard::Clipboard::new().unwrap();
-        cb.set_text(text.to_owned())
-            .map_err(|_| blitz_traits::shell::ClipboardError)
+        self.proxy
+            .send_event(BlitzShellEvent::SetClipboardText { text });
+        Ok(())
     }
 
     #[cfg(all(

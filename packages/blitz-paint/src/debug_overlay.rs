@@ -1,6 +1,7 @@
-use anyrender::PaintScene;
+use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::{BaseDocument, NodeId};
 use kurbo::{Affine, Rect, Vec2};
+use style::computed_values::position::T as Position;
 
 use crate::color::Color;
 
@@ -28,6 +29,7 @@ pub(crate) fn render_debug_overlay(
                 fill_color,
                 None,
                 &rect,
+                AntiAliasing::Enabled,
             );
         }
         return;
@@ -58,15 +60,26 @@ pub(crate) fn render_debug_overlay(
 
     let mut abs_x = x;
     let mut abs_y = y;
-    while let Some(parent_id) = node.layout_parent.get() {
+    // A fixed box whose containing block is the root element does not scroll
+    // with it (nor with the viewport).
+    let mut fixed_to_viewport = false;
+    while let Some(parent_id) = node.containing_block() {
+        let child_is_fixed = node.position() == Position::Fixed;
         node = &dom.as_ref().tree()[parent_id];
+        fixed_to_viewport = child_is_fixed && node.is_root_element();
         let taffy::Point { x, y } = node.final_layout().location;
-        abs_x += x - node.scroll_offset().x as f32;
-        abs_y += y - node.scroll_offset().y as f32;
+        abs_x += x;
+        abs_y += y;
+        if !fixed_to_viewport {
+            abs_x -= node.scroll_offset().x as f32;
+            abs_y -= node.scroll_offset().y as f32;
+        }
     }
 
-    abs_x -= viewport_scroll.x as f32;
-    abs_y -= viewport_scroll.y as f32;
+    if !fixed_to_viewport {
+        abs_x -= viewport_scroll.x as f32;
+        abs_y -= viewport_scroll.y as f32;
+    }
 
     // Note: initial_x/initial_y are already in physical (scaled) pixels so they must be added after scaling
     // the other values
@@ -82,7 +95,14 @@ pub(crate) fn render_debug_overlay(
     let transform = Affine::translate(base_translation + Vec2::new(scaled_pb.left, scaled_pb.top));
     let rect = Rect::new(0.0, 0.0, content_width, content_height);
     let fill_color = Color::from_rgba8(66, 144, 245, 128); // blue
-    scene.fill(peniko::Fill::NonZero, transform, fill_color, None, &rect);
+    scene.fill(
+        peniko::Fill::NonZero,
+        transform,
+        fill_color,
+        None,
+        &rect,
+        AntiAliasing::Enabled,
+    );
 
     let padding_color = Color::from_rgba8(81, 144, 66, 128); // green
     draw_cutout_rect(
@@ -132,6 +152,7 @@ fn draw_cutout_rect(
             color,
             None,
             &Rect::new(0.0, 0.0, width, height),
+            AntiAliasing::Enabled,
         );
     };
 

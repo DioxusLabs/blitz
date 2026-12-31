@@ -1,6 +1,6 @@
 //! Utility functions for capturing screenshots
 
-use anyrender::PaintScene;
+use anyrender::{AntiAliasing, PaintScene};
 use blitz_paint::paint_scene;
 use peniko::Fill;
 use peniko::kurbo::Rect;
@@ -83,7 +83,6 @@ fn render_scene(
     scene: &mut impl PaintScene,
     size: RenderSize,
 ) -> (u32, u32) {
-    let scale = doc.viewport().scale_f64();
     let (render_width, render_height) = size.resolve(doc);
 
     scene.fill(
@@ -92,8 +91,9 @@ fn render_scene(
         blitz_dom::util::Color::WHITE,
         Default::default(),
         &Rect::new(0.0, 0.0, render_width as f64, render_height as f64),
+        AntiAliasing::Enabled,
     );
-    paint_scene(scene, doc, scale, render_width, render_height, 0, 0);
+    paint_scene(scene, doc, 1.0, render_width, render_height, 0, 0);
 
     (render_width, render_height)
 }

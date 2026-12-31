@@ -122,7 +122,7 @@ jobs:
         if: ${{ matrix.platform.use_git_cli == false }}
         uses: taiki-e/install-action@v2
         with:
-          tool: dioxus-cli@0.7.8
+          tool: dioxus-cli@0.8.0-alpha.4
 
       - name: Install Dioxus CLI (git)
         if: ${{ matrix.platform.use_git_cli == true }}
@@ -144,14 +144,43 @@ jobs:
           large-packages: false
           swap-storage: false
 
-      - uses: awalsh128/cache-apt-pkgs-action@latest
+      - name: Install Linux dependencies
         if: ${{ startsWith(matrix.platform.os, 'ubuntu') }}
+        run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
+
+      # The skia-binaries prebuilt for Android are built with NDK r30, whose libc++ the runner's default NDK (r27) can't link
+      - name: Use latest Android NDK
+        if: ${{ matrix.platform.target == 'aarch64-linux-android' }}
+        run: |
+          for var in ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT NDK_HOME; do
+            echo "$var=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          done
+
+      - name: Cache Android Gradle dependencies
+        if: ${{ matrix.platform.target == 'aarch64-linux-android' }}
+        uses: actions/cache@v5
         with:
-          packages: libfontconfig1-dev
-          version: 1.0
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('.github/workflows/publish-browser.yml') }}
+          restore-keys: gradle-android-
 
       - name: Bundle browser
-        run: dx bundle --package browser --release --profile production --target ${{ matrix.platform.target }} --locked --verbose --trace ${{ matrix.platform.args }}
+        shell: bash
+        run: |
+          attempts=${{ (startsWith(matrix.platform.os, 'macos') || matrix.platform.target == 'aarch64-linux-android') && 3 || 1 }}
+          for ((attempt = 1; attempt <= attempts; attempt++)); do
+            if dx bundle --package browser --release --profile production --target ${{ matrix.platform.target }} --locked --verbose --trace ${{ matrix.platform.args }}; then
+              exit 0
+            else
+              status=$?
+            fi
+            if ((attempt == attempts)); then
+              exit "$status"
+            fi
+            sleep 30
+          done
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
