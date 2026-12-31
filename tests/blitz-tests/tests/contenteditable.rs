@@ -291,3 +291,62 @@ fn inline_cursor_rect_accounts_for_page_scroll_and_scale() {
         );
     }
 }
+
+#[test]
+fn contenteditable_is_inherited_and_clicks_focus_the_outermost_host() {
+    let mut harness = Harness::from_html(
+        r##"<html><body style="margin:0">
+            <div id="editor" contenteditable>
+                <p><a id="link" href="#">link</a></p>
+                <div id="nested" contenteditable="true">nested</div>
+                <div contenteditable="false">
+                    <a id="island-link" href="#">link</a>
+                    <div id="island-host" contenteditable>host</div>
+                </div>
+            </div>
+        </body></html>"##,
+    );
+    let cases = [
+        ("#link", true, "#editor"),
+        ("#nested", true, "#editor"),
+        ("#island-link", false, "#island-link"),
+        ("#island-host", true, "#island-host"),
+    ];
+    for (selector, editable, focused) in cases {
+        let node = harness.node(selector);
+        let is_editable = harness.doc.get_node(node).unwrap().is_contenteditable();
+        assert_eq!(is_editable, editable, "{selector}");
+        harness.click(selector);
+        assert_eq!(harness.focused(), Some(harness.node(focused)), "{selector}");
+    }
+}
+
+#[test]
+fn contenteditable_updates_descendants_on_attribute_change_and_insertion() {
+    let shell = Arc::new(RecordingShell::default());
+    let mut doc = make_doc(
+        r##"<div id="editor"><p id="p" tabindex="0"><a id="link" href="#">link</a></p></div>
+        <a id="outside" href="#">outside</a>"##,
+        shell.clone(),
+    );
+    let [editor, p, link, outside] =
+        ["#editor", "#p", "#link", "#outside"].map(|selector| node_id(&doc, selector));
+    doc.set_focus_to(p);
+
+    doc.mutate()
+        .set_attribute(editor, contenteditable_attr(), "true");
+    let node = |doc: &HtmlDocument, id| {
+        let node = doc.get_node(id).unwrap();
+        (node.is_contenteditable(), node.is_focussable())
+    };
+    assert_eq!(node(&doc, link), (true, false));
+    assert_eq!(*shell.ime_enabled.lock().unwrap(), [true]);
+
+    doc.mutate().append_children(p, &[outside]);
+    assert_eq!(node(&doc, outside), (true, false));
+
+    doc.mutate().clear_attribute(editor, contenteditable_attr());
+    assert_eq!(node(&doc, link), (false, true));
+    assert_eq!(node(&doc, outside), (false, true));
+    assert_eq!(*shell.ime_enabled.lock().unwrap(), [true, false]);
+}

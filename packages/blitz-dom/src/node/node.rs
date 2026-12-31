@@ -63,6 +63,9 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
+        /// Whether the node is editable, from its own `contenteditable` attribute or inherited
+        /// from its parent. Only kept up to date for nodes that are in the document.
+        const IS_CONTENTEDITABLE = 0b00010000;
     }
 }
 
@@ -80,6 +83,11 @@ impl NodeFlags {
     #[inline(always)]
     pub fn is_in_document(&self) -> bool {
         self.contains(Self::IS_IN_DOCUMENT)
+    }
+
+    #[inline(always)]
+    pub fn is_contenteditable(&self) -> bool {
+        self.contains(Self::IS_CONTENTEDITABLE)
     }
 
     #[inline(always)]
@@ -815,15 +823,57 @@ impl Node {
             .is_some_and(|data| data.element_state.contains(ElementState::FOCUS_WITHIN))
     }
 
-    /// See [`ElementData::has_contenteditable_attr`]
-    pub fn has_contenteditable_attr(&self) -> bool {
-        self.element_data()
-            .is_some_and(ElementData::has_contenteditable_attr)
+    /// Whether this node is editable, either because of its own `contenteditable` attribute or
+    /// one inherited from an ancestor (the DOM's `isContentEditable`).
+    pub fn is_contenteditable(&self) -> bool {
+        self.flags.is_contenteditable()
     }
 
+    /// Whether this node is the outermost element of a `contenteditable` region.
+    pub fn is_editing_host(&self) -> bool {
+        self.is_contenteditable() && !self.parent_is_contenteditable()
+    }
+
+    fn parent_is_contenteditable(&self) -> bool {
+        self.parent
+            .is_some_and(|parent| self.with(parent).is_contenteditable())
+    }
+
+    /// Recompute whether this node is editable from its attribute and its parent.
+    /// Returns whether that changed.
+    pub(crate) fn flush_is_contenteditable(&mut self) -> bool {
+        let is_contenteditable = self
+            .element_data()
+            .and_then(|element| element.contenteditable_attr())
+            .unwrap_or_else(|| self.parent_is_contenteditable());
+        let changed = is_contenteditable != self.is_contenteditable();
+        self.flags
+            .set(NodeFlags::IS_CONTENTEDITABLE, is_contenteditable);
+        changed
+    }
+
+    pub(crate) fn flush_is_focussable(&mut self) {
+        let (is_contenteditable, is_editing_host) =
+            (self.is_contenteditable(), self.is_editing_host());
+        if let Some(element) = self.element_data_mut() {
+            element.flush_is_focussable(is_contenteditable, is_editing_host);
+        }
+    }
+
+    /// Whether the IME should be enabled while this node is focussed
     pub(crate) fn supports_ime(&self) -> bool {
-        self.element_data()
-            .is_some_and(|elem| elem.text_input_data().is_some() || elem.has_contenteditable_attr())
+        let Some(element) = self.element_data() else {
+            return false;
+        };
+        let is_control = [
+            local_name!("input"),
+            local_name!("textarea"),
+            local_name!("select"),
+            local_name!("button"),
+            local_name!("iframe"),
+        ]
+        .contains(&element.name.local);
+        element.text_input_data().is_some() || (self.is_contenteditable() && !is_control)
     }
 
     pub fn focus(&mut self, shell_provider: Arc<dyn ShellProvider>) {

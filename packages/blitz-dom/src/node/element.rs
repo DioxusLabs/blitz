@@ -464,7 +464,7 @@ impl ElementData {
             layout_data: None,
             transform: None,
         };
-        data.flush_is_focussable();
+        data.flush_is_focussable(false, false);
         data.flush_link_state();
 
         // Mirror the `checked` attribute into the element state so that `:checked`
@@ -723,19 +723,26 @@ impl ElementData {
         }
     }
 
-    /// Whether this element's own `contenteditable` attribute makes it editable (`""`, `"true"`,
-    /// or `"plaintext-only"`, ASCII case-insensitive). Unlike the DOM's `isContentEditable`,
-    /// this doesn't account for editability inherited from an ancestor.
-    pub fn has_contenteditable_attr(&self) -> bool {
-        self.attr(local_name!("contenteditable"))
-            .is_some_and(|val| {
-                val.is_empty()
-                    || val.eq_ignore_ascii_case("true")
-                    || val.eq_ignore_ascii_case("plaintext-only")
-            })
+    /// The editability set by this element's own `contenteditable` attribute, or `None` if it
+    /// is inherited (the attribute is missing or invalid).
+    pub(crate) fn contenteditable_attr(&self) -> Option<bool> {
+        let value = self.attr(local_name!("contenteditable"))?;
+        if value.is_empty()
+            || value.eq_ignore_ascii_case("true")
+            || value.eq_ignore_ascii_case("plaintext-only")
+        {
+            Some(true)
+        } else if value.eq_ignore_ascii_case("false") {
+            Some(false)
+        } else {
+            None
+        }
     }
 
-    pub fn flush_is_focussable(&mut self) {
+    /// `is_contenteditable` and `is_editing_host` are the values of the node's methods of the
+    /// same names. Use [`Node::flush_is_focussable`](super::Node::flush_is_focussable) for an
+    /// element that is in the tree.
+    pub(crate) fn flush_is_focussable(&mut self, is_contenteditable: bool, is_editing_host: bool) {
         let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
         let contains_sub_document: bool = self.sub_doc_data().is_some();
@@ -750,13 +757,14 @@ impl ElementData {
                         //   - <a> or <area> with href attribute
                         //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
                         //   - <summary> element that provides summary for a <details> element.
-                        //   - elements with an editable contenteditable attribute.
+                        //   - contenteditable editing hosts.
+                        // A link inside an editing host is not focusable: clicking it focuses the host.
 
-                        if self.has_contenteditable_attr() {
+                        if is_editing_host {
                             true
                         } else if [local_name!("a"), local_name!("area")].contains(&self.name.local)
                         {
-                            self.attr(local_name!("href")).is_some()
+                            !is_contenteditable && self.attr(local_name!("href")).is_some()
                         } else {
                             const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [
                                 local_name!("button"),

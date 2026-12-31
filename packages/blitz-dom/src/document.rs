@@ -2395,7 +2395,7 @@ impl BaseDocument {
     /// Report the focussed text input's caret rectangle to the shell as the IME cursor area,
     /// if it has changed since it was last reported. Must be called after layout.
     ///
-    /// Only runs for built-in text inputs; `contenteditable` hosts manage their own caret
+    /// Only runs for built-in text inputs; `contenteditable` elements manage their own caret
     /// area via [`set_ime_cursor_area`](Self::set_ime_cursor_area).
     pub(crate) fn sync_ime_cursor_area(&mut self) {
         let Some(node) = self.focus_node_id.and_then(|id| self.get_node(id)) else {
