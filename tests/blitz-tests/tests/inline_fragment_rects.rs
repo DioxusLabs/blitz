@@ -148,3 +148,53 @@ fn offset_sizes_use_unrounded_border_box() {
         assert_eq!(rect.height.round(), 11.0, "{writing_mode}");
     }
 }
+
+#[test]
+fn inline_client_rects_follow_transforms_but_offsets_do_not() {
+    use blitz_test_harness::Harness;
+
+    let page = |outer: &str, inner: &str| {
+        Harness::from_html(&format!(
+            "<style>body {{ margin: 0 }} div {{ transform-origin: 0 0 }}</style>\
+             <section style='{outer}'>\
+             <div style='{inner}'><span id=s>one<br>two</span></div></section>"
+        ))
+    };
+    let plain = page("", "");
+    let scaled = page("transform: translate(17px, 23px)", "transform: scale(2)");
+    let a = plain.node("#s");
+    let b = scaled.node("#s");
+    let before = plain.base().node_client_rects(a);
+    let after = scaled.base().node_client_rects(b);
+    assert_eq!(before.len(), 2);
+    assert_eq!(after.len(), 2);
+    for (original, scaled) in before.iter().zip(&after) {
+        assert!((scaled.x - (2.0 * original.x + 17.0)).abs() < 0.02);
+        assert!((scaled.y - (2.0 * original.y + 23.0)).abs() < 0.02);
+        assert!((scaled.width - 2.0 * original.width).abs() < 0.02);
+        assert!((scaled.height - 2.0 * original.height).abs() < 0.02);
+    }
+    let bounds = scaled.base().get_client_bounding_rect(b).unwrap();
+    assert_eq!(bounds.y, after[0].y);
+    assert_eq!(bounds.y + bounds.height, after[1].y + after[1].height);
+    let offset = scaled.base().offset_rect(b).unwrap();
+    assert_eq!(offset, plain.base().offset_rect(a).unwrap());
+}
+
+#[test]
+fn empty_inline_uses_transformed_content_origin() {
+    let harness = blitz_test_harness::Harness::from_html(
+        "<style>body { margin: 0 }</style>\
+         <div style='padding: 5px 9px; border: 2px solid; transform: translate(20px, 30px)'>\
+         <span id=s></span></div>",
+    );
+    let span = harness.node("#s");
+    let rect = harness.base().get_client_bounding_rect(span).unwrap();
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (31.0, 37.0, 0.0, 0.0)
+    );
+    let fragments = harness.base().node_client_rects(span);
+    assert_eq!(fragments.len(), 1);
+    assert_eq!((fragments[0].x, fragments[0].y), (rect.x, rect.y));
+}
