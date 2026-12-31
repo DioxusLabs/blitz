@@ -96,6 +96,7 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
     /// [`parse_markup_into_mutator`](Self::parse_markup_into_mutator) to sniff the
     /// content and choose between HTML and XML parsing automatically.
     pub fn parse_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, html: &str) {
+        mutr.set_xml_document(false);
         let mut sink = DocumentHtmlParser::new(mutr);
         sink.is_xml = false;
         let opts = ParseOpts {
@@ -122,6 +123,7 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
     /// as content sniffing cannot detect all XHTML documents (e.g. ones with a plain
     /// `<!DOCTYPE html>` doctype).
     pub fn parse_xml_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, xml: &str) {
+        mutr.set_xml_document(true);
         let mut sink = DocumentHtmlParser::new(mutr);
         sink.is_xml = true;
         xml5ever::driver::parse_document(sink, Default::default())
