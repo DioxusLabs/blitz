@@ -1,28 +1,26 @@
 //! The IME cursor area reported to the shell for the focussed text input.
 
-use blitz_dom::DocumentConfig;
+use blitz_dom::{BoundingRect, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::shell::{ColorScheme, ShellProvider, Viewport};
 use std::sync::{Arc, Mutex};
 
-type Area = (f32, f32, f32, f32);
-
 #[derive(Default)]
 struct RecordingShell {
-    enabled: Mutex<Vec<(bool, Option<Area>)>>,
-    areas: Mutex<Vec<Area>>,
+    enabled: Mutex<Vec<(bool, Option<BoundingRect>)>>,
+    areas: Mutex<Vec<BoundingRect>>,
 }
 impl RecordingShell {
-    fn last_area(&self) -> Area {
+    fn last_area(&self) -> BoundingRect {
         *self.areas.lock().unwrap().last().unwrap()
     }
 }
 impl ShellProvider for RecordingShell {
-    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<Area>) {
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<BoundingRect>) {
         self.enabled.lock().unwrap().push((is_enabled, cursor_area));
     }
-    fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        self.areas.lock().unwrap().push((x, y, width, height));
+    fn set_ime_cursor_area(&self, area: BoundingRect) {
+        self.areas.lock().unwrap().push(area);
     }
 }
 
@@ -52,7 +50,12 @@ fn area_is_reported_after_first_layout_and_only_when_it_changes() {
 
     doc.resolve_at_time_origin();
     assert_eq!(*shell.enabled.lock().unwrap(), [(true, None)]);
-    let (x, y, width, height) = shell.last_area();
+    let BoundingRect {
+        x,
+        y,
+        width,
+        height,
+    } = shell.last_area();
     assert_eq!(x, 0.0);
     assert!(width > 0.0 && width < 5.0, "caret width {width}");
     assert!(
@@ -70,7 +73,7 @@ fn area_is_reported_after_first_layout_and_only_when_it_changes() {
     });
     doc.resolve_at_time_origin();
     assert_eq!(shell.areas.lock().unwrap().len(), 2);
-    assert!(shell.last_area().0 > x, "typing moves the caret right");
+    assert!(shell.last_area().x > x, "typing moves the caret right");
 
     doc.clear_focus();
     assert_eq!(
@@ -90,7 +93,7 @@ fn area_counts_offset_once_and_follows_page_scroll() {
          <div style='height: 3000px'></div>"
     ));
     doc.resolve_at_time_origin();
-    let (x, y, _, height) = shell.last_area();
+    let BoundingRect { x, y, height, .. } = shell.last_area();
     assert_eq!(x, 35.0);
     assert!((55.0..60.0).contains(&y), "caret y {y}");
     assert!(y + height <= 155.0);
@@ -98,7 +101,7 @@ fn area_counts_offset_once_and_follows_page_scroll() {
     doc.scroll_viewport_by(0.0, -40.0);
     doc.resolve_at_time_origin();
     assert_eq!(doc.viewport_scroll().y, 40.0);
-    assert_eq!(shell.last_area().1, y - 40.0);
+    assert_eq!(shell.last_area().y, y - 40.0);
 }
 
 #[test]
@@ -109,7 +112,7 @@ fn area_of_fixed_input_ignores_page_scroll() {
     ));
     doc.resolve_at_time_origin();
     let before = shell.last_area();
-    assert_eq!(before.0, 25.0);
+    assert_eq!(before.x, 25.0);
 
     doc.scroll_viewport_by(0.0, -40.0);
     doc.resolve_at_time_origin();
@@ -130,7 +133,7 @@ fn moving_focus_enables_the_ime_with_the_new_area() {
     doc.set_focus_to(second);
     let (is_enabled, area) = *shell.enabled.lock().unwrap().last().unwrap();
     assert!(is_enabled);
-    assert!(area.unwrap().1 > first.1);
+    assert!(area.unwrap().y > first.y);
 
     // The area was passed when enabling, so it isn't reported again.
     doc.resolve_at_time_origin();

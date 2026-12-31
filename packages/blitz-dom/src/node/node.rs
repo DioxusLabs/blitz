@@ -6,6 +6,7 @@ use bitflags::bitflags;
 use blitz_traits::events::{
     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 };
+use blitz_traits::geometry::BoundingRect;
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::ShellProvider;
 use keyboard_types::Modifiers;
@@ -827,12 +828,12 @@ impl Node {
         }
     }
 
-    /// The IME cursor area as `(x, y, width, height)` in CSS pixels relative to the viewport:
+    /// The IME cursor area in CSS pixels relative to the viewport:
     /// the caret rectangle of the text input (so IME candidate windows appear next to the
     /// caret), falling back to the input's content box if the caret geometry is unavailable.
     /// Returns `None` if the node is not a text input or does not have a text editor yet
     /// (e.g. it was focussed before the first layout).
-    pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
+    pub fn ime_cursor_area(&self) -> Option<BoundingRect> {
         let input_data = self.element_data()?.text_input_data()?;
         let layout = self.final_layout();
         let mut pos = self.absolute_position(0.0, 0.0);
@@ -843,33 +844,33 @@ impl Node {
         }
         // `absolute_position` already includes this node's own location, so only add the
         // border and padding (`content_box_x/y` would add the location a second time).
-        let content_x = pos.x + layout.border.left + layout.padding.left;
-        let content_y = pos.y + layout.border.top + layout.padding.top;
+        let content_x = (pos.x + layout.border.left + layout.padding.left) as f64;
+        let content_y = (pos.y + layout.border.top + layout.padding.top) as f64;
 
         let Some(caret) = input_data.editor.cursor_geometry(1.5) else {
-            return Some((
-                content_x,
-                content_y,
-                layout.content_box_width(),
-                layout.content_box_height(),
-            ));
+            return Some(BoundingRect {
+                x: content_x,
+                y: content_y,
+                width: layout.content_box_width() as f64,
+                height: layout.content_box_height() as f64,
+            });
         };
 
         // Caret geometry is in scaled (device) pixels relative to the text content; convert
         // to CSS pixels and apply the same centering/scroll offsets used when painting.
-        let scale = input_data.editor.scale();
+        let scale = input_data.editor.scale() as f64;
         let (scroll_x, scroll_y) = if input_data.is_multiline {
-            (0.0, input_data.scroll_offset)
+            (0.0, input_data.scroll_offset as f64)
         } else {
-            (input_data.scroll_offset, 0.0)
+            (input_data.scroll_offset as f64, 0.0)
         };
-        let y_offset = self.text_input_v_centering_offset() as f32;
-        Some((
-            content_x + caret.x0 as f32 / scale - scroll_x,
-            content_y + y_offset + caret.y0 as f32 / scale - scroll_y,
-            (caret.x1 - caret.x0) as f32 / scale,
-            (caret.y1 - caret.y0) as f32 / scale,
-        ))
+        let y_offset = self.text_input_v_centering_offset();
+        Some(BoundingRect {
+            x: content_x + caret.x0 / scale - scroll_x,
+            y: content_y + y_offset + caret.y0 / scale - scroll_y,
+            width: (caret.x1 - caret.x0) / scale,
+            height: (caret.y1 - caret.y0) / scale,
+        })
     }
 
     pub fn blur(&mut self, shell_provider: Arc<dyn ShellProvider>) {

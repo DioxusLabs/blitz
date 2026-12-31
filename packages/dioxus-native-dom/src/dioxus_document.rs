@@ -805,7 +805,7 @@ mod tests {
             fn set_ime_enabled(
                 &self,
                 is_enabled: bool,
-                _cursor_area: Option<(f32, f32, f32, f32)>,
+                _cursor_area: Option<blitz_dom::BoundingRect>,
             ) {
                 self.0.store(is_enabled, Ordering::SeqCst);
             }

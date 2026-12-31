@@ -1,5 +1,6 @@
 //! Abstraction over windowing / operating system ("shell") functionality
 
+use crate::geometry::BoundingRect;
 use cursor_icon::CursorIcon;
 
 /// Type representing an error performing a clipboard operation
@@ -16,18 +17,17 @@ pub trait ShellProvider: Send + Sync + 'static {
     fn set_window_title(&self, title: String) {
         let _ = title;
     }
-    /// Enable or disable the IME. `cursor_area` is the initial IME cursor area as
-    /// `(x, y, width, height)`, or `None` if it isn't known yet (e.g. before the first layout),
-    /// in which case it is reported later using [`set_ime_cursor_area`](Self::set_ime_cursor_area).
-    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<(f32, f32, f32, f32)>) {
+    /// Enable or disable the IME. `cursor_area` is the initial IME cursor area, or
+    /// `None` if it isn't known yet (e.g. before the first layout), in which case it is reported
+    /// later using [`set_ime_cursor_area`](Self::set_ime_cursor_area).
+    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<BoundingRect>) {
         let _ = is_enabled;
         let _ = cursor_area;
     }
-    fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        let _ = x;
-        let _ = y;
-        let _ = width;
-        let _ = height;
+    /// Update the area (in CSS pixels relative to the viewport) that the IME positions its
+    /// candidate window next to.
+    fn set_ime_cursor_area(&self, area: BoundingRect) {
+        let _ = area;
     }
     /// Request clipboard text, delivered asynchronously to the document as a `UiEvent`.
     /// The text is applied to whichever text input is focused when it arrives.
