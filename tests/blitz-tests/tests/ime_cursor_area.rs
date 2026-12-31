@@ -139,3 +139,39 @@ fn moving_focus_enables_the_ime_with_the_new_area() {
     doc.resolve_at_time_origin();
     assert_eq!(shell.areas.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn ime_state_is_resent_to_a_new_shell_provider() {
+    for laid_out in [false, true] {
+        let (mut doc, _) = focus_before_layout("<input id=t>");
+        if laid_out {
+            doc.resolve_at_time_origin();
+        }
+        let shell = Arc::new(RecordingShell::default());
+        doc.set_shell_provider(shell.clone());
+        doc.resend_ime_state();
+        doc.resolve_at_time_origin();
+
+        let area = doc
+            .get_node(doc.get_focussed_node_id().unwrap())
+            .unwrap()
+            .ime_cursor_area();
+        let (enabled, areas) = if laid_out {
+            ((true, area), vec![])
+        } else {
+            ((true, None), vec![area.unwrap()])
+        };
+        assert_eq!(*shell.enabled.lock().unwrap(), [enabled]);
+        assert_eq!(*shell.areas.lock().unwrap(), areas);
+    }
+}
+
+#[test]
+fn ime_state_is_not_resent_for_a_focussed_button() {
+    let (mut doc, _) = focus_before_layout("<button id=t>b</button>");
+    doc.resolve_at_time_origin();
+    let shell = Arc::new(RecordingShell::default());
+    doc.set_shell_provider(shell.clone());
+    doc.resend_ime_state();
+    assert!(shell.enabled.lock().unwrap().is_empty());
+}
