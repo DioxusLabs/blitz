@@ -693,12 +693,13 @@ impl BaseDocument {
     /// the provider of the document they are displaying. Before the first layout this does
     /// nothing, as layout enables the IME when it creates the input's text editor.
     pub fn resend_ime_state(&mut self) {
-        let area = self
-            .focus_node_id
-            .and_then(|id| self.get_node(id))
-            .and_then(|node| node.ime_cursor_area());
+        let Some(node) = self.focus_node_id.and_then(|id| self.get_node(id)) else {
+            return;
+        };
+        let area = node.ime_cursor_area();
         if area.is_some() {
-            self.shell_provider.set_ime_enabled(true, area);
+            self.shell_provider
+                .set_ime_enabled(true, node.ime_purpose(), area);
             self.last_ime_cursor_area = area;
         }
     }

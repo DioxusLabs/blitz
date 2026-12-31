@@ -805,6 +805,7 @@ mod tests {
             fn set_ime_enabled(
                 &self,
                 is_enabled: bool,
+                _purpose: blitz_traits::shell::ImePurpose,
                 _cursor_area: Option<blitz_dom::BoundingRect>,
             ) {
                 self.0.store(is_enabled, Ordering::SeqCst);

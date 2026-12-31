@@ -7,6 +7,21 @@ use cursor_icon::CursorIcon;
 // TODO: fill out with meaningful errors
 pub struct ClipboardError;
 
+/// The kind of text that a text input accepts, which an IME can use to adapt its behaviour
+/// (e.g. not learning from passwords, or showing a numeric keyboard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ImePurpose {
+    #[default]
+    Text,
+    MultilineText,
+    Password,
+    Number,
+    Phone,
+    Url,
+    Email,
+}
+
 /// Abstraction over windowing / operating system ("shell") functionality that allows a Blitz document
 /// to access that functionality without depending on a specific shell environment.
 pub trait ShellProvider: Send + Sync + 'static {
@@ -20,8 +35,16 @@ pub trait ShellProvider: Send + Sync + 'static {
     /// Enable or disable the IME. `cursor_area` is the initial IME cursor area, or
     /// `None` if it isn't known yet (e.g. before the first layout), in which case it is reported
     /// later using [`set_ime_cursor_area`](Self::set_ime_cursor_area).
-    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<BoundingRect>) {
+    ///
+    /// `purpose` is the kind of text being input. It is meaningless when disabling the IME.
+    fn set_ime_enabled(
+        &self,
+        is_enabled: bool,
+        purpose: ImePurpose,
+        cursor_area: Option<BoundingRect>,
+    ) {
         let _ = is_enabled;
+        let _ = purpose;
         let _ = cursor_area;
     }
     /// Update the area (in CSS pixels relative to the viewport) that the IME positions its

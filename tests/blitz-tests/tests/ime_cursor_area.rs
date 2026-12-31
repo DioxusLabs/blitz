@@ -2,13 +2,14 @@
 
 use blitz_dom::{BoundingRect, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
-use blitz_traits::shell::{ColorScheme, ShellProvider, Viewport};
+use blitz_traits::shell::{ColorScheme, ImePurpose, ShellProvider, Viewport};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct RecordingShell {
     enabled: Mutex<Vec<(bool, Option<BoundingRect>)>>,
     areas: Mutex<Vec<BoundingRect>>,
+    purposes: Mutex<Vec<ImePurpose>>,
 }
 impl RecordingShell {
     fn last_area(&self) -> BoundingRect {
@@ -16,8 +17,16 @@ impl RecordingShell {
     }
 }
 impl ShellProvider for RecordingShell {
-    fn set_ime_enabled(&self, is_enabled: bool, cursor_area: Option<BoundingRect>) {
+    fn set_ime_enabled(
+        &self,
+        is_enabled: bool,
+        purpose: ImePurpose,
+        cursor_area: Option<BoundingRect>,
+    ) {
         self.enabled.lock().unwrap().push((is_enabled, cursor_area));
+        if is_enabled {
+            self.purposes.lock().unwrap().push(purpose);
+        }
     }
     fn set_ime_cursor_area(&self, area: BoundingRect) {
         self.areas.lock().unwrap().push(area);
@@ -174,4 +183,26 @@ fn ime_state_is_not_resent_for_a_focussed_button() {
     doc.set_shell_provider(shell.clone());
     doc.resend_ime_state();
     assert!(shell.enabled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn ime_purpose_follows_the_input_type() {
+    for (html, purpose) in [
+        ("<input id=t>", ImePurpose::Text),
+        ("<textarea id=t></textarea>", ImePurpose::MultilineText),
+        ("<input id=t type=password>", ImePurpose::Password),
+        ("<input id=t type=number>", ImePurpose::Number),
+        ("<input id=t type=tel>", ImePurpose::Phone),
+        ("<input id=t type=url>", ImePurpose::Url),
+        ("<input id=t type=email>", ImePurpose::Email),
+    ] {
+        // Enabled by layout, then by re-sending, then by focussing the laid-out input.
+        let (mut doc, shell) = focus_before_layout(html);
+        doc.resolve_at_time_origin();
+        doc.resend_ime_state();
+        let input = doc.query_selector("#t").unwrap().unwrap();
+        doc.clear_focus();
+        doc.set_focus_to(input);
+        assert_eq!(*shell.purposes.lock().unwrap(), [purpose; 3], "{html}");
+    }
 }
