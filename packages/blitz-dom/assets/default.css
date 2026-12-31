@@ -5,6 +5,7 @@
 @namespace url(http://www.w3.org/1999/xhtml);
 /* set default namespace to HTML */
 @namespace xul url(http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul);
+@namespace svg url(http://www.w3.org/2000/svg);
 
 @font-face {
     font-family: -moz-bullet-font;
@@ -35,13 +36,23 @@
     unicode-bidi: isolate;
 }
 
+/* https://svgwg.org/svg2-draft/styling.html#UAStyleSheet */
+svg|svg:not(:root) {
+    overflow: hidden;
+}
+
 [popover]:not(:popover-open):not(dialog[open]) {
     display: none;
 }
 
-a {
+/* https://html.spec.whatwg.org/#phrasing-content-3: only links are styled */
+a[href] {
     color: rgb(0, 0, 238);
     text-decoration: underline;
+}
+
+*|*:any-link {
+    cursor: pointer;
 }
 
 /* https://html.spec.whatwg.org/#bidi-rendering */
@@ -79,6 +90,42 @@ textarea {
     background-color: white;
 }
 
+input,
+select,
+button {
+    font-family: system-ui, sans-serif;
+}
+
+textarea {
+    font-family: monospace;
+}
+
+/* https://html.spec.whatwg.org/multipage/rendering.html#form-controls */
+input,
+button,
+textarea {
+    letter-spacing: initial;
+    word-spacing: initial;
+    line-height: initial;
+}
+
+input,
+select,
+button,
+textarea {
+    text-transform: initial;
+    text-indent: initial;
+    text-shadow: initial;
+}
+
+/* https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2
+   (select only has native appearance here) */
+select {
+    letter-spacing: initial;
+    word-spacing: initial;
+    line-height: initial;
+}
+
 input:focus,
 textarea:focus {
     outline: 2px solid #4D90FE;
@@ -94,9 +141,8 @@ input[type="button"] {
     color: black;
     background-color: #EFEFEF;
     text-align: center;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display: inline-block;
+    cursor: default;
 }
 
 /* Button-flavored inputs clip their contents to the border box and never
@@ -136,10 +182,6 @@ legend {
 
 option {
     display: none;
-}
-
-picture {
-    display: contents;
 }
 
 source {
@@ -373,6 +415,11 @@ table[align="left"] {
 table[align="right"] {
     float: right;
     text-align: start;
+}
+
+td[nowrap],
+th[nowrap] {
+    white-space: nowrap;
 }
 
 
@@ -753,8 +800,9 @@ li {
 
 /* leafs */
 
-/* <hr> noshade and color attributes are handled completely by
- * HTMLHRElement::MapAttributesIntoRule.
+/* <hr> color and size attributes are presentational hints, mapped in
+ * stylo/presentational_hints.rs; color and noshade also make the border
+ * solid, below.
  * https://html.spec.whatwg.org/#the-hr-element-2
  */
 hr {
@@ -771,8 +819,8 @@ hr {
     display: block;
 }
 
-hr[size="1"] {
-    border-style: solid none none none;
+hr[color], hr[noshade] {
+    border-style: solid;
 }
 
 /* Note that we only intend for the alt content to show up if the image is

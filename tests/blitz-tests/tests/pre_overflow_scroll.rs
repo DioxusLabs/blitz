@@ -23,12 +23,12 @@ fn wide_pre_makes_scroller_scrollable() {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let pre_id = doc.query_selector("#pre").unwrap().expect("#pre");
     let pre_layout = doc.get_node(pre_id).unwrap().final_layout();
     assert!(
-        pre_layout.scrollable_overflow_rect.right > pre_layout.size.width,
+        pre_layout.scrollable_overflow_rect.right() > pre_layout.size.width,
         "expected the pre's content to overflow its border box, got size={:?} scrollable_overflow_rect={:?}",
         pre_layout.size,
         pre_layout.scrollable_overflow_rect

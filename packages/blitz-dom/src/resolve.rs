@@ -1,13 +1,12 @@
 //! Resolve style and layout
 
 use blitz_traits::node_id::NodeId;
+use blitz_traits::time::Timestamp;
 use std::cell::RefCell;
 
 use debug_timer::debug_timer;
 use kurbo::{Affine, Rect};
 use parley::LayoutContext;
-use selectors::Element as _;
-use style::dom::TDocument;
 
 #[cfg(feature = "parallel-construct")]
 use rayon::prelude::*;
@@ -16,31 +15,57 @@ use rayon::prelude::*;
 // Should use thread_local crate with ThreadLocal value store in the Document.
 thread_local! {
     pub(crate) static LAYOUT_CTX: RefCell<Option<Box<LayoutContext<TextBrush>>>> = const { RefCell::new(None) };
+    #[cfg(feature = "parallel-construct")]
+    static INLINE_SCRATCH: RefCell<Option<Box<parley_web::InlineBuilderScratch>>> = const { RefCell::new(None) };
 }
 
-use style::selector_parser::RestyleDamage;
 use taffy::AvailableSpace;
 
 use crate::{
     BaseDocument,
+    document::DocumentFlags,
     layout::{
+        LayoutPassState,
         construct::{
             ConstructionTask, ConstructionTaskData, ConstructionTaskResult,
-            ConstructionTaskResultData, LayoutChildren, build_inline_layout_into,
-            collect_layout_children,
+            ConstructionTaskResultData, LayoutChildren, collect_layout_children,
         },
         damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC},
+        inline::build_inline_layout_into,
     },
     node::TextBrush,
 };
 
 impl BaseDocument {
-    /// Restyle the tree and then relayout it
-    pub fn resolve(&mut self, current_time_for_animations: f64) {
-        if TDocument::as_node(&self.root_node())
-            .first_element_child()
-            .is_none()
-        {
+    /// Start a new frame at `now` (on the same clock as the document's
+    /// [`time_origin`](Self::time_origin)), then restyle and relayout the tree with
+    /// animations (including smooth scrolls and flings) sampled at `now`.
+    ///
+    /// Embedders should call this once per frame, before painting it.
+    pub fn resolve_frame(&mut self, now: Timestamp) {
+        self.set_frame_time(now);
+        self.resolve_at_frame_time();
+    }
+
+    /// Resolve the document's first frame, at its [`time_origin`](Self::time_origin).
+    ///
+    /// For embedders without a running clock (e.g. rendering a single screenshot). Must not
+    /// be called after a later frame has been resolved, as that would rewind animations.
+    pub fn resolve_at_time_origin(&mut self) {
+        debug_assert!(
+            self.frame_time == self.time_origin,
+            "resolve_at_time_origin called after a later frame was resolved"
+        );
+        self.resolve_frame(self.time_origin);
+    }
+
+    /// Restyle and relayout the tree without advancing time: animations are sampled at the
+    /// time of the current frame (as set by [`set_frame_time`](Self::set_frame_time)), so that
+    /// style and layout queries made between frames see the same animation state as the
+    /// frame's paint.
+    pub fn resolve_at_frame_time(&mut self) {
+        let current_time_for_animations = self.animation_time();
+        if self.root_node().first_element_child().is_none() {
             #[cfg(feature = "tracing")]
             tracing::warn!("No DOM - not resolving");
             return;
@@ -63,14 +88,12 @@ impl BaseDocument {
         }
 
         self.resolve_scroll_animation();
+        self.wheel_gesture.resolve_end(self.frame_time);
 
-        // Drop scrollbar-activity entries whose fade-out has finished (also
-        // sheds entries for removed nodes).
-        {
-            use crate::node::scrollbar::{FADE_DELAY, FADE_DURATION};
-            self.scrollbar_activity
-                .retain(|_, last| last.elapsed() < FADE_DELAY + FADE_DURATION);
-        }
+        // Resolve overlay scrollbar opacities for this frame, dropping entries whose
+        // fade-out has finished (which also sheds entries for removed nodes).
+        let now = self.frame_time();
+        self.scrollbar_activity.retain(|_, fade| fade.advance(now));
 
         let root_node_id = self.root_element().id;
         debug_timer!(timer, feature = "log-phase-times");
@@ -83,14 +106,22 @@ impl BaseDocument {
         self.resolve_stylist(current_time_for_animations);
         timer.record_time("style");
 
-        // Propagate damage flags (from mutation and restyles) up and down the tree
-        if self.incremental_layout {
-            self.propagate_damage_flags(root_node_id, RestyleDamage::empty());
-            timer.record_time("damage");
+        // Non-incremental mode is "every node is damaged every frame": mark the
+        // whole tree and let the same damage pipeline reconstruct and relayout
+        // everything.
+        if !self.incremental_layout {
+            self.mark_all_damaged();
+            timer.record_time("mark_all");
         }
+
+        // Propagate damage flags (from mutation and restyles) up and down the tree
+        self.propagate_damage_flags(root_node_id);
+        timer.record_time("damage");
 
         // Fix up tree for layout (insert anonymous blocks as necessary, etc)
         self.resolve_layout_children();
+        #[cfg(debug_assertions)]
+        self.assert_layout_parents_consistent();
         timer.record_time("construct");
 
         self.resolve_deferred_tasks();
@@ -100,25 +131,32 @@ impl BaseDocument {
         self.flush_pending_style_images();
         timer.record_time("pconstruct");
 
-        // Merge stylo into taffy
-        self.flush_styles_to_layout(root_node_id);
-        timer.record_time("flush");
-
         // Next we resolve layout with the data resolved by stlist
         self.resolve_layout();
+        self.clamp_viewport_scroll();
+        self.clamp_scroll_animation();
+        self.queue_scrollend_events();
+        self.check_resize_observers();
         timer.record_time("layout");
+        self.nodes.bump_geometry_generation();
 
         // Resolve transforms
-        self.resolve_transforms(root_node_id);
+        let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+        self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+        self.resolve_transforms(root_node_id, resolve_all);
         timer.record_time("transform");
+
+        // Build paint children / stacking contexts for damaged subtrees. Runs
+        // after layout and transforms so that stacking-context roots created by
+        // this frame's transforms are picked up, and before damage is cleared.
+        self.build_paint_tree(root_node_id);
+        timer.record_time("paint_tree");
 
         // Clear all damage and dirty flags, walking only subtrees which are
         // marked as (potentially) containing damage.
-        if self.incremental_layout {
-            let doc_node_id = self.root_node().id;
-            self.clear_damage_and_dirty_flags(doc_node_id);
-            timer.record_time("c_damage");
-        }
+        let doc_node_id = self.root_node().id;
+        self.clear_damage_and_dirty_flags(doc_node_id);
+        timer.record_time("c_damage");
 
         // Re-resolve the hover node from the pointer position against the fresh
         // layout. This must run *after* the damage/dirty flags are cleared
@@ -130,8 +168,8 @@ impl BaseDocument {
         self.refresh_hover();
 
         // Keep the IME cursor area in sync with the (possibly moved) focussed text input.
-        // This also covers inputs focussed before their first layout (e.g. autofocus),
-        // for which `Node::focus` could not report an area.
+        // This also covers inputs focussed before their first layout, for which `Node::focus`
+        // could not report an area.
         self.sync_ime_cursor_area();
 
         let mut subdoc_is_animating = false;
@@ -145,6 +183,7 @@ impl BaseDocument {
                 sub_viewport.hidpi_scale = self.viewport.hidpi_scale;
                 sub_viewport.zoom = self.viewport.zoom;
                 sub_viewport.color_scheme = self.viewport.color_scheme;
+                sub_viewport.prefers_reduced_motion = self.viewport.prefers_reduced_motion;
 
                 let viewport_scale = self.viewport.scale();
                 sub_viewport.window_size = (
@@ -153,7 +192,8 @@ impl BaseDocument {
                 );
                 drop(sub_viewport);
 
-                sub_doc.resolve(current_time_for_animations);
+                // Sub-documents share the embedder's clock
+                sub_doc.resolve_frame(self.frame_time);
 
                 subdoc_is_animating |= sub_doc.is_animating();
             }
@@ -164,17 +204,22 @@ impl BaseDocument {
         timer.print_times(&format!("Resolve({}): ", self.id()));
     }
 
-    fn resolve_transforms(&mut self, node_id: NodeId) -> Rect {
+    fn resolve_transforms(&mut self, node_id: NodeId, resolve_all: bool) -> Rect {
         if !self.nodes.contains_key(node_id) {
             return Rect::ZERO;
         }
 
         let scale = self.viewport.scale_f64();
 
-        if !self.nodes[node_id]
-            .damage()
-            .map(|d| d.contains(style::selector_parser::RestyleDamage::RECALCULATE_OVERFLOW))
-            .unwrap_or(false)
+        // Anonymous boxes are never skipped: damage marking walks the DOM
+        // parent chain, which bypasses them, so a damaged descendant may be
+        // reachable only through an undamaged anonymous box.
+        if !resolve_all
+            && !self.nodes[node_id].is_anonymous()
+            && !self.nodes[node_id]
+                .damage()
+                .map(|d| d.contains(style::selector_parser::RestyleDamage::RECALCULATE_OVERFLOW))
+                .unwrap_or(false)
         {
             let node = &self.nodes[node_id];
             let location = node.final_layout().location.map(|v| v as f64 * scale);
@@ -198,16 +243,32 @@ impl BaseDocument {
 
         if let Some(ref children) = layout_children {
             for &child_id in children {
-                let child_rect_in_self = self.resolve_transforms(child_id);
+                // Out-of-flow children are laid out relative to their containing
+                // block, not their DOM parent: they are visited (and their overflow
+                // accounted for) via the containing block's hoisted list below.
+                if self.nodes[child_id].is_out_of_flow() {
+                    continue;
+                }
+                let child_rect_in_self = self.resolve_transforms(child_id, resolve_all);
                 overflow = overflow.union(child_rect_in_self);
             }
         }
-        if let Some(before) = self.nodes[node_id].before() {
-            let child_rect_in_self = self.resolve_transforms(before);
+        let hoisted_children =
+            std::mem::take(&mut *self.nodes[node_id].hoisted_children.borrow_mut());
+        for &child_id in &hoisted_children {
+            if !self.nodes.contains_key(child_id) {
+                continue;
+            }
+            let child_rect_in_self = self.resolve_transforms(child_id, resolve_all);
             overflow = overflow.union(child_rect_in_self);
         }
-        if let Some(after) = self.nodes[node_id].after() {
-            let child_rect_in_self = self.resolve_transforms(after);
+        *self.nodes[node_id].hoisted_children.borrow_mut() = hoisted_children;
+        for pseudo in [self.nodes[node_id].before(), self.nodes[node_id].after()] {
+            let Some(pseudo) = pseudo else { continue };
+            if self.nodes[pseudo].is_out_of_flow() {
+                continue;
+            }
+            let child_rect_in_self = self.resolve_transforms(pseudo, resolve_all);
             overflow = overflow.union(child_rect_in_self);
         }
 
@@ -240,7 +301,7 @@ impl BaseDocument {
             let mut damage = doc.nodes[node_id].damage().unwrap_or(ALL_DAMAGE);
             let _flags = doc.nodes[node_id].flags;
 
-            if !doc.incremental_layout || damage.intersects(CONSTRUCT_FC | CONSTRUCT_BOX) {
+            if damage.intersects(CONSTRUCT_FC | CONSTRUCT_BOX) {
                 //} || flags.contains(NodeFlags::IS_INLINE_ROOT) {
 
                 // Deallocate the anonymous blocks created for this node in the
@@ -300,6 +361,33 @@ impl BaseDocument {
         }
     }
 
+    /// Every layout child must point back at its container via
+    /// `layout_parent`, which `propagate_damage_flags` relies on to reach
+    /// anonymous boxes.
+    #[cfg(debug_assertions)]
+    fn assert_layout_parents_consistent(&self) {
+        use crate::node::NodeFlags;
+
+        for (parent_id, node) in self.nodes.iter() {
+            if !node.flags.contains(NodeFlags::IS_IN_DOCUMENT) {
+                continue;
+            }
+            let Some(children) = node.layout_children.borrow().clone() else {
+                continue;
+            };
+            for child_id in children {
+                let Some(child) = self.nodes.get(child_id) else {
+                    panic!("layout child {child_id:?} of {parent_id:?} is not in the slab");
+                };
+                debug_assert_eq!(
+                    child.layout_parent.get(),
+                    Some(parent_id),
+                    "layout_parent of {child_id:?} does not point at its layout container {parent_id:?}"
+                );
+            }
+        }
+    }
+
     pub fn resolve_deferred_tasks(&mut self) {
         let mut deferred_construction_nodes = std::mem::take(&mut self.deferred_construction_nodes);
 
@@ -321,6 +409,10 @@ impl BaseDocument {
                         .unwrap_or_else(|| Box::new(LayoutContext::new()));
                     #[cfg(feature = "parallel-construct")]
                     let layout_ctx_mut = &mut layout_ctx;
+                    #[cfg(feature = "parallel-construct")]
+                    let mut inline_scratch = INLINE_SCRATCH.take().unwrap_or_default();
+                    #[cfg(feature = "parallel-construct")]
+                    let inline_scratch_mut = &mut *inline_scratch;
 
                     #[cfg(feature = "parallel-construct")]
                     let mut font_ctx = self
@@ -333,6 +425,8 @@ impl BaseDocument {
                     #[cfg(not(feature = "parallel-construct"))]
                     let layout_ctx_mut = &mut self.layout_ctx;
                     #[cfg(not(feature = "parallel-construct"))]
+                    let inline_scratch_mut = &mut self.inline_scratch;
+                    #[cfg(not(feature = "parallel-construct"))]
                     let font_ctx_mut = &mut *self.font_ctx.lock().unwrap();
 
                     layout.content_widths = None;
@@ -340,6 +434,7 @@ impl BaseDocument {
                         &self.nodes,
                         layout_ctx_mut,
                         font_ctx_mut,
+                        inline_scratch_mut,
                         &mut layout,
                         self.viewport.scale(),
                         task.node_id,
@@ -348,6 +443,7 @@ impl BaseDocument {
                     #[cfg(feature = "parallel-construct")]
                     {
                         LAYOUT_CTX.set(Some(layout_ctx));
+                        INLINE_SCRATCH.set(Some(inline_scratch));
                     }
 
                     // If layout doesn't contain any inline boxes, then it is safe to populate the content_widths
@@ -395,8 +491,21 @@ impl BaseDocument {
 
         // println!("\n\nRESOLVE LAYOUT\n===========\n");
 
-        taffy::compute_root_layout(self, root_element_id, available_space);
-        taffy::round_layout(self, root_element_id);
+        let mut state = LayoutPassState::new(self);
+        #[cfg(feature = "writing-mode")]
+        let available_space = {
+            state.layout_wm = state.layout_wm_of(crate::dom_node_id(root_element_id));
+            if state.layout_wm.is_vertical() {
+                available_space.transpose()
+            } else {
+                available_space
+            }
+        };
+        taffy::compute_root_layout(&mut state, root_element_id, available_space);
+        #[cfg(feature = "writing-mode")]
+        state.physicalise_and_round_layout(root_element_id);
+        #[cfg(not(feature = "writing-mode"))]
+        state.round_layout(root_element_id);
 
         // println!("\n\n");
         // taffy::print_tree(self, root_node_id)

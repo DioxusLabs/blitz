@@ -33,6 +33,9 @@ pub trait NetProvider: Send + Sync + 'static {
 /// the NetCallack with the result.
 pub trait NetHandler: Send + Sync + 'static {
     fn bytes(self: Box<Self>, resolved_url: String, bytes: Bytes);
+
+    /// Called when fetching fails, including HTTP error statuses and cancellation.
+    fn error(self: Box<Self>, _url: String, _error: String) {}
 }
 
 /// A callback which gets called every time a network request completes
@@ -169,6 +172,44 @@ impl NetProvider for DummyNetProvider {
     fn fetch(&self, _doc_id: usize, _request: Request, _handler: Box<dyn NetHandler>) {}
     fn is_noop(&self) -> bool {
         true
+    }
+}
+
+/// A [`NetProvider`] implementation that only supports `data:` URIs.
+#[cfg(feature = "data-uri")]
+#[cfg_attr(docsrs, doc(cfg(feature = "data-uri")))]
+#[derive(Default)]
+pub struct DataUriNetProvider {
+    #[allow(unused)]
+    waker: Option<Arc<dyn NetWaker>>,
+}
+
+#[cfg(feature = "data-uri")]
+#[cfg_attr(docsrs, doc(cfg(feature = "data-uri")))]
+impl DataUriNetProvider {
+    pub fn new(waker: Option<Arc<dyn NetWaker>>) -> Self {
+        Self { waker }
+    }
+
+    pub fn shared(waker: Option<Arc<dyn NetWaker>>) -> Arc<dyn NetProvider> {
+        Arc::new(Self::new(waker))
+    }
+}
+
+#[cfg(feature = "data-uri")]
+#[cfg_attr(docsrs, doc(cfg(feature = "data-uri")))]
+impl NetProvider for DataUriNetProvider {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        if request.url.scheme() == "data" {
+            let Ok(data_url) = data_url::DataUrl::process(request.url.as_str()) else {
+                return;
+            };
+            let Ok(decoded) = data_url.decode_to_vec() else {
+                return;
+            };
+            let bytes = Bytes::from(decoded.0);
+            handler.bytes(request.url.to_string(), bytes);
+        }
     }
 }
 

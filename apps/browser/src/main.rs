@@ -10,11 +10,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::sync::Arc;
 
-use blitz_traits::net::Url;
+use blitz_traits::net::{Request, Url};
 use dioxus_native::{NodeHandle, WindowAttributes, prelude::*, use_back_button};
+use tokio::sync::mpsc;
 
 #[cfg(target_os = "macos")]
-use winit::platform::macos::WindowAttributesMacOS;
+use dioxus_native::winit::platform::macos::WindowAttributesMacOS;
 
 pub(crate) type StdNetProvider = blitz_net::Provider;
 
@@ -36,19 +37,20 @@ mod url_suggestions;
 
 use about_pages::AboutPage;
 use browser_history::{BrowsingHistory, HistoryService, HistoryStore, MAX_HISTORY_ENTRIES};
+#[cfg(target_os = "windows")]
+use dioxus_native::winit::platform::windows::WinIcon;
+use history::NewTabRequests;
 use status_bar::StatusBar;
 use tab::{Tab, TabId, TabStoreImplExt, TabWebView, active_tab, open_tab, tab_display_title};
 use tab_strip::TabStrip;
 use toolbar::Toolbar;
 use url_suggestions::provide_url_suggester;
-#[cfg(target_os = "windows")]
-use winit::platform::windows::WinIcon;
 
 static BROWSER_UI_STYLES: Asset = asset!("../assets/browser.css");
 pub(crate) const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
 #[unsafe(no_mangle)]
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-activity"))]
 pub fn android_main(android_app: dioxus_native::AndroidApp) {
     dioxus_native::set_android_app(android_app);
     main()
@@ -94,7 +96,13 @@ fn main() {
             Box::new(initial_url_ctx.clone()) as Box<dyn std::any::Any>
         })];
 
-    dioxus_native::launch_cfg(app, contexts, vec![Box::new(window_attributes)])
+    // The toolbar handles the devtools shortcuts itself, to inspect the active
+    // tab rather than the browser UI
+    let config = dioxus_native::Config::new()
+        .with_window_attributes(window_attributes)
+        .with_devtools_shortcuts([]);
+
+    dioxus_native::launch_cfg(app, contexts, vec![Box::new(config)])
 }
 
 fn app() -> Element {
@@ -125,16 +133,26 @@ fn app() -> Element {
     let tabs: Store<Vec<Tab>> = use_store(Vec::new);
     let mut active_tab_id: Signal<TabId> = use_hook(|| {
         let first_tab_url = cli_initial_url.clone().unwrap_or_else(|| home_url.clone());
-        let tab = open_tab(tabs, first_tab_url, net_provider.clone());
+        let tab = open_tab(tabs, Request::get(first_tab_url), net_provider.clone());
         Signal::new(tab.tab_id())
     });
 
-    let open_new_tab = use_callback(move |url: Url| {
-        let new_id = open_tab(tabs, url, net_provider.clone());
+    let open_new_tab = use_callback(move |req: Request| {
+        let new_id = open_tab(tabs, req, net_provider.clone());
         active_tab_id.set(new_id.tab_id());
         if let Some(handle) = url_input_handle() {
             drop(handle.set_focus(true));
         }
+    });
+
+    use_context_provider(|| {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        spawn(async move {
+            while let Some(req) = rx.recv().await {
+                open_new_tab(req);
+            }
+        });
+        NewTabRequests(tx)
     });
 
     // Navigate back in the active tab's history when the (Android) hardware
@@ -170,6 +188,7 @@ fn app() -> Element {
             id: "frame",
             style: "--safe-area-top: {TOP_PAD}; padding-top: {TOP_PAD}; padding-bottom: {BOTTOM_PAD};",
             class: if IS_MOBILE { "mobile" } else { "" },
+            onmounted: set_devtools_title,
             title { "{window_title}" }
             document::Link { rel: "stylesheet", href: BROWSER_UI_STYLES }
             TabStrip {
@@ -189,7 +208,8 @@ fn app() -> Element {
             for tab in tabs.iter() {
                 TabWebView {
                     key: "{tab.tab_id()}",
-                    tab,
+                    tabs,
+                    tab_id: tab.tab_id(),
                     active_tab_id,
                 }
             }
@@ -197,4 +217,16 @@ fn app() -> Element {
             StatusBar { tabs, active_tab_id }
         }
     )
+}
+
+/// Name the browser UI's document in devtools: its `<title>` is the active
+/// tab's title (for the window titlebar), which would make it look like the page
+#[allow(unused_variables)]
+fn set_devtools_title(evt: Event<MountedData>) {
+    #[cfg(feature = "devtools")]
+    if let Some(handle) = evt.downcast::<NodeHandle>() {
+        handle
+            .doc_mut()
+            .set_devtools_title(Some("Blitz Browser UI".to_string()));
+    }
 }

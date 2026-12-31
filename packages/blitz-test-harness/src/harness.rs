@@ -1,12 +1,14 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use blitz_dom::{DocGuard, DocGuardMut, Document, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::UiEvent;
 use blitz_traits::net::NetProvider;
 use blitz_traits::shell::{ColorScheme, Viewport};
-use dioxus_core::{Element, VirtualDom};
+use blitz_traits::time::Timestamp;
 use dioxus_native_dom::DioxusDocument;
+use dioxus_vdom::{Element, VirtualDom};
 
 /// Options controlling document construction for a [`Harness`].
 pub struct HarnessOptions {
@@ -88,7 +90,11 @@ impl Harness<DioxusDocument> {
 impl<D: Document> Harness<D> {
     /// Wrap an already-constructed document. Does not [`pump`](Self::pump).
     pub fn wrap(doc: D) -> Self {
-        Self { doc, time: 0.0 }
+        let time = {
+            let base = doc.inner();
+            (base.frame_time() - base.time_origin()).as_secs_f64()
+        };
+        Self { doc, time }
     }
 
     pub fn into_inner(self) -> D {
@@ -110,10 +116,16 @@ impl<D: Document> Harness<D> {
         self.time
     }
 
-    /// Poll pending async work (e.g. the Dioxus VirtualDom) and resolve style/layout
+    pub(crate) fn timestamp(&self) -> Timestamp {
+        self.base().time_origin() + Duration::from_secs_f64(self.time)
+    }
+
+    /// Poll pending async work (e.g. the Dioxus VirtualDom) and resolve style/layout,
+    /// dispatching any events queued by layout (e.g. resize observer events).
     pub fn pump(&mut self) {
         self.doc.poll(None);
-        self.doc.inner_mut().resolve(self.time);
+        let now = self.timestamp();
+        self.doc.resolve_and_settle(now, None);
     }
 
     /// Advance the animation clock by `dt_seconds` and [`pump`](Self::pump)
@@ -136,7 +148,7 @@ impl<D: Document> Harness<D> {
     /// so document-specific event handling (e.g. forwarding to a Dioxus VirtualDom) is
     /// bypassed. Does not [`pump`](Self::pump).
     pub fn dispatch_recorded(&mut self, events: impl IntoIterator<Item = UiEvent>) -> Vec<String> {
-        use blitz_dom::{EventDriver, EventHandler};
+        use blitz_dom::{EventDriver, EventHandler, NoopEventHandler};
         use blitz_traits::events::{DomEvent, EventState};
         use std::cell::RefCell;
         use std::rc::Rc;
@@ -158,9 +170,14 @@ impl<D: Document> Harness<D> {
             }
         }
 
+        let mut doc = self.doc.inner_mut();
+
+        // Events queued before this call (e.g. the focus events of an autofocused element)
+        // are not part of the recording
+        EventDriver::new(&mut *doc, NoopEventHandler).flush_pending_events();
+
         let handler = RecordingHandler::default();
         let recorded = handler.events.clone();
-        let mut doc = self.doc.inner_mut();
         let mut driver = EventDriver::new(&mut *doc, handler);
         for event in events {
             driver.handle_ui_event(event);
@@ -169,17 +186,9 @@ impl<D: Document> Harness<D> {
         recorded.borrow().clone()
     }
 
-    /// Resize the viewport, keeping the current scale and color scheme
+    /// Resize the viewport, keeping the current scale, zoom, color scheme, and reduced-motion preference
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
-        let mut doc = self.doc.inner_mut();
-        let viewport = doc.get_viewport();
-        doc.set_viewport(Viewport::new(
-            width,
-            height,
-            viewport.hidpi_scale,
-            viewport.color_scheme,
-        ));
-        drop(doc);
+        self.doc.inner_mut().viewport_mut().window_size = (width, height);
         self.pump();
     }
 }

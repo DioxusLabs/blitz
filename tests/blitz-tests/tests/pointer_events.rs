@@ -120,3 +120,13 @@ fn clicking_radio_without_name_does_not_panic() {
 
     assert!(is_checked(&harness, "#radio"));
 }
+
+#[test]
+fn hit_testing_skips_non_invertible_transforms() {
+    let h = harness(
+        r#"<style>div { position: absolute; inset: 0 }</style>
+        <div id="under"></div>
+        <div style="transform: scaleX(0)"><div></div></div>"#,
+    );
+    assert_eq!(h.hit_node(20.0, 20.0), h.node("#under"));
+}

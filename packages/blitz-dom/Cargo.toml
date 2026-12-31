@@ -4,7 +4,6 @@ description = "Blitz DOM implementation"
 documentation = "https://docs.rs/blitz-dom"
 version.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 categories.workspace = true
 edition.workspace = true
@@ -17,25 +16,33 @@ default = [
     "accessibility",
     "system-fonts",
     "file-input",
-    "custom-widget"
+    "custom-widget",
+    "text-transform-icu"
 ]
 custom-widget = ["dep:anyrender", "accessibility"]
 tracing = ["dep:tracing"]
-svg = ["dep:usvg", "dep:svgtypes"]
+svg = ["dep:usvg", "dep:svgtypes", "dep:png", "dep:icu_properties"]
 # WOFF decoding (using the "wuff" crate which is pure Rust)
 woff = ["dep:wuff"]
 accessibility = ["accesskit"]
 system-fonts = ["parley/system"]
 # complex-scripts: enable dictionary-based line-breaking
 complex-scripts = ["parley/complex-scripts"]
+# text-transform-icu: language-aware, Unicode-complete case mapping for `text-transform`
+# (otherwise falls back to the standard library's case mapping)
+text-transform-icu = ["parley_web/text-transform-icu"]
 autofocus = []
 floats = ["taffy/float_layout", "stylo_taffy/floats"]
+# CSS vertical `writing-mode` support (layout runs in each box's writing-mode frame; see layout/writing_mode.rs)
+writing-mode = ["stylo_taffy/writing-mode"]
 file-input = []
 # Overlay-scrollbar thumb interaction (drag + hover tracking). Normally
 # enabled through `blitz-paint/scrollbars`, which paints the thumbs.
 scrollbars = []
-parallel-construct = []
+parallel-construct = ["dep:thread_local"]
 log-phase-times = ["debug_timer/enable"]
+# Report DOM mutations to a `DevtoolsProvider` (e.g. for a remote inspector)
+devtools = []
 
 [dependencies]
 # Blitz dependencies
@@ -63,7 +70,9 @@ anyrender = { workspace = true, optional = true }
 
 # Linebender/Fontations dependencies
 accesskit = { workspace = true, optional = true }
+parlance = { workspace = true }
 parley = { workspace = true }
+parley_web = { workspace = true }
 skrifa = { workspace = true }
 linebender_resource_handle = { workspace = true }
 color = { workspace = true }
@@ -78,6 +87,8 @@ rayon = { workspace = true }
 # Media & Decoding
 image = { workspace = true }
 usvg = { workspace = true, optional = true }
+icu_properties = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 svgtypes = { workspace = true, optional = true }
 wuff = { workspace = true, optional = true }
 html-escape = { workspace = true }
@@ -89,10 +100,9 @@ url = { workspace = true }
 # Input
 keyboard-types = { workspace = true }
 cursor-icon = { workspace = true }
-thread_local = { workspace = true }
+thread_local = { workspace = true, optional = true }
 
 # WASM
-web-time = { workspace = true }
 
 # HACK: Blitz doesn't need to depend on objc2 directly. But this feature flag is necessary
 # to prevent debug builds from panicking.

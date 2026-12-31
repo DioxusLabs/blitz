@@ -1,22 +1,23 @@
-use anyrender::{ImageRenderer as _, PaintScene as _};
-use blitz_dom::util::Color;
 use blitz_dom::{BaseDocument, Document as _};
-use blitz_paint::paint_scene;
 use image::{ImageBuffer, ImageFormat};
 use log::warn;
-use peniko::Fill;
-use peniko::kurbo::Rect;
 use std::fs;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 use url::Url;
 
-use super::fuzzy::{FuzzySpec, fuzzy_buffer_diff, parse_fuzzy_metas, tolerance_for_reference};
+use super::fuzzy::{fuzzy_buffer_diff, within_fuzzy_tolerance};
+use blitz_vibey_script::ScriptDocument;
+use wpt_manifest::{FuzzySpec, tolerance_for_reference};
+
 use super::{
-    document_has_scripts, parse_and_resolve_document, pump_net_provider, run_document_scripts,
+    document_has_scripts, parse_and_resolve_document, pump_net_provider, pump_timers,
+    run_document_scripts,
 };
-use crate::{BufferKind, HEIGHT, SCALE, SubtestCounts, TestFlags, ThreadCtx, WIDTH};
+use crate::manifest::artifact_name;
+use crate::{BufferKind, HEIGHT, SubtestCounts, TestFlags, ThreadCtx, WIDTH};
 
 pub fn process_ref_test(
     ctx: &mut ThreadCtx,
@@ -24,11 +25,12 @@ pub fn process_ref_test(
     test_html: &str,
     match_references: &[String],
     mismatch_references: &[String],
+    fuzzy_specs: &[FuzzySpec],
     flags: &mut TestFlags,
 ) -> SubtestCounts {
     let test_out_path = ctx
         .out_dir
-        .join(format!("{}{}", test_relative_path, "-test.png"));
+        .join(format!("{}-test.png", artifact_name(test_relative_path)));
     render_html_to_buffer(
         ctx,
         BufferKind::Test,
@@ -42,8 +44,6 @@ pub fn process_ref_test(
         return SubtestCounts::ZERO_OF_ONE;
     }
 
-    let fuzzy_specs = parse_fuzzy_metas(test_html);
-
     // A test passes if its rendering matches ANY of its `rel=match` references
     // and differs from ALL of its `rel=mismatch` references.
     let mut ref_index = 0;
@@ -56,7 +56,7 @@ pub fn process_ref_test(
             test_relative_path,
             ref_file,
             ref_index,
-            &fuzzy_specs,
+            fuzzy_specs,
             flags,
         ) {
             Some(true) => {
@@ -77,7 +77,7 @@ pub fn process_ref_test(
             test_relative_path,
             ref_file,
             ref_index,
-            &fuzzy_specs,
+            fuzzy_specs,
             flags,
         ) {
             Some(true) => {
@@ -108,7 +108,7 @@ fn render_reference_and_compare(
     flags: &mut TestFlags,
 ) -> Option<bool> {
     let test_url = ctx.dummy_base_url.join(test_relative_path).unwrap();
-    let ref_url: Url = match test_url.join(ref_file) {
+    let ref_url: Url = match resolve_reference_url(&test_url, ref_file) {
         Ok(url) => url,
         Err(err) => {
             warn!("Skipping {test_relative_path}: unresolvable ref href {ref_file:?} ({err})");
@@ -117,11 +117,14 @@ fn render_reference_and_compare(
     };
 
     // An `about:blank` reference is a blank page: render the ref as an empty document.
-    let (ref_relative_path, ref_html) = if ref_url.as_str() == "about:blank" {
+    let (ref_relative_path, ref_html) = if ref_url.scheme() == "about" && ref_url.path() == "blank"
+    {
         (test_relative_path.to_string(), String::new())
     } else if ref_url.scheme() == ctx.dummy_base_url.scheme() {
-        let ref_relative_path = ref_url.path().strip_prefix('/').unwrap().to_string();
-        let ref_path = ctx.wpt_dir.join(&ref_relative_path);
+        let ref_relative_path = ref_url[url::Position::BeforePath..]
+            .trim_start_matches('/')
+            .to_string();
+        let ref_path = ctx.wpt_dir.join(ref_url.path().trim_start_matches('/'));
         match fs::read_to_string(&ref_path) {
             Ok(html) => (ref_relative_path, html),
             Err(err) => {
@@ -134,17 +137,8 @@ fn render_reference_and_compare(
         return None;
     };
 
-    if ctx.float_re.is_match(&ref_html) {
-        *flags |= TestFlags::USES_FLOAT;
-    }
     if ctx.intrinsic_re.is_match(&ref_html) {
         *flags |= TestFlags::USES_INTRINSIC_SIZE;
-    }
-    if ctx.calc_re.is_match(&ref_html) {
-        *flags |= TestFlags::USES_CALC;
-    }
-    if ctx.direction_re.is_match(&ref_html) {
-        *flags |= TestFlags::USES_DIRECTION;
     }
     if ctx.writing_mode_re.is_match(&ref_html) {
         *flags |= TestFlags::USES_WRITING_MODE;
@@ -161,9 +155,10 @@ fn render_reference_and_compare(
     } else {
         format!("-{ref_index}")
     };
-    let ref_out_path = ctx
-        .out_dir
-        .join(format!("{test_relative_path}-ref{suffix}.png"));
+    let ref_out_path = ctx.out_dir.join(format!(
+        "{}-ref{suffix}.png",
+        artifact_name(test_relative_path)
+    ));
     render_html_to_buffer(
         ctx,
         BufferKind::Ref,
@@ -172,19 +167,19 @@ fn render_reference_and_compare(
         &ref_html,
     );
 
-    if ctx.buffers.test_buffer == ctx.buffers.ref_buffer {
-        return Some(true);
-    }
-
     // If the test declares a `<meta name=fuzzy>` tolerance applicable to this reference,
     // use it to decide whether the renderings match. Otherwise fall back to the fixed
     // dify threshold.
     let fuzzy_tolerance = tolerance_for_reference(fuzzy_specs, ref_file);
+    if ctx.buffers.test_buffer == ctx.buffers.ref_buffer {
+        return Some(
+            fuzzy_tolerance.is_none_or(|tolerance| within_fuzzy_tolerance(0, 0, tolerance)),
+        );
+    }
     let is_match = if let Some(tolerance) = fuzzy_tolerance {
         let (max_difference, differing_pixels) =
             fuzzy_buffer_diff(&ctx.buffers.test_buffer, &ctx.buffers.ref_buffer);
-        max_difference <= tolerance.max_difference.max
-            && differing_pixels <= tolerance.total_pixels.max
+        within_fuzzy_tolerance(max_difference, differing_pixels, tolerance)
     } else {
         true
     };
@@ -195,9 +190,10 @@ fn render_reference_and_compare(
     let diff = dify::diff::get_results(test_image, ref_image, 0.1f32, true, None, &None, &None);
 
     if let Some(diff) = diff {
-        let path = ctx
-            .out_dir
-            .join(format!("{test_relative_path}-diff{suffix}.png"));
+        let path = ctx.out_dir.join(format!(
+            "{}-diff{suffix}.png",
+            artifact_name(test_relative_path)
+        ));
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent).unwrap();
         diff.1.save_with_format(path, ImageFormat::Png).unwrap();
@@ -205,6 +201,11 @@ fn render_reference_and_compare(
     } else {
         Some(is_match)
     }
+}
+
+/// Manifest references already carry the test's variant (`ref.html?a=1` for `test.html?a=1`).
+fn resolve_reference_url(test_url: &Url, ref_file: &str) -> Result<Url, url::ParseError> {
+    test_url.join(ref_file)
 }
 
 fn render_html_to_buffer(
@@ -221,6 +222,7 @@ fn render_html_to_buffer(
         // to render correctly: upgrade it to a `ScriptDocument` (without
         // reparsing) and execute its scripts before rendering.
         let mut script_document = run_document_scripts(ctx, document);
+        wait_for_screenshot_ready(&mut script_document);
         for error in script_document.take_js_errors() {
             warn!("{relative_path}: {error}");
         }
@@ -228,12 +230,65 @@ fn render_html_to_buffer(
         // Scripts may have mutated the DOM: re-resolve and load any
         // newly-requested resources
         let mut doc = script_document.inner_mut();
-        doc.resolve(0.0);
+        doc.resolve_at_frame_time();
         pump_net_provider(ctx, &mut doc);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut doc);
     } else {
+        // Like `wait_for_screenshot_ready`, screenshot two frames after load
+        let now = document.time_origin() + FRAME * 2;
+        document.resolve_frame(now);
         render_document_to_buffer(ctx, buffer_kind, out_path, &mut document);
     }
+}
+
+/// Upper bound on how long to run JS timers while waiting for a reftest to be
+/// ready for its screenshot
+const REFTEST_TIMER_BUDGET: Duration = Duration::from_secs(1);
+
+/// Duration of an animation frame (`requestAnimationFrame` callbacks are
+/// scheduled this far in the future)
+const FRAME: Duration = Duration::from_millis(16);
+
+/// Run JS timers until the document is ready to be screenshotted, mirroring
+/// wptrunner's `test-wait.js`: wait two animation frames after load, and if the
+/// root element has the `reftest-wait` class, until that class is removed (and
+/// then another two frames). Styles are resolved between timer callbacks, as a
+/// browser would between frames, with animations driven by the document's
+/// (virtual) clock.
+fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
+    let mut settle_start = document.clock_now();
+    let mut waiting = false;
+    pump_timers(document, REFTEST_TIMER_BUDGET, |doc| {
+        let now = doc.clock_now();
+        {
+            let mut inner = doc.inner_mut();
+            inner.resolve_frame(now);
+            if has_reftest_wait(&inner) {
+                waiting = true;
+                return None;
+            }
+        }
+        if waiting {
+            waiting = false;
+            settle_start = now;
+        }
+        let settle_deadline = settle_start + FRAME * 2;
+        doc.next_timer_deadline()
+            .is_none_or(|deadline| deadline > settle_deadline)
+            .then_some(())
+    });
+
+    document.advance_clock_to(settle_start + FRAME * 2);
+    let now = document.clock_now();
+    let mut inner = document.inner_mut();
+    inner.resolve_frame(now);
+}
+
+fn has_reftest_wait(document: &BaseDocument) -> bool {
+    document
+        .try_root_element()
+        .and_then(|root| root.attr(blitz_dom::local_name!("class")))
+        .is_some_and(|class| class.split_ascii_whitespace().any(|c| c == "reftest-wait"))
 }
 
 fn render_document_to_buffer(
@@ -249,23 +304,7 @@ fn render_document_to_buffer(
 
     // Render document to RGBA buffer
     let buf = ctx.buffers.get_mut(buffer_kind);
-    ctx.renderer.render_to_vec(
-        |scene| {
-            scene.reset();
-
-            // Render white background
-            scene.fill(
-                Fill::NonZero,
-                Default::default(),
-                Color::WHITE,
-                Default::default(),
-                &Rect::new(0.0, 0.0, WIDTH as f64, HEIGHT as f64),
-            );
-
-            paint_scene(scene, document, SCALE, WIDTH, HEIGHT, 0, 0);
-        },
-        buf,
-    );
+    ctx.renderer.render_to_vec(document, buf);
 
     fs::create_dir_all(out_path.parent().unwrap()).unwrap();
     let mut file = File::create(out_path).unwrap();
@@ -291,4 +330,35 @@ fn write_png<W: Write>(writer: W, buffer: &[u8], width: u32, height: u32) {
     let mut writer = encoder.write_header().unwrap();
     writer.write_image_data(buffer).unwrap();
     writer.finish().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_resolve_against_test_url() {
+        let url = Url::parse("http://dummy.local/css/test.html?a=1#part").unwrap();
+        assert_eq!(
+            resolve_reference_url(&url, "/css/ref.html?a=1#part")
+                .unwrap()
+                .as_str(),
+            "http://dummy.local/css/ref.html?a=1#part"
+        );
+        assert_eq!(
+            resolve_reference_url(&url, "about:blank").unwrap().as_str(),
+            "about:blank"
+        );
+    }
+
+    #[test]
+    fn explicit_reference_queries_are_preserved() {
+        let url = Url::parse("http://dummy.local/css/test.html").unwrap();
+        let reference = resolve_reference_url(&url, "ref.html?mode=two#part").unwrap();
+        assert_eq!(
+            &reference[url::Position::BeforePath..],
+            "/css/ref.html?mode=two#part"
+        );
+        assert_eq!(reference.path(), "/css/ref.html");
+    }
 }

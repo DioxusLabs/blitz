@@ -4,18 +4,19 @@ description = "High-level APIs for rendering HTML with Blitz"
 documentation = "https://docs.rs/blitz"
 version.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 categories.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["net", "accessibility", "tracing"]
+default = ["net", "accessibility", "text-transform-icu", "tracing"]
 net = ["dep:tokio", "dep:url", "dep:blitz-net"]
 accessibility = ["blitz-shell/accessibility"]
+text-transform-icu = ["blitz-dom/text-transform-icu"]
 tracing = ["dep:tracing", "blitz-shell/tracing", "blitz-html/tracing", "blitz-net/tracing"]
 scrollbars = ["blitz-paint/scrollbars"]
+writing-mode = ["blitz-dom/writing-mode"]
 
 [dependencies]
 # Blitz dependencies
@@ -23,7 +24,7 @@ anyrender_vello = { workspace = true }
 blitz-traits = { workspace = true }
 blitz-dom = { workspace = true }
 blitz-html = { workspace = true }
-blitz-shell = { workspace = true }
+blitz-shell = { workspace = true, features = ["winit"] }
 blitz-paint = { workspace = true }
 blitz-net = { workspace = true, optional = true }
 

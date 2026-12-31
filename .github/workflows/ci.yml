@@ -14,8 +14,20 @@ concurrency:
 env:
   RUSTDOCFLAGS: "-D warnings"
   CARGO_REGISTRIES_CRATES_IO_PROTOCOL: "sparse"
+  CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
 
 jobs:
+
+  licenses:
+    name: Dependency licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: stable
+          arguments: --workspace --all-features --locked
+          command-arguments: licenses
 
   # MSRV check.
   # Blitz only guarantees "latest stable". However we have this check here to ensure that we advertise
@@ -24,15 +36,14 @@ jobs:
   # We only run `cargo build` (not `cargo test`) so as to avoid requiring dev-dependencies to build with the MSRV
   # version. Building is likely sufficient as runtime errors varying between rust versions is very unlikely.
   build-msrv:
-    name: "MSRV Build [Rust 1.91]"
+    name: "MSRV Build [Rust 1.96]"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.91
-      - run: perl -pi.bak -e 's/opt-level = 2/opt-level = 0/g' Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+          toolchain: 1.96
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo build --workspace
 
   build-features-default:
@@ -41,29 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: perl -pi.bak -e 's/opt-level = 2/opt-level = 0/g' Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo build --workspace
-
-  test-features-default:
-    name: "Test [default features]"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: perl -pi.bak -e 's/opt-level = 2/opt-level = 0/g' Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
-      - run: cargo test --workspace
-
-  build-counter:
-    name: "Build counter example"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: perl -pi.bak -e 's/opt-level = 2/opt-level = 0/g' Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
-      - run: cargo build -p counter
 
   # wasm_hello is a standalone workspace; seven_guis and todomvc are workspace
   # members with a [lib] crate-type = ["cdylib"] target for wasm.
@@ -80,9 +70,9 @@ jobs:
         run: cargo build --target wasm32-unknown-unknown
         working-directory: examples/wasm_hello
       - name: Build seven_guis (wasm)
-        run: cargo build -p seven_guis --lib --target wasm32-unknown-unknown --no-default-features --features hybrid
+        run: cargo build -p seven_guis --lib --target wasm32-unknown-unknown --no-default-features --features vello-gpu
       - name: Build todomvc (wasm)
-        run: cargo build -p todomvc --lib --target wasm32-unknown-unknown --no-default-features --features hybrid
+        run: cargo build -p todomvc --lib --target wasm32-unknown-unknown --no-default-features --features vello-gpu
 
   fmt:
     name: Rustfmt
@@ -104,9 +94,9 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - run: perl -pi.bak -e 's/opt-level = 2/opt-level = 0/g' Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
       - run: cargo clippy --workspace -- -D warnings
+      - run: cargo clippy -p blitz-dom --no-default-features --features svg,woff,accessibility,system-fonts,file-input,custom-widget --all-targets -- -D warnings
 
   ci-scripts:
     name: "Test CI scripts"
@@ -121,7 +111,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo doc
+      - run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
+      - run: cargo doc --workspace --no-deps
 
   matrix_test:
     runs-on: ${{ matrix.platform.os }}
@@ -135,7 +126,7 @@ jobs:
           - {
               name: windows,
               target: x86_64-pc-windows-msvc,
-              os: windows-latest,
+              os: warp-windows-2025-x64-8x,
               cross: false,
               command: "test",
               args: "--all --tests",
@@ -154,7 +145,7 @@ jobs:
               os: ubuntu-latest,
               cross: false,
               command: "test",
-              args: "--all --tests",
+              args: "--workspace",
             }
           - {
               name: ios,
@@ -168,7 +159,7 @@ jobs:
               name: android,
               target: aarch64-linux-android,
               os: ubuntu-latest,
-              cross: true,
+              cross: false,
               command: "build",
               args: "--all",
             }
@@ -182,7 +173,6 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.platform.target }}
-          components: rustfmt
 
       # Install cross from source. Because latest release doesn't work with recent Rust
       # when targeting Android. See https://github.com/cross-rs/cross/issues/1222
@@ -190,13 +180,14 @@ jobs:
         if: ${{ matrix.platform.cross == true }}
         run: cargo install cross --git https://github.com/cross-rs/cross --rev 426e811
 
-      - name: Free Disk Space (Ubuntu)
-        if: ${{ matrix.platform.os == 'ubuntu-24.04' || matrix.platform.os == 'ubuntu-24.04-arm' }}
-        uses: jlumbroso/free-disk-space@v1.3.1
-        with: # speed things up a bit
-          android: ${{ matrix.platform.target != 'aarch64-linux-android' }}
-          large-packages: false
-          swap-storage: false
+      # Disabled: not currently needed. Uncomment if Linux runners run out of disk space.
+      # - name: Free Disk Space (Ubuntu)
+      #   if: ${{ runner.os == 'Linux' }}
+      #   uses: jlumbroso/free-disk-space@v1.3.1
+      #   with: # speed things up a bit
+      #     android: ${{ matrix.platform.target != 'aarch64-linux-android' }}
+      #     large-packages: false
+      #     swap-storage: false
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -205,12 +196,35 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-bin: ${{ matrix.platform.os != 'macos-latest' }} # works around https://github.com/Swatinem/rust-cache/issues/341
 
+      # The NDK in cross's Android image is too old to link the Skia prebuilts,
+      # so build with cargo against a recent NDK instead.
+      - name: Install Android NDK
+        if: ${{ matrix.platform.name == 'android' }}
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r30
+          add-to-path: false
+
+      - name: Configure Android toolchain
+        if: ${{ matrix.platform.name == 'android' }}
+        env:
+          NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "ANDROID_NDK=$NDK"
+            echo "ANDROID_NDK_HOME=$NDK"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android26-clang"
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android26-clang"
+            echo "CXX_aarch64_linux_android=$BIN/aarch64-linux-android26-clang++"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
+          } >> "$GITHUB_ENV"
+
       - name: Install apt deps
         if: ${{ matrix.platform.os == 'ubuntu-latest' }}
-        uses: awalsh128/cache-apt-pkgs-action@latest
-        with:
-          packages: libfontconfig1-dev
-          version: 1.0
+        run: ./.github/scripts/install-apt-deps.sh libfontconfig1-dev
 
       - name: Setup
         run: ${{ matrix.platform.setup }} 

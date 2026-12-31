@@ -38,7 +38,7 @@ fn widget_size(html: &str, widget: Box<dyn Widget>) -> (f32, f32) {
         .unwrap()
         .expect("#widget not found");
     doc.mutate().set_custom_widget(node_id, widget);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
     let layout = doc.get_node(node_id).unwrap().final_layout();
     (layout.size.width, layout.size.height)
@@ -108,4 +108,43 @@ fn content_attributes_override_the_widget_reported_size() {
         Box::new(SizedProbe),
     );
     assert_eq!(size, (120.0, 60.0));
+}
+
+#[test]
+fn paint_keeps_snapped_widget_dimensions_at_fractional_scale() {
+    use anyrender::{RenderContext, Scene};
+    use blitz_dom::node::ComputedStyles;
+    use std::{cell::Cell, rc::Rc};
+
+    struct PaintProbe(Rc<Cell<(u32, u32)>>);
+    impl Widget for PaintProbe {
+        fn paint(
+            &mut self,
+            _: &mut dyn RenderContext,
+            _: &ComputedStyles,
+            width: u32,
+            height: u32,
+            _: f64,
+        ) -> Scene {
+            self.0.set((width, height));
+            Scene::new()
+        }
+    }
+
+    let mut doc = HtmlDocument::from_html(
+        r#"<body style="margin:0"><canvas style="display:block;width:81.6px;height:40.8px"></canvas>"#,
+        DocumentConfig {
+            viewport: Some(Viewport::new(200, 100, 1.25, ColorScheme::Light)),
+            ..Default::default()
+        },
+    )
+    .into_inner();
+    let id = doc.query_selector("canvas").unwrap().unwrap();
+    let size = Rc::new(Cell::new((0, 0)));
+    doc.mutate()
+        .set_custom_widget(id, Box::new(PaintProbe(size.clone())));
+    doc.resolve_at_time_origin();
+    blitz_paint::paint_scene(&mut Scene::new(), &mut doc, 1.0, 200, 100, 0, 0);
+
+    assert_eq!(size.get(), (102, 51));
 }

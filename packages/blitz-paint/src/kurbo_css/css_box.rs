@@ -1,5 +1,6 @@
+use anyrender::NonUniformRoundedRect;
 use kurbo::{Arc, BezPath, Insets, PathEl, Point, Rect, Shape as _, Vec2};
-use std::{f64::consts::FRAC_PI_2, f64::consts::PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use super::non_uniform_radii::NonUniformRoundedRectRadii;
 use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
@@ -8,37 +9,29 @@ use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
 /// We have 4 boxes, 4 corners, and clockwise/anticlockwise for a total of 16 different options
 ///
 /// ```a
-///    *--------------------------------------------------------*  <--- CssBox::OutlineBox
-///    |                         Outline                        |
-///    |    *----------------------------------------------*    |  <--- CssBox::BorderBox
-///    |    |                    Border                    |    |
-///    |    |    *------------------------------------*    |    |  <--- CssBox::PaddingBox
-///    |    |    |               Padding              |    |    |
-///    |    |    |    *--------------------------*    |    |    |  <--- CssBox::ContentBox
-///    |    |    |    |          Content         |    |    |    |
-///    |    |    |    |                          |    |    |    |
-///    |    |    |    |                          |    |    |    |
-///    |    |    |    |                          |    |    |    |
-///    |    |    |    *--------------------------*    |    |    |
-///    |    |    |                                    |    |    |
-///    |    |    *------------------------------------*    |    |
-///    |    |                                              |    |
-///    |    *----------------------------------------------*    |
-///    |                                                        |
-///    *--------------------------------------------------------*
+///    *----------------------------------------------*  <--- CssBox::BorderBox
+///    |                    Border                    |
+///    |    *------------------------------------*    |  <--- CssBox::PaddingBox
+///    |    |               Padding              |    |
+///    |    |    *--------------------------*    |    |  <--- CssBox::ContentBox
+///    |    |    |          Content         |    |    |
+///    |    |    |                          |    |    |
+///    |    |    |                          |    |    |
+///    |    |    |                          |    |    |
+///    |    |    *--------------------------*    |    |
+///    |    |                                    |    |
+///    |    *------------------------------------*    |
+///    |                                              |
+///    *----------------------------------------------*
 /// ```
 ///
 #[derive(Debug, Clone)]
 pub struct CssBox {
     pub border_box: Rect,
-    pub padding_box: Rect,
-    pub content_box: Rect,
-    pub outline_box: Rect,
-
-    pub padding_width: Insets,
     pub border_width: Insets,
-    pub outline_width: f64,
+    pub padding_width: Insets,
 
+    /// Outer (border-box) radii, already scaled down so adjacent corners don't overlap.
     pub border_radii: NonUniformRoundedRectRadii,
 }
 
@@ -47,42 +40,61 @@ impl CssBox {
         border_box: Rect,
         border: Insets,
         padding: Insets,
-        outline_width: f64,
         mut border_radii: NonUniformRoundedRectRadii,
     ) -> Self {
-        let padding_box = border_box - border;
-        let content_box = padding_box - padding;
-        let outline_box = border_box.inset(outline_width);
-
         // Correct the border radii if they are too big if two border radii would intersect, then we need to shrink
         // ALL border radii by the same factor such that they do not
-        let top_overlap_factor =
-            border_box.width() / (border_radii.top_left.x + border_radii.top_right.x);
-        let bottom_overlap_factor =
-            border_box.width() / (border_radii.bottom_left.x + border_radii.bottom_right.x);
-        let left_overlap_factor =
-            border_box.height() / (border_radii.top_left.y + border_radii.bottom_left.y);
-        let right_overlap_factor =
-            border_box.height() / (border_radii.top_right.y + border_radii.bottom_right.y);
+        if border_radii != NonUniformRoundedRectRadii::default() {
+            let top_overlap_factor =
+                border_box.width() / (border_radii.top_left.x + border_radii.top_right.x);
+            let bottom_overlap_factor =
+                border_box.width() / (border_radii.bottom_left.x + border_radii.bottom_right.x);
+            let left_overlap_factor =
+                border_box.height() / (border_radii.top_left.y + border_radii.bottom_left.y);
+            let right_overlap_factor =
+                border_box.height() / (border_radii.top_right.y + border_radii.bottom_right.y);
 
-        let min_factor = top_overlap_factor
-            .min(bottom_overlap_factor)
-            .min(left_overlap_factor)
-            .min(right_overlap_factor)
-            .min(1.0);
-        if min_factor < 1.0 {
-            border_radii *= min_factor
+            let min_factor = top_overlap_factor
+                .min(bottom_overlap_factor)
+                .min(left_overlap_factor)
+                .min(right_overlap_factor)
+                .min(1.0);
+            if min_factor < 1.0 {
+                border_radii *= min_factor
+            }
         }
 
         Self {
-            padding_box,
             border_box,
-            content_box,
-            outline_box,
-            outline_width,
-            padding_width: padding,
             border_width: border,
+            padding_width: padding,
             border_radii,
+        }
+    }
+
+    /// The border width (in device pixels) of a single edge.
+    pub(crate) fn edge_width(&self, edge: Edge) -> f64 {
+        match edge {
+            Edge::Top => self.border_width.y0,
+            Edge::Bottom => self.border_width.y1,
+            Edge::Left => self.border_width.x0,
+            Edge::Right => self.border_width.x1,
+        }
+    }
+
+    pub fn padding_box(&self) -> Rect {
+        self.border_box - self.border_width
+    }
+
+    pub fn content_box(&self) -> Rect {
+        self.padding_box() - self.padding_width
+    }
+
+    fn rect(&self, kind: CssBoxKind) -> Rect {
+        match kind {
+            CssBoxKind::BorderBox => self.border_box,
+            CssBoxKind::PaddingBox => self.padding_box(),
+            CssBoxKind::ContentBox => self.content_box(),
         }
     }
 
@@ -186,27 +198,72 @@ impl CssBox {
             bottom_left: reduce(self.border_radii.bottom_left, BottomLeft),
         };
 
-        CssBox::new(
-            slice_border_box,
-            slice_border,
+        CssBox::new(slice_border_box, slice_border, Insets::ZERO, slice_radii)
+    }
+
+    /// Represent the outline as a uniform border so it can use the border edge painters.
+    pub(crate) fn outline_as_border(&self, width: f64, offset: f64) -> Self {
+        // Even a large negative offset must leave room for both sides of the outline.
+        let dx = offset.max(-self.border_box.width() / 2.0) + width;
+        let dy = offset.max(-self.border_box.height() / 2.0) + width;
+        let outer_radius = |r: Vec2| {
+            if r.x == 0.0 || r.y == 0.0 {
+                Vec2::ZERO
+            } else {
+                Vec2::new((r.x + dx).max(0.0), (r.y + dy).max(0.0))
+            }
+        };
+        let radii = self.border_radii;
+        Self::new(
+            self.border_box.inflate(dx, dy),
+            Insets::uniform(width),
             Insets::ZERO,
-            0.0,
-            slice_radii,
+            NonUniformRoundedRectRadii {
+                top_left: outer_radius(radii.top_left),
+                top_right: outer_radius(radii.top_right),
+                bottom_right: outer_radius(radii.bottom_right),
+                bottom_left: outer_radius(radii.bottom_left),
+            },
         )
     }
 
-    /// Construct a bezpath drawing the outline
-    pub fn outline(&self) -> BezPath {
-        let mut path = BezPath::new();
+    /// The frame's border box as a shape that backends can recognise as a (rounded) rect
+    pub fn border_box_shape(&self) -> NonUniformRoundedRect {
+        self.box_shape(CssBoxKind::BorderBox)
+    }
 
-        // TODO: this has been known to produce quirky outputs with hugely rounded edges
-        self.shape(&mut path, CssBoxKind::OutlineBox, Direction::Clockwise);
-        path.move_to(self.corner(Corner::TopLeft, CssBoxKind::BorderBox));
+    /// The frame's padding box as a shape that backends can recognise as a (rounded) rect
+    pub fn padding_box_shape(&self) -> NonUniformRoundedRect {
+        self.box_shape(CssBoxKind::PaddingBox)
+    }
 
-        self.shape(&mut path, CssBoxKind::BorderBox, Direction::Anticlockwise);
-        path.move_to(self.corner(Corner::TopLeft, CssBoxKind::BorderBox));
+    /// The frame's content box as a shape that backends can recognise as a (rounded) rect
+    pub fn content_box_shape(&self) -> NonUniformRoundedRect {
+        self.box_shape(CssBoxKind::ContentBox)
+    }
 
-        path
+    fn box_shape(&self, kind: CssBoxKind) -> NonUniformRoundedRect {
+        use Corner::*;
+        let rect = self.rect(kind);
+        if !self.has_border_radius() {
+            return rect.into();
+        }
+        let radii = |corner| {
+            if self.is_sharp(corner, kind) {
+                Vec2::ZERO
+            } else {
+                self.ellipse(corner, kind).1
+            }
+        };
+        NonUniformRoundedRect::new(
+            rect,
+            anyrender::NonUniformRoundedRectRadii {
+                top_left: radii(TopLeft),
+                top_right: radii(TopRight),
+                bottom_right: radii(BottomRight),
+                bottom_left: radii(BottomLeft),
+            },
+        )
     }
 
     /// Construct a bezpath drawing the frame border
@@ -228,6 +285,21 @@ impl CssBox {
         let mut path = BezPath::new();
         self.shape(&mut path, CssBoxKind::ContentBox, Direction::Clockwise);
         path
+    }
+
+    /// Construct a bezpath for clipping the contents of a text input: the content box
+    /// horizontally (so scrolled text doesn't paint over the inline padding) and the
+    /// padding box vertically (so glyphs overflowing a short line box aren't cut off).
+    pub fn text_input_clip_shape(&self) -> NonUniformRoundedRect {
+        let content_box = self.content_box();
+        let padding_box = self.padding_box();
+        Rect::new(
+            content_box.x0,
+            padding_box.y0,
+            content_box.x1,
+            padding_box.y1,
+        )
+        .into()
     }
 
     /// Whether the border box is a full ellipse (which includes a circle): every
@@ -286,66 +358,14 @@ impl CssBox {
         }
     }
 
-    /// Construct a bezpath drawing the frame
-    pub fn shadow_clip(&self, shadow_rect: Rect) -> BezPath {
-        let mut path = BezPath::new();
-        self.shadow_clip_shape(&mut path, shadow_rect);
-        path
-    }
-
-    fn shadow_clip_shape(&self, path: &mut BezPath, shadow_rect: Rect) {
-        use Corner::*;
-
-        for corner in [TopLeft, TopRight, BottomRight, BottomLeft] {
-            path.insert_point(self.shadow_clip_corner(corner, shadow_rect));
-        }
-
-        if self.is_sharp(TopLeft, CssBoxKind::BorderBox) {
-            path.move_to(self.corner(TopLeft, CssBoxKind::BorderBox));
-        } else {
-            const TOLERANCE: f64 = 0.1;
-            let arc = self.corner_arc(TopLeft, CssBoxKind::BorderBox, Direction::Anticlockwise);
-            let elements = arc.path_elements(TOLERANCE);
-            path.extend(elements);
-        }
-
-        for corner in [/*TopLeft, */ BottomLeft, BottomRight, TopRight] {
-            if self.is_sharp(corner, CssBoxKind::BorderBox) {
-                path.insert_point(self.corner(corner, CssBoxKind::BorderBox));
-            } else {
-                path.insert_arc(self.corner_arc(
-                    corner,
-                    CssBoxKind::BorderBox,
-                    Direction::Anticlockwise,
-                ));
-            }
-        }
-    }
-
     fn corner(&self, corner: Corner, css_box: CssBoxKind) -> Point {
-        let Rect { x0, y0, x1, y1 } = match css_box {
-            CssBoxKind::OutlineBox => self.outline_box,
-            CssBoxKind::BorderBox => self.border_box,
-            CssBoxKind::PaddingBox => self.padding_box,
-            CssBoxKind::ContentBox => self.content_box,
-        };
+        let Rect { x0, y0, x1, y1 } = self.rect(css_box);
         match corner {
             Corner::TopLeft => Point { x: x0, y: y0 },
             Corner::TopRight => Point { x: x1, y: y0 },
             Corner::BottomLeft => Point { x: x0, y: y1 },
             Corner::BottomRight => Point { x: x1, y: y1 },
         }
-    }
-
-    fn shadow_clip_corner(&self, corner: Corner, shadow_rect: Rect) -> Point {
-        let (x, y) = match corner {
-            Corner::TopLeft => (shadow_rect.x0, shadow_rect.y0),
-            Corner::TopRight => (shadow_rect.x1, shadow_rect.y0),
-            Corner::BottomRight => (shadow_rect.x1, shadow_rect.y1),
-            Corner::BottomLeft => (shadow_rect.x0, shadow_rect.y1),
-        };
-
-        Point { x, y }
     }
 
     /// Check if the corner width is smaller than the radius.
@@ -506,7 +526,6 @@ impl CssBox {
         }
 
         let css_box: Insets = match side {
-            OutlineBox => return false,
             BorderBox => return false,
             PaddingBox => self.border_width,
             ContentBox => add_insets(self.border_width, self.padding_width),
@@ -565,7 +584,6 @@ impl CssBox {
 
         let radii: Vec2 = match side {
             BorderBox => corner_radii,
-            OutlineBox => corner_radii + Vec2::new(self.outline_width, self.outline_width),
             PaddingBox => corner_radii - get_corner_insets(*border_width, corner),
             ContentBox => {
                 corner_radii - get_corner_insets(add_insets(*border_width, *padding_width), corner)
@@ -614,9 +632,10 @@ impl BuildBezpath for BezPath {
 
 /// Get the start angle of the arc based on the border width and the radii
 fn start_angle(bt_width: f64, br_width: f64, radii: Vec2) -> f64 {
-    // slope of the border intersection split
-    let w = bt_width / br_width;
-    let x = radii.y / (w * radii.x);
+    // Neither side has a border, so there is no split to find.
+    if bt_width == 0.0 && br_width == 0.0 {
+        return FRAC_PI_4;
+    }
 
     /*
     Any point on an ellipse is given by:
@@ -650,11 +669,14 @@ fn start_angle(bt_width: f64, br_width: f64, radii: Vec2) -> f64 {
     This form is well behaved for all k >= 0 (in particular around k == 2,
     which occurs for perfectly ordinary elliptical corners, e.g. a 80px/30px
     radius with 40px/10px border widths), always yielding t in [0, π/2).
+
+    We evaluate it as s = 1 / (1 + √(2/k)), with 2/k = 2 * bt * a / (br * b),
+    so a zero-width side gives s = 1 (bt == 0) or s = 0 (br == 0) rather than
+    a NaN that would erase every edge filled in the same path.
     */
 
-    use std::f64::consts::SQRT_2;
-    let sqrt_x = x.sqrt();
-    let s = sqrt_x / (sqrt_x + SQRT_2);
+    let two_over_k = 2.0 * bt_width * radii.x / (br_width * radii.y);
+    let s = 1.0 / (1.0 + two_over_k.sqrt());
     s.atan() * 2.0
 }
 
@@ -693,7 +715,6 @@ mod tests {
             Rect::new(0.0, 0.0, 400.0, 200.0),
             Insets::uniform(10.0),
             Insets::ZERO,
-            0.0,
             NonUniformRoundedRectRadii {
                 top_left: Vec2::new(60.0, 20.0),
                 top_right: Vec2::new(20.0, 50.0), // ry > rx
@@ -772,6 +793,45 @@ mod tests {
             }
         }
     }
+
+    /// A zero-width side must give the whole corner to the other side rather
+    /// than a NaN angle, which erased every same-coloured edge of the border.
+    #[test]
+    fn zero_width_side_gives_whole_corner_to_other_side() {
+        let radii = Vec2 { x: 12.0, y: 12.0 };
+        assert_eq!(start_angle(0.0, 4.0, radii), FRAC_PI_2);
+        assert_eq!(start_angle(4.0, 0.0, radii), 0.0);
+        assert_eq!(start_angle(0.0, 0.0, radii), FRAC_PI_4);
+
+        for border in [
+            Insets::new(4.0, 0.0, 4.0, 4.0),
+            Insets::new(4.0, 4.0, 4.0, 0.0),
+            Insets::new(0.0, 4.0, 4.0, 4.0),
+            Insets::new(4.0, 4.0, 0.0, 4.0),
+            Insets::new(0.0, 0.0, 4.0, 4.0),
+        ] {
+            let b = CssBox::new(
+                Rect::new(0.0, 0.0, 120.0, 48.0),
+                border,
+                Insets::ZERO,
+                NonUniformRoundedRectRadii {
+                    top_left: radii,
+                    top_right: radii,
+                    bottom_right: radii,
+                    bottom_left: radii,
+                },
+            );
+            for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+                let path = b.border_edge_shape(edge);
+                assert!(
+                    path.elements()
+                        .iter()
+                        .all(|el| el.end_point().is_none_or(|p| p.is_finite())),
+                    "{border:?} {edge:?}: non-finite point in {path:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -787,7 +847,6 @@ fn detects_elliptical_border() {
             Rect::new(0.0, 0.0, w, h),
             Insets::uniform(1.0),
             Insets::ZERO,
-            0.0,
             radii,
         )
     };
@@ -815,7 +874,6 @@ fn detects_uniform_corner_border() {
             Rect::new(0.0, 0.0, w, h),
             Insets::uniform(1.0),
             Insets::ZERO,
-            0.0,
             radii,
         )
     };
@@ -844,4 +902,33 @@ fn detects_uniform_corner_border() {
         bottom_left: Vec2::new(2.0, 2.0),
     };
     assert!(css_box(44.0, 44.0, differing).is_uniform_corner_border());
+}
+
+#[test]
+fn derives_nested_boxes_and_clamps_radii() {
+    let b = CssBox::new(
+        Rect::new(0.0, 0.0, 100.0, 50.0),
+        Insets::new(1.0, 2.0, 3.0, 4.0),
+        Insets::uniform(5.0),
+        NonUniformRoundedRectRadii {
+            top_left: Vec2::new(100.0, 10.0),
+            top_right: Vec2::new(100.0, 10.0),
+            bottom_right: Vec2::ZERO,
+            bottom_left: Vec2::ZERO,
+        },
+    );
+    assert_eq!(b.padding_box(), Rect::new(1.0, 2.0, 97.0, 46.0));
+    assert_eq!(b.content_box(), Rect::new(6.0, 7.0, 92.0, 41.0));
+    // The top radii sum to twice the width, so every radius is halved.
+    assert_eq!(b.border_radii.top_left, Vec2::new(50.0, 5.0));
+
+    // A sharp, empty box keeps zero radii rather than NaN from 0 / 0.
+    let sharp = CssBox::new(
+        Rect::ZERO,
+        Insets::ZERO,
+        Insets::ZERO,
+        NonUniformRoundedRectRadii::default(),
+    );
+    assert_eq!(sharp.border_radii, NonUniformRoundedRectRadii::default());
+    assert!(!sharp.has_border_radius());
 }

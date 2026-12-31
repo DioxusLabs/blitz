@@ -2,16 +2,17 @@
 name = "wasm_hello"
 version = "0.0.0"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-anyrender_vello_hybrid = { workspace = true, features = ["webgl"] }
+anyrender_vello_gpu = { workspace = true, features = ["webgl"] }
 blitz-dom = { workspace = true, features = ["woff"] }
 blitz-html = { workspace = true }
-blitz-shell = { workspace = true, default-features = false, features = ["tracing"]}
+blitz-shell = { workspace = true, default-features = false, features = ["winit", "tracing"] }
 
 winit = { workspace = true }
 

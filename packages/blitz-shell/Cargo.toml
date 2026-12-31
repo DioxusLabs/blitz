@@ -4,24 +4,31 @@ description = "Blitz application shell"
 documentation = "https://docs.rs/blitz-shell"
 version.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 categories.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["accessibility", "clipboard", "file-dialog"]
+default = ["winit", "accessibility", "file-dialog"]
+winit = ["dep:winit", "dep:android-activity"]
 accessibility = [
     "dep:accesskit",
     "dep:accesskit_xplat",
+    "dep:raw-window-handle",
+    "dep:android-activity",
     "blitz-dom/accessibility",
 ]
-clipboard = ["dep:arboard"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 file-dialog = ["dep:rfd"]
-# Enables a data-uri-only NetProvider. Only needed if you aren't using the regular NetProvider
-data-uri = ["dep:data-url"]
+# Enables the Chrome DevTools Protocol server (started via the BLITZ_CDP_PORT env var
+# or on demand by `ShellProvider::open_devtools`)
+devtools = ["dep:blitz-vibey-cdp-server", "dep:webbrowser"]
+# Embeds a DevTools frontend (about 2 MB) in the CDP server, which `open_devtools`
+# opens in the browser. Without it, `open_devtools` opens Chrome's own frontend
+# where Chrome can be launched directly (e.g. macOS), and otherwise prints a
+# `devtools://` URL to paste into Chrome.
+embedded-devtools-frontend = ["devtools", "blitz-vibey-cdp-server/embedded-frontend"]
 custom-widget = ["blitz-dom/custom-widget"]
 
 [dependencies]
@@ -29,10 +36,14 @@ custom-widget = ["blitz-dom/custom-widget"]
 blitz-traits = { workspace = true }
 blitz-dom = { workspace = true }
 blitz-paint = { workspace = true }
+blitz-vibey-cdp-server = { workspace = true, optional = true }
 anyrender = { workspace = true }
 
 # Windowing & Input
-winit = { workspace = true }
+winit = { workspace = true, optional = true }
+winit-core = { workspace = true }
+dpi = { workspace = true }
+raw-window-handle = { workspace = true, optional = true }
 keyboard-types = { workspace = true }
 accesskit = { workspace = true, optional = true }
 accesskit_xplat = { workspace = true, optional = true }
@@ -41,21 +52,27 @@ accesskit_xplat = { workspace = true, optional = true }
 atomic_refcell = { workspace = true }
 tracing = { workspace = true, optional = true }
 futures-util = { workspace = true }
-data-url = { workspace = true, optional = true }
+url = { workspace = true }
+webbrowser = { workspace = true, optional = true }
 
 # WASM
 web-time = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, features = ["HtmlCanvasElement", "Window"] }
+web-sys = { workspace = true, features = ["HtmlCanvasElement", "MediaQueryList", "Window"] }
 wasm-bindgen = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace", "NSAccessibility"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIAccessibility"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6.0" }
-
-[target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
-arboard = { workspace = true, optional = true }
-
+android-activity = { version = "0.6.0", optional = true }
 
 [target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
 rfd = { workspace = true, optional = true, features = ["xdg-portal"] }

@@ -32,11 +32,15 @@ fn pixel(background: &str, svg_src: &str, x: usize, y: usize) -> [u8; 3] {
             ..Default::default()
         },
     );
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     let box_id = doc.query_selector("#box").unwrap().expect("#box");
     {
-        let svg = SvgImageData::from_data(svg_src.as_bytes(), &usvg::Options::default())
-            .expect("valid test SVG");
+        let svg = SvgImageData::from_data(
+            svg_src.as_bytes(),
+            &usvg::Options::default(),
+            &usvg::Resolvers::default(),
+        )
+        .expect("valid test SVG");
         let node = doc.get_node_mut(box_id).unwrap();
         let el = node.element_data_mut().unwrap();
         for layer in el.background_images.iter_mut().flatten() {
@@ -44,7 +48,7 @@ fn pixel(background: &str, svg_src: &str, x: usize, y: usize) -> [u8; 3] {
             layer.image = ImageData::Svg(svg.clone());
         }
     }
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     let buffer = render_to_buffer::<VelloCpuImageRenderer, _>(
         |scene| paint_scene(scene, doc.as_mut(), 1.0, 100, 100, 0, 0),
         100,

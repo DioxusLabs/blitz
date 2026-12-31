@@ -1,6 +1,6 @@
 //! Load first CLI argument as a url. Fallback to google.com if no CLI argument is provided.
 
-use anyrender::{PaintScene as _, render_to_buffer};
+use anyrender::{AntiAliasing, PaintScene as _, render_to_buffer};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use blitz_dom::{DocumentConfig, util::Color};
 use blitz_html::HtmlDocument;
@@ -38,8 +38,8 @@ async fn main() {
     // Fetch HTML from URL
     let html = match url.scheme() {
         "file" => {
-            let file_content = std::fs::read(url.path()).unwrap();
-            String::from_utf8(file_content).unwrap()
+            let file_content = std::fs::read(url.to_file_path().unwrap()).unwrap();
+            String::from_utf8_lossy(&file_content).into_owned()
         }
         _ => {
             let client = reqwest::Client::new();
@@ -68,7 +68,7 @@ async fn main() {
     timer.time("Setup document prerequisites");
 
     // Create HtmlDocument
-    let mut document = HtmlDocument::from_html(
+    let mut document = HtmlDocument::from_markup(
         &html,
         DocumentConfig {
             base_url: Some(url_string.clone()),
@@ -86,7 +86,7 @@ async fn main() {
     timer.time("Parsed document");
 
     loop {
-        document.resolve(0.0);
+        document.resolve_at_time_origin();
         if net.is_empty() {
             break;
         }
@@ -95,7 +95,7 @@ async fn main() {
     timer.time("Fetched assets");
 
     // Compute style, layout, etc for HtmlDocument
-    document.as_mut().resolve(0.0);
+    document.as_mut().resolve_at_time_origin();
 
     timer.time("Resolved styles and layout");
 
@@ -114,13 +114,14 @@ async fn main() {
                 Color::WHITE,
                 Default::default(),
                 &Rect::new(0.0, 0.0, render_width as f64, render_height as f64),
+                AntiAliasing::Enabled,
             );
 
             // Render document
             paint_scene(
                 scene,
                 document.as_mut(),
-                scale,
+                1.0,
                 render_width,
                 render_height,
                 0,
