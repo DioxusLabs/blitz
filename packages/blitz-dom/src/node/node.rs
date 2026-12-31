@@ -832,15 +832,27 @@ impl Node {
         self.mark_ancestors_dirty();
 
         // If focussing a text input or contenteditable host, enable IME and set IME area
-        if self.supports_ime() {
+        if let Some((x, y, width, height)) = self.ime_cursor_area() {
             shell_provider.set_ime_enabled(true);
-            let mut pos = self.absolute_position(0.0, 0.0);
-            pos.x += self.final_layout().content_box_x();
-            pos.y += self.final_layout().content_box_y();
-            let width = self.final_layout().content_box_width();
-            let height = self.final_layout().content_box_height();
-            shell_provider.set_ime_cursor_area(pos.x, pos.y, width, height);
+            shell_provider.set_ime_cursor_area(x, y, width, height);
         }
+    }
+
+    /// The node's content box as `(x, y, width, height)` in CSS pixels, for use as the IME
+    /// cursor area. Returns `None` if the node does not support IME (i.e. is neither a text
+    /// input with an initialized editor nor a `contenteditable` editing host).
+    pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
+        if !self.supports_ime() {
+            return None;
+        }
+        let layout = self.final_layout();
+        let pos = self.absolute_position(0.0, 0.0);
+        Some((
+            pos.x + layout.content_box_x(),
+            pos.y + layout.content_box_y(),
+            layout.content_box_width(),
+            layout.content_box_height(),
+        ))
     }
 
     pub fn blur(&mut self, shell_provider: Arc<dyn ShellProvider>) {

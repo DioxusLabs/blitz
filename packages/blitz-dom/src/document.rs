@@ -346,6 +346,8 @@ pub struct BaseDocument {
     pub(crate) window_focused: bool,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
+    /// The IME cursor area most recently reported to the shell for the focussed text input
+    pub(crate) last_ime_cursor_area: Option<(f32, f32, f32, f32)>,
     /// The last committed value of the currently focused text input (if any), used to
     /// decide whether to dispatch a `change` event on Enter or blur.
     pub(crate) focused_input_committed_value: Option<String>,
@@ -594,6 +596,7 @@ impl BaseDocument {
             last_client_pointer_position: None,
             window_focused: true,
             focus_node_id: None,
+            last_ime_cursor_area: None,
             focused_input_committed_value: None,
             ime_composition: None,
             active_node_id: None,
@@ -2343,6 +2346,7 @@ impl BaseDocument {
         }
 
         self.focus_node_id = Some(focus_node_id);
+        self.last_ime_cursor_area = self.nodes[focus_node_id].ime_cursor_area();
         self.snapshot_focused_input_value();
         self.has_changes = true;
 
@@ -2367,6 +2371,30 @@ impl BaseDocument {
         );
 
         true
+    }
+
+    /// Report the focussed text input's content box to the shell as the IME cursor area,
+    /// if it has changed since it was last reported. Must be called after layout.
+    ///
+    /// Only runs for built-in text inputs; `contenteditable` hosts manage their own caret
+    /// area via [`set_ime_cursor_area`](Self::set_ime_cursor_area).
+    pub(crate) fn sync_ime_cursor_area(&mut self) {
+        let Some(node) = self.focus_node_id.and_then(|id| self.get_node(id)) else {
+            return;
+        };
+        if node
+            .element_data()
+            .and_then(|el| el.text_input_data())
+            .is_none()
+        {
+            return;
+        }
+        let area = node.ime_cursor_area();
+        if let Some((x, y, width, height)) = area.filter(|a| Some(*a) != self.last_ime_cursor_area)
+        {
+            self.shell_provider.set_ime_cursor_area(x, y, width, height);
+            self.last_ime_cursor_area = area;
+        }
     }
 
     /// Focus the nearest inclusive ancestor of `target` that is focussable (including
