@@ -987,13 +987,21 @@ impl<T: Deref<Target = ComputedValues>> taffy::GridItemStyle for TaffyStyloStyle
     }
 
     #[inline]
-    fn is_subgridded(&self, axis: taffy::AbsoluteAxis) -> bool {
-        let template = match axis {
-            taffy::AbsoluteAxis::Horizontal => self.template_columns_source(),
-            taffy::AbsoluteAxis::Vertical => self.template_rows_source(),
-        };
-        matches!(template, stylo::GenericGridTemplateComponent::Subgrid(_))
-            && self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
+    fn is_column_subgrid(&self) -> bool {
+        self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
+            && matches!(
+                self.template_columns_source(),
+                stylo::GenericGridTemplateComponent::Subgrid(_)
+            )
+    }
+
+    #[inline]
+    fn is_row_subgrid(&self) -> bool {
+        self.flags.contains(StyleFlags::CAN_BE_SUBGRID)
+            && matches!(
+                self.template_rows_source(),
+                stylo::GenericGridTemplateComponent::Subgrid(_)
+            )
     }
 }
 
