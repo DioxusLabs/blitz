@@ -723,6 +723,17 @@ impl ElementData {
         }
     }
 
+    /// Whether this element is a `contenteditable` editing host (`""`, `"true"`,
+    /// or `"plaintext-only"`, ASCII case-insensitive).
+    pub fn is_contenteditable(&self) -> bool {
+        self.attr(local_name!("contenteditable"))
+            .is_some_and(|val| {
+                val.is_empty()
+                    || val.eq_ignore_ascii_case("true")
+                    || val.eq_ignore_ascii_case("plaintext-only")
+            })
+    }
+
     pub fn flush_is_focussable(&mut self) {
         let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
@@ -738,8 +749,12 @@ impl ElementData {
                         //   - <a> or <area> with href attribute
                         //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
                         //   - <summary> element that provides summary for a <details> element.
+                        //   - contenteditable editing hosts.
 
-                        if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
+                        if self.is_contenteditable() {
+                            true
+                        } else if [local_name!("a"), local_name!("area")].contains(&self.name.local)
+                        {
                             self.attr(local_name!("href")).is_some()
                         } else {
                             const DEFAULT_FOCUSSABLE_ELEMENTS: [LocalName; 7] = [

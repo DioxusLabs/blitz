@@ -814,6 +814,16 @@ impl Node {
             .is_some_and(|data| data.element_state.contains(ElementState::FOCUS_WITHIN))
     }
 
+    pub fn is_contenteditable(&self) -> bool {
+        self.element_data()
+            .is_some_and(ElementData::is_contenteditable)
+    }
+
+    pub(crate) fn supports_ime(&self) -> bool {
+        self.element_data()
+            .is_some_and(|elem| elem.text_input_data().is_some() || elem.is_contenteditable())
+    }
+
     pub fn focus(&mut self, shell_provider: Arc<dyn ShellProvider>) {
         if let Some(data) = self.element_data_mut() {
             data.element_state
@@ -821,12 +831,8 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If focussing a text input, enable IME and set IME area
-        if self
-            .element_data()
-            .and_then(|elem| elem.text_input_data())
-            .is_some()
-        {
+        // If focussing a text input or contenteditable host, enable IME and set IME area
+        if self.supports_ime() {
             shell_provider.set_ime_enabled(true);
             let mut pos = self.absolute_position(0.0, 0.0);
             pos.x += self.final_layout().content_box_x();
@@ -844,12 +850,8 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If blurring a text input, disable IME
-        if self
-            .element_data()
-            .and_then(|elem| elem.text_input_data())
-            .is_some()
-        {
+        // If blurring a text input or contenteditable host, disable IME
+        if self.supports_ime() {
             shell_provider.set_ime_enabled(false);
         }
     }

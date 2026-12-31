@@ -124,35 +124,36 @@ pub(crate) fn handle_before_input_event(
     let Some(node) = doc.nodes.get_mut(target) else {
         return;
     };
-    let Some(input_data) = node
+    let is_contenteditable = node.is_contenteditable();
+    if let Some(input_data) = node
         .element_data_mut()
         .and_then(|el| el.text_input_data_mut())
-    else {
-        return;
-    };
-
-    if event.input_type == BlitzInputType::DeleteByCut {
-        let Some(text) = input_data.editor.selected_text() else {
-            return;
-        };
-        let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
-    }
-    if !default_prevented {
-        let previous = input_data.selection_endpoints();
-        let input = input_data.apply_before_input_event(
-            &mut doc.font_ctx.lock().unwrap(),
-            &mut doc.layout_ctx,
-            event,
-        );
-        let selection_changed = input_data.selection_endpoints() != previous;
-        if let Some(input) = input {
-            doc.apply_generated_text_input_event(target, input, timestamp);
+    {
+        if event.input_type == BlitzInputType::DeleteByCut {
+            let Some(text) = input_data.editor.selected_text() else {
+                return;
+            };
+            let _ = doc.shell_provider.set_clipboard_text(text.to_owned());
         }
-        if selection_changed {
-            doc.queue_selectionchange(target, timestamp);
+        if !default_prevented {
+            let previous = input_data.selection_endpoints();
+            let input = input_data.apply_before_input_event(
+                &mut doc.font_ctx.lock().unwrap(),
+                &mut doc.layout_ctx,
+                event,
+            );
+            let selection_changed = input_data.selection_endpoints() != previous;
+            if let Some(input) = input {
+                doc.apply_generated_text_input_event(target, input, timestamp);
+            }
+            if selection_changed {
+                doc.queue_selectionchange(target, timestamp);
+            }
         }
+        doc.finish_ime_commit(target, event, timestamp);
+    } else if is_contenteditable {
+        doc.finish_ime_commit(target, event, timestamp);
     }
-    doc.finish_ime_commit(target, event, timestamp);
 }
 
 impl BaseDocument {

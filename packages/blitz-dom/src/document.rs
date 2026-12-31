@@ -3307,6 +3307,54 @@ impl BaseDocument {
         }))
     }
 
+    /// Update the OS IME candidate window anchor area in viewport CSS pixels.
+    ///
+    /// Custom editors (such as `contenteditable` views) can call this whenever their
+    /// caret moves so the OS IME popup tracks the caret.
+    pub fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
+        self.shell_provider.set_ime_cursor_area(x, y, width, height);
+    }
+
+    /// Compute the viewport-relative bounding rect (in CSS pixels) of a text caret at
+    /// `byte_offset` inside an inline root's Parley text layout.
+    pub fn inline_cursor_rect(
+        &self,
+        inline_root_id: NodeId,
+        byte_offset: usize,
+        affinity: parley::Affinity,
+        caret_width: f32,
+    ) -> Option<BoundingRect> {
+        let inline_root = self.get_node(inline_root_id)?;
+        if !inline_root.flags.is_inline_root() {
+            return None;
+        }
+        let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
+        let layout = &inline_layout.layout;
+        let scale = layout.scale();
+        if scale <= 0.0 {
+            return None;
+        }
+
+        let cursor = parley::Cursor::from_byte_index(layout, byte_offset, affinity);
+        let bbox = cursor.geometry(layout, caret_width * scale);
+
+        let (root_pos, root_layout) = self.physical_unrounded_geometry(inline_root.id);
+        let scroll = self.client_scroll_offset(inline_root);
+        let content_box_inset = root_layout.padding + root_layout.border;
+        let origin_x = root_pos.x as f64 + content_box_inset.left as f64 - scroll.x;
+        let origin_y =
+            root_pos.y as f64 + content_box_inset.top as f64 + inline_layout.block_offset as f64
+                - scroll.y;
+        let inv_scale = 1.0 / scale as f64;
+
+        Some(BoundingRect {
+            x: origin_x + bbox.x0 * inv_scale,
+            y: origin_y + bbox.y0 * inv_scale,
+            width: (bbox.x1 - bbox.x0) * inv_scale,
+            height: (bbox.y1 - bbox.y0) * inv_scale,
+        })
+    }
+
     /// The first element in tree order with the given tag name. The root element and
     /// its children are checked first as a fast path before a full tree search, making
     /// this suitable for the `documentElement`/`head`/`body` document accessors.

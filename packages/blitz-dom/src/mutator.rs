@@ -373,8 +373,20 @@ impl DocumentMutator<'_> {
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
+            || name.local == local_name!("contenteditable")
         {
             element.flush_is_focussable();
+            if name.local == local_name!("contenteditable") {
+                if self.doc.focus_node_id == Some(node_id) {
+                    let supports_ime = self.doc.nodes[node_id].supports_ime();
+                    if !supports_ime {
+                        let now = self.doc.frame_time();
+                        self.doc.cancel_ime_composition(node_id, now);
+                    }
+                    self.doc.shell_provider.set_ime_enabled(supports_ime);
+                }
+                return;
+            }
         }
 
         if name.local == local_name!("href") {
@@ -542,8 +554,20 @@ impl DocumentMutator<'_> {
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
+            || name.local == local_name!("contenteditable")
         {
             element.flush_is_focussable();
+            if name.local == local_name!("contenteditable") {
+                if self.doc.focus_node_id == Some(node_id) {
+                    let supports_ime = self.doc.nodes[node_id].supports_ime();
+                    if !supports_ime {
+                        let now = self.doc.frame_time();
+                        self.doc.cancel_ime_composition(node_id, now);
+                    }
+                    self.doc.shell_provider.set_ime_enabled(supports_ime);
+                }
+                return;
+            }
         }
 
         if name.local == local_name!("href") {
