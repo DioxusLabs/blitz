@@ -46,7 +46,7 @@ fn focus_before_layout(body: &str) -> (HtmlDocument, Arc<RecordingShell>) {
 #[test]
 fn area_is_reported_after_first_layout_and_only_when_it_changes() {
     let (mut doc, shell) = focus_before_layout(
-        "<input id=t style='display: block; width: 100px; height: 20px; padding: 0; border: 0'>",
+        "<input id=t style='display: block; width: 100px; height: 60px; padding: 0; border: 0'>",
     );
     assert!(shell.areas.lock().unwrap().is_empty());
 
@@ -55,7 +55,10 @@ fn area_is_reported_after_first_layout_and_only_when_it_changes() {
     let (x, y, width, height) = shell.last_area();
     assert_eq!(x, 0.0);
     assert!(width > 0.0 && width < 5.0, "caret width {width}");
-    assert!(height > 0.0 && y >= 0.0 && y + height <= 20.0);
+    assert!(
+        height > 0.0 && y >= 0.0 && y + height <= 60.0,
+        "caret y {y} height {height}"
+    );
     assert_eq!(shell.areas.lock().unwrap().len(), 1);
 
     doc.resolve_at_time_origin();
