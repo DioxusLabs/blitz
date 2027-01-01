@@ -35,6 +35,9 @@ pub struct ReplacedContext {
     /// used to fill in dimensions the intrinsic sizes leave unresolved. 300x150
     /// for most replaced elements; zero for an image with no loaded resource.
     pub default_object_size: taffy::Size<f32>,
+    /// The ratio of an `<img>`'s `width` and `height` attributes, for an image with no
+    /// intrinsic ratio of its own (because it has not loaded).
+    pub attribute_ratio: Option<f32>,
 }
 
 /// Whether a height/width value is violating it's min- and max- constraints
@@ -266,6 +269,15 @@ pub fn compute_replaced_layout(
         } else {
             style_size.height
         },
+    };
+    // An image which has not loaded keeps the shape its attributes give it when only one of its
+    // dimensions is specified (`width: 100%; height: auto`).
+    // https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
+    let aspect_ratio = match (style_size.width, style_size.height) {
+        (Some(_), None) | (None, Some(_)) => {
+            aspect_ratio.or(context.attribute_ratio.filter(is_usable_ratio))
+        }
+        _ => aspect_ratio,
     };
     let mut min_size = style
         .min_size()

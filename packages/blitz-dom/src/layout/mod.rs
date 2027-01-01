@@ -4,7 +4,7 @@
 //! However, in Blitz, we do a style pass then a layout pass.
 //! This is slower, yes, but happens fast enough that it's not a huge issue.
 
-use crate::node::{ComputedStyleRef, ImageData, NodeData, SpecialElementData};
+use crate::node::{ComputedStyleRef, ElementData, ImageData, NodeData, SpecialElementData};
 use crate::{document::BaseDocument, dom_node_id, node::Node, taffy_node_id};
 use blitz_traits::node_id::NodeId as DomNodeId;
 use markup5ever::{LocalName, local_name};
@@ -79,6 +79,21 @@ fn tag_intrinsic_sizes(
         );
     }
     (IntrinsicSizes::default(), DEFAULT_OBJECT_SIZE)
+}
+
+/// The ratio of an `<img>`'s `width` and `height` attributes, when both are lengths.
+fn image_attribute_ratio(element: &ElementData) -> Option<f32> {
+    use style::servo::attr::{LengthOrPercentageOrAuto, parse_length};
+    if element.name.local != local_name!("img") {
+        return None;
+    }
+    let length = |value: &str| match parse_length(value) {
+        LengthOrPercentageOrAuto::Length(length) => Some(length.to_f32_px()),
+        _ => None,
+    };
+    let width = element.attr(local_name!("width")).and_then(length)?;
+    let height = element.attr(local_name!("height")).and_then(length)?;
+    Some(width / height)
 }
 
 pub(crate) fn resolve_calc_value(calc: CalcHandle, parent_size: f32) -> f32 {
@@ -452,6 +467,8 @@ impl LayoutPassState<'_> {
                             .and_then(|val| val.parse::<f32>().ok()),
                     };
 
+                    let attribute_ratio = image_attribute_ratio(element_data);
+
                     // Get the element's intrinsic dimensions and default object size
                     let (intrinsic_sizes, default_object_size) = match &element_data.special_data {
                         SpecialElementData::Image(image_data) => match &**image_data {
@@ -549,9 +566,16 @@ impl LayoutPassState<'_> {
                             (intrinsic_sizes, default_object_size)
                         };
 
+                    #[cfg(feature = "writing-mode")]
+                    let attribute_ratio = if node.writing_mode().is_vertical() {
+                        attribute_ratio.map(|ratio| 1.0 / ratio)
+                    } else {
+                        attribute_ratio
+                    };
                     let replaced_context = ReplacedContext {
                         intrinsic_sizes,
                         default_object_size,
+                        attribute_ratio,
                     };
 
                     let mut style = node.layout_style();
