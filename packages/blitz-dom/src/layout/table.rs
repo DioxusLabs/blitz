@@ -2,7 +2,7 @@ use blitz_traits::node_id::NodeId;
 use std::{range, sync::Arc};
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
-use stylo_taffy::CopyStyleGetters;
+use stylo_taffy::{CopyStyleGetters, WritingModeExt as _};
 
 use atomic_refcell::AtomicRefCell;
 use markup5ever::local_name;
@@ -50,6 +50,8 @@ pub struct TableContext {
     pub computed_grid_info: AtomicRefCell<Option<DetailedGridInfo<Atom>>>,
     pub border_style: Option<ServoArc<Border>>,
     pub border_collapse: BorderCollapse,
+    /// The table's outer borders in the collapsed borders model, in the same axes as `style`
+    pub outer_borders: taffy::Rect<CollapsedBorder>,
     /// Backing storage for `calc()` track sizes synthesised by the table layout code.
     /// Taffy stores calc values as raw pointers, so these must outlive the `style`.
     #[allow(dead_code)]
@@ -70,7 +72,118 @@ pub struct TableCell {
     pub row: u16,
     /// Index of the column the cell originates in
     pub column: u16,
+    rowspan: u16,
+    colspan: u16,
     style: taffy::Style<Atom>,
+}
+
+/// A border on one side of a table or cell, as a candidate for being the border drawn on
+/// an edge they share in the collapsed borders model
+#[derive(Debug, Clone, Copy)]
+pub struct CollapsedBorder {
+    /// The table or cell that the border belongs to
+    pub node_id: NodeId,
+    pub width: f32,
+    style: BorderStyle,
+}
+
+impl CollapsedBorder {
+    const fn no_sides(node_id: NodeId) -> taffy::Rect<Self> {
+        let none = Self {
+            node_id,
+            width: 0.0,
+            style: BorderStyle::None,
+        };
+        taffy::Rect {
+            left: none,
+            right: none,
+            top: none,
+            bottom: none,
+        }
+    }
+
+    /// The borders of each side of a node, in the axes of `wm`
+    fn sides_of(doc: &BaseDocument, node_id: NodeId, wm: WritingMode) -> taffy::Rect<Self> {
+        let Some(styles) = doc.nodes[node_id].primary_styles() else {
+            return Self::no_sides(node_id);
+        };
+        let border = styles.get_border();
+        let side = |width: app_units::Au, style| Self {
+            node_id,
+            width: side_width(width, style),
+            style,
+        };
+        wm.logical_rect(taffy::Rect {
+            left: side(border.border_left_width.0, border.border_left_style),
+            right: side(border.border_right_width.0, border.border_right_style),
+            top: side(border.border_top_width.0, border.border_top_style),
+            bottom: side(border.border_bottom_width.0, border.border_bottom_style),
+        })
+    }
+
+    /// Resolve a conflict between two borders on the same edge: `hidden` suppresses both,
+    /// then the wider border wins, then the one with the higher-priority style, then `self`
+    /// (<https://www.w3.org/TR/CSS2/tables.html#border-conflict-resolution>)
+    fn resolve_conflict(self, other: Self) -> Self {
+        if self.style == BorderStyle::Hidden {
+            self
+        } else if other.style == BorderStyle::Hidden {
+            other
+        } else {
+            self.max(other)
+        }
+    }
+
+    /// The wider border, or the one with the higher-priority style if they are equally wide
+    fn max(self, other: Self) -> Self {
+        if (other.width, other.style) > (self.width, self.style) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// Compute the outer borders of a table in the collapsed borders model. Each cell touching
+/// an edge of the table shares that edge with the table's own border. The grid has a single
+/// border width per edge, so the widest of the resolved borders is used for the whole edge.
+/// An edge which no cell touches has no border.
+fn collapsed_outer_borders(
+    doc: &BaseDocument,
+    table_id: NodeId,
+    wm: WritingMode,
+    direction: taffy::Direction,
+    cells: &[TableCell],
+    num_rows: usize,
+    num_columns: u16,
+) -> taffy::Rect<CollapsedBorder> {
+    let table = CollapsedBorder::sides_of(doc, table_id, wm);
+    let mut outer = CollapsedBorder::no_sides(table_id);
+    let add = |edge: &mut CollapsedBorder, cell: CollapsedBorder, table| {
+        *edge = edge.max(cell.resolve_conflict(table));
+    };
+    for cell in cells {
+        let border = CollapsedBorder::sides_of(doc, cell.node_id, wm);
+        let is_first_column = cell.column == 0;
+        let is_last_column = cell.column.saturating_add(cell.colspan) >= num_columns;
+        let (is_left, is_right) = match direction {
+            taffy::Direction::Ltr => (is_first_column, is_last_column),
+            taffy::Direction::Rtl => (is_last_column, is_first_column),
+        };
+        if is_left {
+            add(&mut outer.left, border.left, table.left);
+        }
+        if is_right {
+            add(&mut outer.right, border.right, table.right);
+        }
+        if cell.row == 0 {
+            add(&mut outer.top, border.top, table.top);
+        }
+        if cell.row as usize + cell.rowspan as usize >= num_rows {
+            add(&mut outer.bottom, border.bottom, table.bottom);
+        }
+    }
+    outer
 }
 
 /// Tracks the current column position while walking the table's cells, so that
@@ -405,14 +518,22 @@ pub(crate) fn build_table_context(
             .unwrap_or(taffy::Size::ZERO.map(style_helpers::length)),
     };
 
-    if border_collapse == BorderCollapse::Collapse {
-        style.border = taffy::Rect {
-            left: style.gap.width,
-            right: style.gap.width,
-            top: style.gap.height,
-            bottom: style.gap.height,
-        };
-    }
+    let outer_borders = match border_collapse {
+        BorderCollapse::Separate => CollapsedBorder::no_sides(table_root_node_id),
+        BorderCollapse::Collapse => {
+            let outer_borders = collapsed_outer_borders(
+                doc,
+                table_root_node_id,
+                wm,
+                style.direction,
+                &cells,
+                rows.len(),
+                num_columns,
+            );
+            style.border = outer_borders.map(|border| style_helpers::length(border.width));
+            outer_borders
+        }
+    };
 
     let layout_children = cells
         .iter()
@@ -431,6 +552,7 @@ pub(crate) fn build_table_context(
             columns,
             computed_grid_info: AtomicRefCell::new(None),
             border_collapse,
+            outer_borders,
             border_style: first_cell_border,
             calc_values,
         },
@@ -734,6 +856,8 @@ fn collect_table_cells(
                 node_id,
                 row: row.saturating_sub(1),
                 column: col,
+                rowspan,
+                colspan,
                 style,
             });
 
