@@ -370,7 +370,7 @@ pub(crate) fn build_table_context(
         })
         .collect();
 
-    style.gap = match border_collapse {
+    let gap = match border_collapse {
         BorderCollapse::Separate => {
             // In the separated borders model, `border-spacing` also applies between
             // the table border and the outermost cells, in addition to between cells.
@@ -407,12 +407,13 @@ pub(crate) fn build_table_context(
 
     if border_collapse == BorderCollapse::Collapse {
         style.border = taffy::Rect {
-            left: style.gap.width,
-            right: style.gap.width,
-            top: style.gap.height,
-            bottom: style.gap.height,
+            left: gap.width,
+            right: gap.width,
+            top: gap.height,
+            bottom: gap.height,
         };
     }
+    style.gap = gap.map(Some);
 
     let layout_children = cells
         .iter()

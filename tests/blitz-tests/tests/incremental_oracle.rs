@@ -479,6 +479,51 @@ fn style_attribute_width_display_order() {
     });
 }
 
+/// The layout of a subgrid depends on the tracks of the grids around it, and the other way around
+#[test]
+fn nested_subgrids() {
+    let mut oracle = Oracle::new(
+        r#"<div id="outer" style="display:grid; grid-template: auto auto / auto auto; justify-content:start;">
+            <div id="rows" style="display:grid; grid-row: span 2; grid-template-rows: subgrid;">
+                <div id="columns" style="display:grid; grid-row: span 2; grid-template: subgrid / subgrid;">
+                    <div id="leaf" style="width:10px; height:20px;"></div>
+                    <div id="text">some text</div>
+                </div>
+            </div>
+            <div id="sibling" style="height:5px;"></div>
+            <div></div>
+        </div>"#,
+    );
+    let item_height = |oracle: &Oracle, selector| {
+        let node = oracle.inc.get_node(id(&oracle.inc, selector)).unwrap();
+        node.final_layout().size.height
+    };
+
+    oracle.step("leaf size", |doc| {
+        set_style(doc, "#leaf", "width:70px; height:50px;")
+    });
+    assert_eq!(item_height(&oracle, "#leaf"), 50.0);
+    oracle.step("sibling size", |doc| {
+        set_style(doc, "#sibling", "height:90px;")
+    });
+    for display in ["flex", "grid", "block", "grid"] {
+        oracle.step(&format!("outer display:{display}"), |doc| {
+            let style = format!("display:{display}; grid-template: 60px auto / 40px auto;");
+            set_style(doc, "#outer", &style)
+        });
+    }
+    oracle.step("outer gap", |doc| {
+        set_style(
+            doc,
+            "#outer",
+            "display:grid; grid-template: 60px auto / 40px auto; gap: 12px;",
+        )
+    });
+    oracle.step("rows not subgridded", |doc| {
+        set_style(doc, "#rows", "display:grid; grid-row: span 2;")
+    });
+}
+
 /// Build a subtree containing inline text and a block: `<div id=..>hello <b>x</b><div style=height:6px></div> world</div>`
 fn build_subtree(doc: &mut HtmlDocument, subtree_id: &str) -> NodeId {
     let mut m = doc.mutate();

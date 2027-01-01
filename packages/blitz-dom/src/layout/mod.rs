@@ -19,6 +19,7 @@ use style::values::generics::length::{
     LengthPercentageOrAuto as StyloLengthPercentageOrAuto, LengthPercentageOrNormal,
 };
 use stylo_taffy::CopyStyleGetters;
+use stylo_taffy::StyleFlags;
 use stylo_taffy::TaffyStyloStyle;
 use taffy::{
     AxisStaticEdge, AxisStaticPosition, BlockContext, CalcHandle, CoreStyle as _,
@@ -935,6 +936,8 @@ impl taffy::LayoutFlexboxContainer for LayoutPassState<'_> {
 }
 
 impl taffy::LayoutGridContainer for LayoutPassState<'_> {
+    const SUPPORTS_SUBGRID: bool = true;
+
     type GridContainerStyle<'a>
         = TaffyStyloStyle<ComputedStyleRef<'a>>
     where
@@ -950,7 +953,44 @@ impl taffy::LayoutGridContainer for LayoutPassState<'_> {
     }
 
     fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_> {
-        self.child_layout_style(self.node_from_id(child_node_id))
+        let node = self.node_from_id(child_node_id);
+        let mut style = self.child_layout_style(node);
+        // TODO: support subgrids in an orthogonal flow
+        #[cfg(feature = "writing-mode")]
+        let is_parallel = {
+            let node_wm = node.writing_mode();
+            node_wm.is_vertical() == self.layout_wm.is_vertical()
+                && node_wm.is_vertical_lr() == self.layout_wm.is_vertical_lr()
+        };
+        #[cfg(not(feature = "writing-mode"))]
+        let is_parallel = true;
+        style.flags.set(
+            StyleFlags::CAN_BE_SUBGRID,
+            is_parallel && node.can_be_subgrid(),
+        );
+        style
+    }
+
+    fn compute_subgrid_child_layout(
+        &mut self,
+        node_id: NodeId,
+        _inputs: taffy::LayoutInput,
+        subgrid: taffy::SubgridContext<'_, Atom>,
+    ) -> taffy::LayoutOutput {
+        #[cfg(feature = "writing-mode")]
+        let parent_wm = {
+            let node_wm = self.layout_wm_of(dom_node_id(node_id));
+            core::mem::replace(&mut self.layout_wm, node_wm)
+        };
+        let mut output = taffy::compute_subgrid_layout(self, node_id, subgrid);
+        compute_oof_layout(self, node_id, &mut output);
+        #[cfg(feature = "writing-mode")]
+        {
+            self.layout_wm = parent_wm;
+        }
+        // The layout depends on the surrounding grids, which aren't part of the cache key
+        self.node_from_id_mut(node_id).cache_mut().clear_entries();
+        output
     }
 
     fn set_detailed_grid_info(

@@ -59,7 +59,9 @@ pub(crate) mod stylo {
         computed_values::grid_auto_flow::T as GridAutoFlow,
         values::{
             computed::{GridLine, GridTemplateComponent, ImplicitGridTracks},
-            generics::grid::{RepeatCount, TrackBreadth, TrackListValue, TrackSize},
+            generics::grid::{
+                LineNameListValue, RepeatCount, TrackBreadth, TrackListValue, TrackSize,
+            },
             specified::GenericGridTemplateComponent,
         },
     };
@@ -654,12 +656,10 @@ pub fn default_item_alignment(input: stylo::AlignFlags, is_horiz_rtl: bool) -> t
 }
 
 #[inline]
-pub fn gap(input: &stylo::Gap) -> taffy::LengthPercentage {
+pub fn gap(input: &stylo::Gap) -> Option<taffy::LengthPercentage> {
     match input {
-        // For Flexbox and CSS Grid the "normal" value is 0px. This may need to be updated
-        // if we ever implement multi-column layout.
-        stylo::Gap::Normal => taffy::LengthPercentage::ZERO,
-        stylo::Gap::LengthPercentage(val) => length_percentage(&val.0),
+        stylo::Gap::Normal => None,
+        stylo::Gap::LengthPercentage(val) => Some(length_percentage(&val.0)),
     }
 }
 
@@ -834,11 +834,9 @@ pub fn grid_line(input: &stylo::GridLine) -> taffy::GridPlacement<Atom> {
 
 #[inline]
 #[cfg(feature = "grid")]
-pub fn grid_template_tracks(
-    input: &stylo::GridTemplateComponent,
-) -> Vec<taffy::GridTemplateComponent<Atom>> {
+pub fn grid_template_tracks(input: &stylo::GridTemplateComponent) -> taffy::GridTemplate<Atom> {
     match input {
-        stylo::GenericGridTemplateComponent::None => Vec::new(),
+        stylo::GenericGridTemplateComponent::None => taffy::GridTemplate::NONE,
         stylo::GenericGridTemplateComponent::TrackList(list) => list
             .values
             .iter()
@@ -850,24 +848,38 @@ pub fn grid_template_tracks(
                     taffy::GridTemplateComponent::Repeat(taffy::GridTemplateRepetition {
                         count: track_repeat(repeat.count),
                         tracks: repeat.track_sizes.iter().map(track_size).collect(),
-                        line_names: repeat
-                            .line_names
-                            .iter()
-                            .map(|line_name_set| {
-                                line_name_set
-                                    .iter()
-                                    .map(|ident| ident.0.clone())
-                                    .collect::<Vec<_>>()
-                            })
-                            .collect::<Vec<_>>(),
+                        line_names: line_name_sets(&repeat.line_names),
                     })
                 }
             })
             .collect(),
-
-        // TODO: Implement subgrid
-        stylo::GenericGridTemplateComponent::Subgrid(_) => Vec::new(),
+        stylo::GenericGridTemplateComponent::Subgrid(list) => taffy::GridTemplate::Subgrid(
+            list.line_names
+                .iter()
+                .map(|names| match names {
+                    stylo::LineNameListValue::LineNames(names) => {
+                        taffy::GridLineNameComponent::Names(line_names(names))
+                    }
+                    stylo::LineNameListValue::Repeat(repeat) => {
+                        taffy::GridLineNameComponent::Repeat(taffy::GridLineNameRepetition {
+                            count: track_repeat(repeat.count),
+                            line_names: line_name_sets(&repeat.line_names),
+                        })
+                    }
+                })
+                .collect(),
+        ),
     }
+}
+
+#[cfg(feature = "grid")]
+fn line_names(names: &[style::values::CustomIdent]) -> Vec<Atom> {
+    names.iter().map(|ident| ident.0.clone()).collect()
+}
+
+#[cfg(feature = "grid")]
+fn line_name_sets(sets: &[style::OwnedSlice<style::values::CustomIdent>]) -> Vec<Vec<Atom>> {
+    sets.iter().map(|names| line_names(names)).collect()
 }
 
 #[inline]
@@ -881,7 +893,7 @@ pub fn grid_template_line_names(
             Some(crate::wrapper::StyloLineNameIter::new(&list.line_names))
         }
 
-        // TODO: Implement subgrid
+        // Returned by `grid_template_tracks`
         stylo::GenericGridTemplateComponent::Subgrid(_) => None,
     }
 }

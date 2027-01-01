@@ -583,7 +583,10 @@ impl ElementCx<'_, '_> {
 
         // The borders are laid out as the gutters between the tracks, and as the border
         // of the table around them. Track positions are relative to the table's border box.
-        let border_width = table.style.gap.map(|gap| gap.into_raw().value() as f64);
+        let border_width = table
+            .style
+            .gap
+            .map(|gap| gap.map_or(0.0, |gap| gap.into_raw().value() as f64));
         let left = cols.origin() as f64 - border_width.width;
         let right = (cols.origin() + cols.span()) as f64 + border_width.width;
         let top = rows.origin() as f64 - border_width.height;
