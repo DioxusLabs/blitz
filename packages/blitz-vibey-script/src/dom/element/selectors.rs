@@ -51,7 +51,7 @@ pub(super) fn query_selector_all(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 pub(super) fn matches(
@@ -104,7 +104,7 @@ pub(super) fn get_elements_by_tag_name(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 pub(super) fn get_elements_by_class_name(
@@ -129,5 +129,5 @@ pub(super) fn get_elements_by_class_name(
         .into_iter()
         .map(|match_id| node_wrapper(&ctx, match_id, context).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }

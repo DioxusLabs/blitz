@@ -4,7 +4,6 @@
 use blitz_dom::NodeId;
 use blitz_dom::node::NodeData;
 use boa_engine::object::JsObject;
-use boa_engine::object::builtins::JsArray;
 use boa_engine::value::JsValue;
 use boa_engine::{Context, JsNativeError, JsResult};
 
@@ -141,7 +140,7 @@ fn child_nodes(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
         .into_iter()
         .map(|child_id| node_wrapper(&ctx, child_id, context).into())
         .collect();
-    Ok(JsArray::from_iter(wrappers, context).into())
+    Ok(crate::dom::dom_list(wrappers, context))
 }
 
 fn first_child(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
