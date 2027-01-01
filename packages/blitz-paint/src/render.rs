@@ -668,7 +668,27 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 let unscrolled_transform = cx.transform;
 
                 let border_box = cx.frame.border_box_path().bounding_box();
-                let filter = convert_filters(&effects.filter.0, border_box).map(Arc::new);
+                // A faded or filtered element that doesn't clip its overflow keeps what its descendants draw
+                // outside it, as browsers bound such a layer by its ink overflow, not the border box. Layout
+                // overflow misses shadows and positioned descendants, so the layer, and its filter's region, reach
+                // the viewport instead (mapped into this element's space): nothing outside it is seen. A filter
+                // region left at the border box cuts the overflow off as soon as a blur runs. Backdrop filters stay
+                // clipped to the element.
+                let unclipped = !should_clip
+                    && effects.backdrop_filter.0.is_empty()
+                    && (has_opacity || !effects.filter.0.is_empty());
+                let mut content_bounds = border_box;
+                if unclipped && cx.transform.determinant().abs() > f64::EPSILON {
+                    let viewport = Rect::new(
+                        self.initial_x,
+                        self.initial_y,
+                        self.initial_x + self.width as f64,
+                        self.initial_y + self.height as f64,
+                    );
+                    content_bounds =
+                        content_bounds.union(cx.transform.inverse().transform_rect_bbox(viewport));
+                }
+                let filter = convert_filters(&effects.filter.0, content_bounds).map(Arc::new);
                 let backdrop_filter =
                     convert_filters(&effects.backdrop_filter.0, border_box).map(Arc::new);
 
@@ -685,7 +705,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     .map(|f| f.expansion_rect())
                     .unwrap_or(Rect::ZERO);
 
-                let mut effect_layer_clip = border_box;
+                let mut effect_layer_clip = content_bounds;
                 effect_layer_clip.x0 += filter_expansion_area.x0;
                 effect_layer_clip.y0 += filter_expansion_area.y0;
                 effect_layer_clip.x1 += filter_expansion_area.x1;

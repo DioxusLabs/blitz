@@ -32,6 +32,7 @@ mod dir_attribute;
 mod display_contents;
 mod drag_and_drop;
 mod editor_metrics;
+mod effect_layer_child_shadow;
 mod event_queue;
 mod fixed_position;
 mod fixed_position_client_rect;
