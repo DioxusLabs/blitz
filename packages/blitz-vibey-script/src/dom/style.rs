@@ -22,6 +22,13 @@ pub(crate) fn init_style_proto(proto: &JsObject, context: &mut Context) {
     define_method(proto, "setProperty", 2, set_property, context);
     define_method(proto, "removeProperty", 1, remove_property, context);
     define_method(proto, "getPropertyValue", 1, get_property_value, context);
+    define_method(
+        proto,
+        "getPropertyPriority",
+        1,
+        get_property_priority,
+        context,
+    );
 }
 
 /// The prototype for the read-only `CSSStyleDeclaration`s returned by
@@ -32,6 +39,8 @@ pub(crate) fn init_computed_style_proto(proto: &JsObject, context: &mut Context)
     define_method(proto, "item", 1, get_resolved_item, context);
     define_method(proto, "setProperty", 2, noop, context);
     define_method(proto, "removeProperty", 1, noop, context);
+    // Resolved values carry no priority
+    define_method(proto, "getPropertyPriority", 1, get_empty_string, context);
     define_method(
         proto,
         "getPropertyValue",
@@ -190,6 +199,20 @@ fn remove_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> J
     };
     write_style_attr(&ctx, node_id, &new_style_attr);
     Ok(js_str(&removed_value))
+}
+
+fn get_property_priority(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+
+    let style_attr = read_style_attr(&ctx, node_id);
+    let priority = ctx.doc.borrow().style_attr_get_priority(&style_attr, &name);
+    Ok(js_str(priority))
 }
 
 fn get_property_value(

@@ -206,6 +206,20 @@ impl BaseDocument {
         css
     }
 
+    /// `"important"` if `property` is set `!important` in a `style` attribute string, else an empty string
+    /// (`CSSStyleDeclaration.getPropertyPriority()`). A shorthand is important when all its longhands are.
+    pub fn style_attr_get_priority(&self, style_attr: &str, property: &str) -> &'static str {
+        let Ok(property_id) = PropertyId::parse_enabled_for_all_content(property) else {
+            return "";
+        };
+        let block = self.parse_style_attr_block(style_attr);
+        if block.property_priority(&property_id).important() {
+            "important"
+        } else {
+            ""
+        }
+    }
+
     /// Set `property` to `value` in a `style` attribute string
     /// (`CSSStyleDeclaration.setProperty()`), expanding shorthands.
     ///
@@ -230,7 +244,7 @@ impl BaseDocument {
             let mut source = SourcePropertyDeclaration::default();
             parse_one_declaration_into(
                 &mut source,
-                property_id,
+                property_id.clone(),
                 value,
                 Origin::Author,
                 &self.url.url_extra_data(),
@@ -245,6 +259,11 @@ impl BaseDocument {
             } else {
                 Importance::Normal
             };
+            // CSSOM `setProperty` replaces the declaration, priority included: extending the block keeps an existing
+            // `!important` declaration over a normal one, so a property once set important could never be set back.
+            if let Some(first_declaration) = block.first_declaration_to_remove(&property_id) {
+                block.remove_property(&property_id, first_declaration);
+            }
             block.extend(source.drain(), importance);
         }
 
