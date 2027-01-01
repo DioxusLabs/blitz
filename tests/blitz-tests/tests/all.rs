@@ -25,6 +25,7 @@ mod comment_layout;
 mod composition_events;
 mod custom_widget_layout;
 mod detached_attribute;
+mod detached_layout_parent;
 mod details_element;
 mod device_coalescing;
 mod dioxus_root_element;
