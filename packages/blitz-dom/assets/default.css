@@ -145,6 +145,12 @@ input[type="button"] {
     cursor: default;
 }
 
+/* https://html.spec.whatwg.org/multipage/rendering.html#form-controls */
+input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i],
+[type=submit i], [type=color i], [type=search i]), select, button {
+    box-sizing: border-box;
+}
+
 /* Button-flavored inputs clip their contents to the border box and never
  * produce a scrolling mechanism. This matches the UA stylesheet mandated by
  * the HTML standard (https://html.spec.whatwg.org/#form-controls) and prevents
