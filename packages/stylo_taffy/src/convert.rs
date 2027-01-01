@@ -758,7 +758,7 @@ pub fn clear(input: stylo::Clear, ltr: bool) -> taffy::Clear {
 #[inline]
 #[cfg(feature = "grid-lanes")]
 /// Resolves the grid lanes direction from `grid-auto-flow` and the explicit templates
-/// (`stylo` 0.26 does not yet parse `grid-lanes-direction`).
+/// (`stylo` 0.27 does not yet parse `grid-lanes-direction`).
 ///
 /// Establishes rows when `grid-auto-flow` is explicitly `column`, or otherwise by the
 /// `normal` rule: rows when `grid-template-columns` is `none` and `grid-template-rows`
