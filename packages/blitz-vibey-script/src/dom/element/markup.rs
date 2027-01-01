@@ -85,6 +85,9 @@ pub(super) fn set_inner_html(
         mutr.remove_node(child_id);
     }
     mutr.set_inner_html(node_id, &html);
+    drop(mutr);
+    drop(doc);
+    crate::dom::node::mark_scripts_started(&ctx, node_id);
     Ok(JsValue::undefined())
 }
 

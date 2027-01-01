@@ -19,6 +19,7 @@ use crate::runtime::{FRAME_INTERVAL, ScriptRuntime};
 
 /// A `<script>` element found in the document
 struct PendingScript {
+    node_id: blitz_dom::NodeId,
     src: Option<String>,
     inline_text: String,
     is_module: bool,
@@ -176,7 +177,15 @@ impl ScriptDocument {
         }
         self.scripts_executed = true;
 
-        for script in self.collect_scripts() {
+        let scripts = self.collect_scripts();
+        // Claimed up front, so a parser-inserted script that a script moves is not run again when reinserted
+        self.runtime
+            .ctx
+            .state
+            .borrow_mut()
+            .started_scripts
+            .extend(scripts.iter().map(|script| script.node_id));
+        for script in scripts {
             // HTML named element access: elements with ids are exposed as globals
             self.runtime.sync_named_element_globals();
             let (code, url) = match script.src {
@@ -378,22 +387,15 @@ impl ScriptDocument {
             if let Some(element) = node.element_data() {
                 if element.name.local == blitz_dom::local_name!("script") {
                     // Skip non-JavaScript script types (e.g. JSON data blocks)
-                    let script_type = element
-                        .attr(blitz_dom::local_name!("type"))
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase();
-                    let is_js = matches!(
-                        script_type.as_str(),
-                        "" | "text/javascript" | "application/javascript" | "module"
-                    );
-                    if is_js {
+                    let kind = crate::script_type::script_kind(element);
+                    if kind.is_some() {
                         scripts.push(PendingScript {
+                            node_id,
                             src: element
                                 .attr(blitz_dom::local_name!("src"))
                                 .map(str::to_string),
                             inline_text: node.text_content(),
-                            is_module: script_type == "module",
+                            is_module: kind == Some(crate::script_type::ScriptKind::Module),
                         });
                     }
                     continue;

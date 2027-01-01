@@ -15,7 +15,7 @@ use url::Url;
 use crate::fetch::ScriptFetcher;
 use crate::state::{DomCtx, ReadyState};
 use bootstrap::{BOOTSTRAP_JS, GEOMETRY_JS};
-use events::report_js_error;
+pub(crate) use events::report_js_error;
 use modules::BlitzModuleLoader;
 
 mod bootstrap;

@@ -278,6 +278,57 @@ pub(super) fn set_hidden(
     Ok(JsValue::undefined())
 }
 
+// === `async`/`defer` (`HTMLScriptElement`'s boolean reflected content attributes) ===
+//
+// Scripts run synchronously here whatever they say, so these only reflect the attributes (which a script copying
+// another script's attributes reads and writes).
+
+fn boolean_attr(name: &str, this: &JsValue, context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    Ok(JsValue::from(read_attr(&ctx, node_id, name).is_some()))
+}
+
+fn set_boolean_attr(
+    name: &str,
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    if args.first().map(JsValue::to_boolean).unwrap_or(false) {
+        write_attr(&ctx, node_id, name, "");
+    } else {
+        clear_attr(&ctx, node_id, name);
+    }
+    Ok(JsValue::undefined())
+}
+
+pub(super) fn get_async(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    boolean_attr("async", this, context)
+}
+
+pub(super) fn set_async(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    set_boolean_attr("async", this, args, context)
+}
+
+pub(super) fn get_defer(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    boolean_attr("defer", this, context)
+}
+
+pub(super) fn set_defer(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    set_boolean_attr("defer", this, args, context)
+}
+
 // === `width`/`height` (`unsigned long` reflected content attributes) ===
 //
 // Only the elements whose `width`/`height` content attributes are reflected as

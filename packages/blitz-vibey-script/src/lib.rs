@@ -36,6 +36,7 @@ mod event_handler;
 mod fetch;
 mod inner_text;
 mod runtime;
+mod script_type;
 mod state;
 mod timers;
 
