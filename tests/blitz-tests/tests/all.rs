@@ -24,6 +24,7 @@ mod clipboard;
 mod comment_layout;
 mod composition_events;
 mod custom_widget_layout;
+mod date_input;
 mod detached_attribute;
 mod details_element;
 mod device_coalescing;

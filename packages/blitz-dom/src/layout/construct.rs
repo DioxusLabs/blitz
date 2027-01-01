@@ -449,7 +449,9 @@ fn collect_layout_children_with_wrap(
                 return;
             } else if matches!(
                 type_attr,
-                None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url")
+                None | Some(
+                    "text" | "password" | "email" | "number" | "search" | "tel" | "url" | "date"
+                )
             ) {
                 let is_password = type_attr == Some("password");
                 create_text_editor(doc, container_node_id, false, is_password);
