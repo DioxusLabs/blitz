@@ -229,6 +229,23 @@ fn language_sensitive_text_transforms() {
 
 #[cfg(feature = "text-transform-icu")]
 #[test]
+fn maps_contextual_greek_uppercase_marks() {
+    let greek = Style {
+        lang: "el",
+        ..transformed(case(TextCase::Uppercase))
+    };
+    let laid = lay_out(&[Text(1, "η\u{301}β η\u{301} α\u{301}ιβ", greek)], None);
+    assert_eq!(laid.text, "ΗΒ Η\u{301} ΑΙ\u{308}Β");
+    assert_eq!(
+        laid.layout_offsets(1, 20),
+        [
+            0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 12, 16, 16, 17, 18
+        ],
+    );
+}
+
+#[cfg(feature = "text-transform-icu")]
+#[test]
 fn maps_the_deleted_combining_mark() {
     for (lang, casing, source, text, offsets) in [
         (

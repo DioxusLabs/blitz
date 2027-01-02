@@ -238,8 +238,9 @@ impl TextTransformer {
         output.white_space_collapse = transform.white_space_collapse;
         match case {
             TextCase::None => output.push_source(text),
-            TextCase::Uppercase => output.push_cased(text, &transform.lang, uppercase, false),
-            TextCase::Lowercase => output.push_cased(text, &transform.lang, lowercase, false),
+            TextCase::Uppercase | TextCase::Lowercase => {
+                output.push_cased(text, &transform.lang, case);
+            }
             TextCase::MathAuto => math_auto(text, &mut output),
             TextCase::Capitalize => {
                 // Pending (collapsed) whitespace always ends the preceding word, so no
@@ -461,20 +462,19 @@ impl<'a> OutputSink<'a> {
     ///
     /// The whole of `text` is case mapped at once, so that mappings that depend on context
     /// (a final sigma, Dutch `IJ`) apply. Each character is then given its share of the output
-    /// by case mapping it alone, with any combining marks after it, as only those affect it. If
-    /// context changed how many characters that makes, the rest of `text` maps as a whole.
-    /// If `first_only`, `case` maps only the first character and leaves the rest unchanged.
-    fn push_cased(
-        &mut self,
-        text: &str,
-        lang: &LanguageIdentifier,
-        case: CaseMapping,
-        first_only: bool,
-    ) {
+    /// by case mapping it with any combining marks after it. Use the run of marks after the
+    /// first output character from the full mapping, since context can change its length.
+    fn push_cased(&mut self, text: &str, lang: &LanguageIdentifier, case: TextCase) {
+        let map: CaseMapping = match case {
+            TextCase::Uppercase => uppercase,
+            TextCase::Lowercase => lowercase,
+            TextCase::Capitalize => titlecase_segment,
+            _ => unreachable!(),
+        };
         let source_start = self.source_len;
         let mut cased = std::mem::take(&mut *self.cased);
         cased.clear();
-        case(text, lang, &mut cased);
+        map(text, lang, &mut cased);
         if cased == text {
             self.push_source(text);
         } else {
@@ -485,14 +485,14 @@ impl<'a> OutputSink<'a> {
                 let end = start + chunk_len(&text[start..]);
                 let chunk = &text[start..end];
                 let len = chunk.chars().count();
-                let mapped = if first_only && start > 0 {
+                let mapped = if case == TextCase::Capitalize && start > 0 {
                     len
                 } else if chunk.len() == 1 {
                     1
                 } else {
-                    let mut count = CharCount(0);
-                    case(chunk, lang, &mut count);
-                    count.0
+                    let mut count = CharCount::default();
+                    map(chunk, lang, &mut count);
+                    count.total - count.marks_after_first + marks_after_first(out)
                 };
                 // The character gets what its marks don't.
                 let mut marks = mapped.saturating_sub(1).min(len - 1);
@@ -595,14 +595,37 @@ impl<'a> OutputSink<'a> {
     }
 }
 
-/// Counts the characters written to it.
-struct CharCount(usize);
+/// Counts characters and the run of combining marks immediately after the first one.
+#[derive(Default)]
+struct CharCount {
+    total: usize,
+    marks_after_first: usize,
+}
 
 impl fmt::Write for CharCount {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.0 += s.chars().count();
+        let mut chars = s.chars();
+        while self.total <= 1 + self.marks_after_first {
+            let Some(c) = chars.next() else {
+                return Ok(());
+            };
+            self.write_char(c)?;
+        }
+        self.total += chars.count();
         Ok(())
     }
+
+    fn write_char(&mut self, c: char) -> fmt::Result {
+        if self.total == 1 + self.marks_after_first && is_combining_mark(c) {
+            self.marks_after_first += 1;
+        }
+        self.total += 1;
+        Ok(())
+    }
+}
+
+fn is_combining_mark(c: char) -> bool {
+    !c.is_ascii() && GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c))
 }
 
 /// The length of the first character of `text` and the combining marks after it.
@@ -610,10 +633,15 @@ fn chunk_len(text: &str) -> usize {
     let mut chars = text.char_indices();
     chars.next();
     chars
-        .find(|&(_, c)| {
-            c.is_ascii() || !GeneralCategoryGroup::Mark.contains(GENERAL_CATEGORY.get(c))
-        })
+        .find(|&(_, c)| !is_combining_mark(c))
         .map_or(text.len(), |(index, _)| index)
+}
+
+fn marks_after_first(text: &str) -> usize {
+    text.chars()
+        .skip(1)
+        .take_while(|&c| is_combining_mark(c))
+        .count()
 }
 
 /// Finds deleted marks if the retained marks form an unchanged subsequence. Match from the
@@ -673,7 +701,7 @@ fn capitalize(
             match part.find(is_typographic_letter_unit) {
                 Some(letter_start) if !first_letter_already_seen => {
                     output.push_source(&part[..letter_start]);
-                    output.push_cased(&part[letter_start..], lang, titlecase_segment, true);
+                    output.push_cased(&part[letter_start..], lang, TextCase::Capitalize);
                 }
                 _ => output.push_source(part),
             }
