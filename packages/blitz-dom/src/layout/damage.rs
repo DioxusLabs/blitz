@@ -436,8 +436,17 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
     // Table layout bakes the sizes of the table and its internal boxes into the table
     // context when the table is constructed.
     let table_needs_rebuild = || {
+        let display_inside = new.get_box().display.inside();
+        if display_inside == DisplayInside::Table
+            && (old.clone_border_spacing() != new.clone_border_spacing()
+                || old.clone_border_collapse() != new.clone_border_collapse()
+                || old.clone_table_layout() != new.clone_table_layout())
+        {
+            return true;
+        }
+
         matches!(
-            new.get_box().display.inside(),
+            display_inside,
             DisplayInside::Table
                 | DisplayInside::TableRowGroup
                 | DisplayInside::TableColumn
