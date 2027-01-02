@@ -14,11 +14,11 @@ pub(crate) struct ScriptEventHandler<'rt> {
 impl EventHandler for ScriptEventHandler<'_> {
     fn handle_event(
         &mut self,
-        chain: &[NodeId],
+        _chain: &[NodeId],
         event: &mut DomEvent,
         _doc: &mut dyn Document,
         event_state: &mut EventState,
     ) {
-        self.runtime.dispatch_dom_event(chain, event, event_state);
+        self.runtime.dispatch_dom_event(event, event_state);
     }
 }

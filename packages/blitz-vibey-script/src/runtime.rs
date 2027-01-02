@@ -21,6 +21,7 @@ use modules::BlitzModuleLoader;
 mod bootstrap;
 mod css;
 mod events;
+pub(crate) use events::{PathItem, composed_path};
 mod fetch;
 mod modules;
 mod timers;
