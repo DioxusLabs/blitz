@@ -5,7 +5,7 @@ use dioxus_vdom::{ScopeId, provide_context, try_consume_context};
 use std::rc::Rc;
 use std::sync::Arc;
 use winit_core::application::ApplicationHandler;
-use winit_core::event::{StartCause, WindowEvent};
+use winit_core::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit_core::event_loop::ActiveEventLoop;
 use winit_core::window::WindowId;
 
@@ -16,7 +16,7 @@ use crate::DioxusNativeWindowRenderer;
 #[cfg(feature = "devtools")]
 use crate::KeyboardShortcut;
 use crate::color_scheme::{ColorScheme, WindowColorScheme};
-use crate::event_handlers::WindowEventHandlers;
+use crate::event_handlers::{DeviceEventHandlers, WindowEventHandlers};
 use crate::history::DioxusNativeHistory;
 use crate::{BlitzShellEvent, DioxusDocument, WindowConfig, contexts::DioxusNativeDocument};
 #[cfg(feature = "devtools")]
@@ -55,6 +55,7 @@ pub struct DioxusNativeApplication {
     pending_window: Option<WindowConfig<DioxusNativeWindowRenderer>>,
     inner: BlitzApplication<DioxusNativeWindowRenderer>,
     event_handlers: Rc<WindowEventHandlers>,
+    device_event_handlers: Rc<DeviceEventHandlers>,
     #[cfg(feature = "devtools")]
     devtools_shortcuts: DevtoolsShortcuts,
 }
@@ -79,6 +80,7 @@ impl DioxusNativeApplication {
             pending_window: Some(config),
             inner: BlitzApplication::new(proxy, event_queue),
             event_handlers: Rc::new(WindowEventHandlers::default()),
+            device_event_handlers: Rc::new(DeviceEventHandlers::default()),
             #[cfg(feature = "devtools")]
             devtools_shortcuts: DevtoolsShortcuts::default(),
         }
@@ -257,6 +259,7 @@ impl ApplicationHandler for DioxusNativeApplication {
                 ));
                 provide_context(shared);
                 provide_context(self.event_handlers.clone());
+                provide_context(self.device_event_handlers.clone());
             });
 
             // Add shell provider
@@ -314,6 +317,23 @@ impl ApplicationHandler for DioxusNativeApplication {
         if theme_changed && let Some(window) = self.inner.windows.get_mut(&window_id) {
             sync_color_scheme(window);
         }
+    }
+
+    fn device_event(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        device_id: Option<DeviceId>,
+        event: DeviceEvent,
+    ) {
+        let handled = self
+            .device_event_handlers
+            .apply_event(device_id, &event, event_loop);
+        if handled {
+            for window in self.inner.windows.values_mut() {
+                window.poll();
+            }
+        }
+        self.inner.device_event(event_loop, device_id, event);
     }
 
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {

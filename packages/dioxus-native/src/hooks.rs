@@ -1,9 +1,11 @@
-use crate::event_handlers::{WindowEventHandlers, WinitEventHandlerId};
+use crate::event_handlers::{
+    DeviceEventHandlerId, DeviceEventHandlers, WindowEventHandlers, WinitEventHandlerId,
+};
 
 use dioxus_vdom::{Runtime, consume_context, current_scope_id, use_hook_with_cleanup};
 use std::rc::Rc;
 use winit_core::{
-    event::{ElementState, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, WindowEvent},
     event_loop::ActiveEventLoop,
     keyboard::{Key, NamedKey},
 };
@@ -25,6 +27,30 @@ pub fn use_window_event(
         },
         move |handler| handler.remove(),
     )
+}
+
+/// Register an event handler that runs when a winit [`DeviceEvent`] is processed.
+///
+/// The handler receives the optional [`DeviceId`], a reference to the [`DeviceEvent`], and the
+/// [`ActiveEventLoop`]. It is automatically unregistered when the owning component scope is
+/// dropped, or it may be removed earlier via the returned [`DeviceEventHandlerId`].
+pub fn use_device_event(
+    mut handler: impl FnMut(Option<DeviceId>, &DeviceEvent, &dyn ActiveEventLoop) + 'static,
+) -> DeviceEventHandlerId {
+    let runtime = Runtime::current();
+    let scope_id = current_scope_id();
+
+    let (id, _) = use_hook_with_cleanup(
+        move || {
+            let handlers: Rc<DeviceEventHandlers> = consume_context();
+            let id = handlers.add(move |device_id, event, target| {
+                runtime.in_scope(scope_id, || handler(device_id, event, target))
+            });
+            (id, handlers)
+        },
+        move |(id, handlers)| handlers.remove(id),
+    );
+    id
 }
 
 /// Register a handler that runs when the back button is pressed.
