@@ -1007,6 +1007,7 @@ dependencies = [
  "boa_engine",
  "boa_gc",
  "boa_runtime",
+ "cookie_store",
  "data-url",
  "keyboard-types",
  "log",

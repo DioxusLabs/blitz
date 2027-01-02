@@ -11,6 +11,7 @@ use boa_engine::{Finalize, JsData, Trace};
 use url::Url;
 
 use crate::clock::ScriptClock;
+use crate::cookies::CookieProvider;
 use crate::fetch::ScriptFetcher;
 use crate::timers::TimerQueue;
 
@@ -98,6 +99,8 @@ pub(crate) struct RuntimeState {
     pub base_url: Option<Url>,
     /// Fetcher backing `fetch()` (shared with `<script src>` and module loading)
     pub fetcher: Option<Rc<RefCell<Box<dyn ScriptFetcher>>>>,
+    /// Storage behind `document.cookie`
+    pub cookies: Option<Box<dyn CookieProvider>>,
 }
 
 /// Maximum number of errors stored in [`RuntimeState::uncaught_errors`] between

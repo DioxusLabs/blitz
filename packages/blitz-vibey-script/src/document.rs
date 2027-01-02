@@ -13,6 +13,7 @@ use blitz_traits::time::Timestamp;
 use url::Url;
 use web_time::Instant;
 
+use crate::cookies::CookieProvider;
 use crate::event_handler::ScriptEventHandler;
 use crate::fetch::{DefaultScriptFetcher, FetchError, ScriptFetcher, document_may_load};
 use crate::runtime::{FRAME_INTERVAL, ScriptRuntime};
@@ -163,6 +164,13 @@ impl ScriptDocument {
     /// and ES module imports. The default fetcher supports `file:` and `data:` URLs.
     pub fn with_fetcher(self, fetcher: impl ScriptFetcher) -> Self {
         *self.fetcher.borrow_mut() = Box::new(fetcher);
+        self
+    }
+
+    /// Override the [`CookieProvider`] behind `document.cookie`. The default keeps
+    /// cookies in memory for this document only.
+    pub fn with_cookie_provider(self, provider: impl CookieProvider) -> Self {
+        self.runtime.ctx.state.borrow_mut().cookies = Some(Box::new(provider));
         self
     }
 
