@@ -118,6 +118,11 @@ impl BaseDocument {
         self.propagate_damage_flags(root_node_id);
         timer.record_time("damage");
 
+        // Flush style images (background/mask/list-style-image) queued by the
+        // style traversal before box construction so cached marker images are
+        // available to list-item and inline layout construction.
+        self.flush_pending_style_images();
+
         // Fix up tree for layout (insert anonymous blocks as necessary, etc)
         self.resolve_layout_children();
         #[cfg(debug_assertions)]
@@ -125,9 +130,7 @@ impl BaseDocument {
         timer.record_time("construct");
 
         self.resolve_deferred_tasks();
-        // Flush background/mask images from style to dedicated storage on the
-        // nodes whose style changed (queued by the style traversal and by
-        // pseudo-element box construction), fetching any not-yet-loaded images.
+        // Flush any style images queued by pseudo-element box construction.
         self.flush_pending_style_images();
         timer.record_time("pconstruct");
 

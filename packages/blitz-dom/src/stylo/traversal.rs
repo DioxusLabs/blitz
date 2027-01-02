@@ -390,10 +390,23 @@ fn needs_style_image_flush(node: &Node, style: &ComputedValues) -> bool {
         })
     }
 
+    fn list_image_out_of_sync(style: &ComputedValues, stored: Option<&ImageResourceData>) -> bool {
+        if !style.get_box().display.is_list_item() {
+            return stored.is_some();
+        }
+        match (&style.get_list().list_style_image, stored) {
+            (Image::Url(ComputedUrl::Valid(url)), Some(data)) => **url != *data.url,
+            (Image::Url(ComputedUrl::Valid(_)), None) => true,
+            (_, Some(_)) => true,
+            (_, None) => false,
+        }
+    }
+
     node.data.downcast_element().is_some_and(|el| {
         out_of_sync(
             &style.get_background().background_image.0,
             &el.background_images,
         ) || out_of_sync(&style.get_svg().mask_image.0, &el.mask_images)
+            || list_image_out_of_sync(style, el.list_style_image.as_ref())
     })
 }

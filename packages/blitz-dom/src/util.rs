@@ -64,6 +64,7 @@ pub enum ImageType {
     Image,
     Background(usize),
     Mask(usize),
+    ListStyle,
 }
 
 /// A point

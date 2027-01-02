@@ -85,6 +85,8 @@ pub struct ElementData {
 
     pub mask_images: ThinVec<Option<ImageResourceData>>,
 
+    pub list_style_image: Option<ImageResourceData>,
+
     /// Parley text layout (elements with inline inner display mode only)
     pub inline_layout_data: Option<Box<TextLayout>>,
 
@@ -301,6 +303,7 @@ impl std::fmt::Debug for ElementData {
             .field("special_data", &self.special_data)
             .field("background_images", &self.background_images)
             .field("mask_images", &self.mask_images)
+            .field("list_style_image", &self.list_style_image)
             .field("inline_layout_data", &self.inline_layout_data)
             .field("list_item_data", &self.list_item_data)
             .field("template_contents", &self.template_contents)
@@ -327,6 +330,7 @@ impl Clone for ElementData {
             special_data: self.special_data.clone(),
             background_images: self.background_images.clone(),
             mask_images: self.mask_images.clone(),
+            list_style_image: self.list_style_image.clone(),
             inline_layout_data: self.inline_layout_data.clone(),
             list_item_data: self.list_item_data.clone(),
             template_contents: self.template_contents,
@@ -447,6 +451,7 @@ impl ElementData {
             template_contents: None,
             background_images: ThinVec::new(),
             mask_images: ThinVec::new(),
+            list_style_image: None,
 
             stylo_element_data: Default::default(),
             selector_flags: AtomicSelectorFlags::default(),
@@ -1026,6 +1031,7 @@ pub struct ListItemLayout {
 pub enum Marker {
     Char(char),
     String(String),
+    Image(taffy::Size<f32>),
 }
 
 //Value depends on list-style-position, determining whether a seperate layout is created for it
@@ -1033,6 +1039,7 @@ pub enum Marker {
 pub enum ListItemLayoutPosition {
     Inside,
     Outside(Box<parley::Layout<TextBrush>>),
+    OutsideImage,
 }
 
 impl std::fmt::Debug for ListItemLayout {
