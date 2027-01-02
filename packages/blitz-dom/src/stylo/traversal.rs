@@ -221,9 +221,20 @@ impl<'dom> DomTraversal<BlitzNode<'dom>> for RecalcStyle<'_> {
         if let Some(el) = node.as_element() {
             // let mut data = el.mutate_data().unwrap();
             let mut data = unsafe { el.ensure_data() };
-            let was_displayed =
-                data.styles.get_primary().is_some() && !data.styles.is_display_none();
+            let old_blends = data
+                .styles
+                .get_primary()
+                .map(|style| Node::has_mix_blend_mode(style));
+            let was_displayed = old_blends.is_some() && !data.styles.is_display_none();
             recalc_style_at(self, context, el, &mut data, note_child);
+
+            // Stylo checks changes in stacking-context status, but a box that
+            // remains a stacking context can still start or stop blending.
+            if let (Some(old_blends), Some(new)) = (old_blends, data.styles.get_primary())
+                && old_blends != Node::has_mix_blend_mode(new)
+            {
+                data.damage.insert(RestyleDamage::REBUILD_STACKING_CONTEXT);
+            }
 
             if was_displayed && data.styles.is_display_none() {
                 self.newly_hidden_nodes.lock().unwrap().push(el.id);
@@ -340,14 +351,18 @@ fn sync_pseudo_element_styles(
             continue;
         }
 
-        let diff = RestyleDamage::compute_style_difference::<BlitzNode>(&old_style, &pe_style);
+        let mut damage =
+            RestyleDamage::compute_style_difference::<BlitzNode>(&old_style, &pe_style).damage;
+        if Node::has_mix_blend_mode(&old_style) != Node::has_mix_blend_mode(&pe_style) {
+            damage.insert(RestyleDamage::REBUILD_STACKING_CONTEXT);
+        }
         if !old_style.get_box().get_display().is_none()
             && pe_style.get_box().get_display().is_none()
         {
             newly_hidden_nodes.lock().unwrap().push(pe_node_id);
         }
-        if !diff.damage.is_empty() {
-            pe_data.damage.insert(diff.damage);
+        if !damage.is_empty() {
+            pe_data.damage.insert(damage);
             pe_node.mark_damaged();
 
             if needs_style_image_flush(pe_node, &pe_style) {

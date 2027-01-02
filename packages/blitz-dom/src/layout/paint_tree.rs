@@ -15,12 +15,13 @@ use stylo_taffy::CopyStyleGetters;
 use thin_vec::ThinVec;
 
 use crate::layout::damage::ALL_DAMAGE;
+use crate::node::NodeFlags;
 use crate::tree::NodeTree;
 use crate::{BaseDocument, Node};
 use style::properties::generated::longhands::position::computed_value::T as Position;
 use style::selector_parser::RestyleDamage;
 use style::values::computed::Float;
-use style::values::specified::box_::DisplayInside;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use taffy::{Point, Rect};
 
 /// Offset of the hoisted child `child_id` from the border box of its
@@ -110,6 +111,8 @@ pub struct StackingContext {
     pub children: ThinVec<HoistedPaintChild>,
     /// The number of hoisted point children with negative z_index
     pub negative_z_count: u32,
+    /// Whether a descendant blends directly into this context.
+    pub has_blending_descendant: bool,
     /// `(geometry generation, bounding box of the hoisted children)`, see
     /// [`Self::hoisted_content_bbox`].
     hoisted_content_bbox: Cell<(u64, Rect<f32>)>,
@@ -117,10 +120,11 @@ pub struct StackingContext {
 
 impl StackingContext {
     /// Build a sorted stacking context from the hoisted entries collected for it.
-    fn from_children(children: ThinVec<HoistedPaintChild>) -> Self {
+    fn from_children(children: ThinVec<HoistedPaintChild>, has_blending_descendant: bool) -> Self {
         let mut sc = Self {
             children,
             negative_z_count: 0,
+            has_blending_descendant,
             hoisted_content_bbox: Cell::new((0, Rect::ZERO)),
         };
         sc.sort();
@@ -219,11 +223,18 @@ impl BaseDocument {
 
     /// `stacking_context` is the entry list of the nearest ancestor stacking
     /// context, or `None` when `node_id` is itself a stacking-context root.
+    /// Returns whether this subtree contributes blending to the enclosing context.
     fn build_paint_tree_impl(
         &mut self,
         node_id: NodeId,
         stacking_context: Option<&mut ThinVec<HoistedPaintChild>>,
-    ) {
+    ) -> bool {
+        let is_sc_root = stacking_context.is_none();
+        let blends = is_sc_root
+            && self.nodes[node_id].primary_styles().is_some_and(|style| {
+                Node::has_mix_blend_mode(&style)
+                    && style.clone_display().outside() != DisplayOutside::None
+            });
         {
             let node = &self.nodes[node_id];
             // `propagate_damage_flags` stores the union of a node's own and
@@ -237,7 +248,7 @@ impl BaseDocument {
             // parent (z-indexed flex/grid items), which does not damage the
             // node itself, so the role the caller resolved must match the one
             // this node was last built with.
-            let role_unchanged = node.stacking_context.is_some() == stacking_context.is_none();
+            let role_unchanged = node.stacking_context.is_some() == is_sc_root;
             let clean = role_unchanged
                 && !node
                     .damage()
@@ -247,15 +258,17 @@ impl BaseDocument {
             if clean {
                 if let Some(stacking_context) = stacking_context {
                     stacking_context.extend(node.sc_contribution_cache.borrow().iter().cloned());
+                    return node.flags.contains(NodeFlags::HAS_BLENDING_DESCENDANT);
                 }
-                return;
+                return blends;
             }
         }
 
         let Some(display) = self.nodes[node_id].display_style() else {
-            return;
+            return false;
         };
 
+        let mut has_blending_descendant = false;
         // Entries hoisted out of this subtree are collected directly into the
         // storage that will hold them afterwards: the node's own stacking
         // context for a root, otherwise its contribution cache (from which
@@ -326,7 +339,7 @@ impl BaseDocument {
                 if owned_here(self, child_id) {
                     let is_sc_root = self.nodes[child_id].is_stacking_context_root(is_flex_or_grid);
                     let first_entry = entries.len();
-                    self.build_paint_tree_impl(
+                    has_blending_descendant |= self.build_paint_tree_impl(
                         child_id,
                         match is_sc_root {
                             true => None,
@@ -371,12 +384,14 @@ impl BaseDocument {
                 while let Some(&(anchor, hoisted_id)) = hoisted_past_parent.get(next_hoisted)
                     && anchor == index
                 {
-                    self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
+                    has_blending_descendant |=
+                        self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
                     next_hoisted += 1;
                 }
             }
             for &(_, hoisted_id) in &hoisted_past_parent[next_hoisted..] {
-                self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
+                has_blending_descendant |=
+                    self.attach_hoisted_past_parent(hoisted_id, is_flex_or_grid, &mut entries);
             }
 
             self.scratch.keyed_children[keyed_base..].sort_by_key(|&(paint_order, _)| paint_order);
@@ -399,14 +414,25 @@ impl BaseDocument {
             *node.layout_children.borrow_mut() = Some(children);
         }
 
+        let has_blending_descendant =
+            has_blending_descendant && display.outside() != DisplayOutside::None;
         let node = &mut self.nodes[node_id];
+        node.flags.set(
+            NodeFlags::HAS_BLENDING_DESCENDANT,
+            !is_sc_root && has_blending_descendant,
+        );
         if let Some(stacking_context) = stacking_context {
             node.stacking_context = None;
             stacking_context.extend(entries.iter().cloned());
             *node.sc_contribution_cache.borrow_mut() = entries;
+            has_blending_descendant
         } else {
             node.sc_contribution_cache.borrow_mut().clear();
-            node.stacking_context = Some(Box::new(StackingContext::from_children(entries)));
+            node.stacking_context = Some(Box::new(StackingContext::from_children(
+                entries,
+                has_blending_descendant,
+            )));
+            blends
         }
     }
 
@@ -433,8 +459,8 @@ impl BaseDocument {
         child_id: NodeId,
         is_flex_or_grid: bool,
         entries: &mut ThinVec<HoistedPaintChild>,
-    ) {
-        self.build_paint_tree_impl(
+    ) -> bool {
+        let blends = self.build_paint_tree_impl(
             child_id,
             match self.nodes[child_id].is_stacking_context_root(false) {
                 true => None,
@@ -449,6 +475,7 @@ impl BaseDocument {
             let paint_order = node_to_paint_order(&self.nodes[child_id], is_flex_or_grid);
             self.scratch.keyed_children.push((paint_order, child_id));
         }
+        blends
     }
 }
 
