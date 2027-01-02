@@ -37,7 +37,7 @@ use blitz_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
 use cursor_icon::CursorIcon;
 use linebender_resource_handle::Blob;
-use markup5ever::{LocalName, local_name};
+use markup5ever::{LocalName, expanded_name, local_name, ns};
 use parley::FontContext;
 use parley_web::{InlineBuilderScratch, TextEditorDriver};
 use selectors::matching::QuirksMode;
@@ -3375,9 +3375,14 @@ impl BaseDocument {
         self.find_element_by_tag_name(&local_name!("head"))
     }
 
-    /// The document's `title` element
+    /// The document's `title` element. SVG has `title` elements too, which are not meant here.
     pub fn find_title_node(&self) -> Option<&Node> {
-        self.find_element_by_tag_name(&local_name!("title"))
+        TreeTraverser::new(self)
+            .filter_map(|node_id| self.get_node(node_id))
+            .find(|node| {
+                node.element_data()
+                    .is_some_and(|element| element.name.expanded() == expanded_name!(html "title"))
+            })
     }
 
     pub fn with_text_input(
