@@ -1,6 +1,5 @@
 //! Timer bindings and delivery of due callbacks.
 
-use blitz_traits::time::Timestamp;
 use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
 use web_time::Duration;
@@ -13,8 +12,9 @@ use crate::dom::dom_ctx;
 pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 impl ScriptRuntime {
-    /// The deadline of the soonest pending timer (if any)
-    pub fn next_timer_deadline(&self) -> Option<Timestamp> {
+    /// The deadline of the soonest pending timer (if any), as time since the document's
+    /// time origin
+    pub fn next_timer_deadline(&self) -> Option<Duration> {
         self.ctx.state.borrow().timers.next_deadline()
     }
 

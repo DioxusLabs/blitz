@@ -253,13 +253,13 @@ const FRAME: Duration = Duration::from_millis(16);
 /// wptrunner's `test-wait.js`: wait two animation frames after load, and if the
 /// root element has the `reftest-wait` class, until that class is removed (and
 /// then another two frames). Styles are resolved between timer callbacks, as a
-/// browser would between frames, with animations driven by the document's
+/// browser would between frames, with animations driven by the runner's
 /// (virtual) clock.
 fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
-    let mut settle_start = document.clock_now();
+    let mut settle_start = document.script_time();
     let mut waiting = false;
     pump_timers(document, REFTEST_TIMER_BUDGET, |doc| {
-        let now = doc.clock_now();
+        let now = doc.script_time();
         {
             let mut inner = doc.inner_mut();
             inner.resolve_frame(now);
@@ -278,8 +278,7 @@ fn wait_for_screenshot_ready(document: &mut ScriptDocument) {
             .then_some(())
     });
 
-    document.advance_clock_to(settle_start + FRAME * 2);
-    let now = document.clock_now();
+    let now = document.script_time().max(settle_start + FRAME * 2);
     let mut inner = document.inner_mut();
     inner.resolve_frame(now);
 }
