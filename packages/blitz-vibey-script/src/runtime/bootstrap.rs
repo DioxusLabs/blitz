@@ -1,12 +1,13 @@
 //! Global registration and the ordered JavaScript bootstrap.
 
-use boa_engine::object::ObjectInitializer;
-use boa_engine::property::Attribute;
-use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, js_string};
+use crate::js::ContextExt as _;
+use crate::js::object::ObjectInitializer;
+use crate::js::property::Attribute;
+use crate::js::{Context, JsResult, JsString, JsValue, NativeFnPtr, js_string};
 use url::Url;
 
 use super::{css, events, fetch, timers, window};
-use crate::dom::node_wrapper;
+use crate::dom::{define_accessor, define_method, define_value, node_wrapper};
 use crate::state::DomCtx;
 
 pub(super) const GEOMETRY_JS: &str = include_str!("../geometry.js");
@@ -150,13 +151,9 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
 
     // The `CSS` namespace object. `CSS.escape` is defined in the JS bootstrap.
     let css_namespace = ObjectInitializer::new(context)
+        .function(css::css_supports, js_string!("supports"), 1)
         .function(
-            NativeFunction::from_fn_ptr(css::css_supports),
-            js_string!("supports"),
-            1,
-        )
-        .function(
-            NativeFunction::from_fn_ptr(css::css_register_property),
+            css::css_register_property,
             js_string!("registerProperty"),
             1,
         )
@@ -165,7 +162,7 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
 }
 
 fn parse_search_params(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    use boa_engine::object::builtins::JsArray;
+    use crate::js::object::builtins::JsArray;
 
     let input = args[0].to_string(context)?.to_std_string_lossy();
     let pairs = url::form_urlencoded::parse(input.as_bytes())
@@ -184,53 +181,13 @@ fn parse_search_params(_: &JsValue, args: &[JsValue], context: &mut Context) -> 
 }
 
 fn register_global(context: &mut Context, name: &str, value: JsValue) {
-    context
-        .register_global_property(
-            JsString::from(name),
-            value,
-            Attribute::WRITABLE.union(Attribute::CONFIGURABLE),
-        )
-        .expect("failed to register global");
+    define_value(&context.global_object(), name, value, context);
 }
 
-fn register_global_accessor(
-    context: &mut Context,
-    name: &str,
-    getter: fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>,
-) {
-    use boa_engine::object::FunctionObjectBuilder;
-    use boa_engine::property::{PropertyDescriptor, PropertyKey};
-
-    let getter_fn =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(getter))
-            .name(JsString::from(format!("get {name}")))
-            .length(0)
-            .build();
-    context
-        .global_object()
-        .define_property_or_throw(
-            PropertyKey::from(JsString::from(name)),
-            PropertyDescriptor::builder()
-                .get(getter_fn)
-                .enumerable(false)
-                .configurable(true)
-                .build(),
-            context,
-        )
-        .expect("failed to register global accessor");
+fn register_global_accessor(context: &mut Context, name: &str, getter: NativeFnPtr) {
+    define_accessor(&context.global_object(), name, Some(getter), None, context);
 }
 
-fn register_global_fn(
-    context: &mut Context,
-    name: &str,
-    length: usize,
-    body: fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>,
-) {
-    context
-        .register_global_callable(
-            JsString::from(name),
-            length,
-            NativeFunction::from_fn_ptr(body),
-        )
-        .expect("failed to register global function");
+fn register_global_fn(context: &mut Context, name: &str, length: usize, body: NativeFnPtr) {
+    define_method(&context.global_object(), name, length, body, context);
 }

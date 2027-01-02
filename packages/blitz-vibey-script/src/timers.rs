@@ -1,8 +1,8 @@
 //! Timer support (`setTimeout` / `setInterval` / `requestAnimationFrame`)
 
+use crate::js::JsValue;
+use crate::js::object::JsObject;
 use blitz_traits::time::Timestamp;
-use boa_engine::JsValue;
-use boa_engine::object::JsObject;
 use web_time::Duration;
 
 pub(crate) struct Timer {

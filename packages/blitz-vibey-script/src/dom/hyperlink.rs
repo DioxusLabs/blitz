@@ -3,10 +3,10 @@
 //! resolved against the document base URL and reflected into the `href`
 //! attribute on assignment. `<link>` and `<base>` reflect `href` only.
 
+use crate::js::object::JsObject;
+use crate::js::value::JsValue;
+use crate::js::{Context, JsResult};
 use blitz_dom::NodeId;
-use boa_engine::object::JsObject;
-use boa_engine::value::JsValue;
-use boa_engine::{Context, JsResult};
 use url::Url;
 
 use super::element::{read_attr, write_attr};
@@ -82,7 +82,7 @@ fn resolved_url(ctx: &DomCtx, node_id: NodeId) -> Option<Url> {
 
 fn get_href(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     if !reflects_href(&ctx, node_id) {
         return Ok(JsValue::undefined());
     }
@@ -97,7 +97,7 @@ fn get_href(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<Js
 
 fn set_href(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let value = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     write_attr(&ctx, node_id, "href", &value);
     Ok(JsValue::undefined())
@@ -109,7 +109,7 @@ fn component_getter(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     if !is_hyperlink(&ctx, node_id) {
         return Ok(JsValue::undefined());
     }
@@ -152,7 +152,7 @@ fn component_setter(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let value = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     if !is_hyperlink(&ctx, node_id) {
         return Ok(JsValue::undefined());

@@ -2,8 +2,8 @@
 
 use crate::dom::{dom_ctx, this_node_id};
 use crate::dom::{js_str, node_wrapper, to_rust_string};
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsResult, JsValue};
+use crate::js::object::JsObject;
+use crate::js::{Context, JsResult, JsValue};
 
 pub(super) fn get_inner_text(
     this: &JsValue,
@@ -11,7 +11,7 @@ pub(super) fn get_inner_text(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let text = doc
@@ -25,16 +25,16 @@ pub(super) fn get_inner_text(
 
 pub(super) fn get_style(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let proto = ctx.state.borrow().protos().style.clone();
-    let obj = JsObject::from_proto_and_data(Some(proto), crate::dom::NodeRef { node_id });
+    let obj = JsObject::from_proto_and_data(Some(proto), crate::dom::NodeRef { node_id }, context);
     Ok(crate::dom::wrap_style_object(obj, context))
 }
 
 /// `HTMLStyleElement.sheet` / `HTMLLinkElement.sheet`: the `CSSStyleSheet`
 /// object (built by the JS bootstrap) for the element's stylesheet, or `null`
 pub(super) fn get_sheet(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    this_node_id(this)?;
+    this_node_id(this, context)?;
     let sheet = crate::dom::call_js_helper(
         "__blitz_sheet_for_node",
         std::slice::from_ref(this),
@@ -55,7 +55,7 @@ pub(super) fn get_inner_html(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     let mut html = String::new();
     if let Some(node) = doc.get_node(node_id) {
@@ -74,7 +74,7 @@ pub(super) fn set_inner_html(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let html = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
 
     let mut doc = ctx.doc.borrow_mut();
@@ -96,7 +96,7 @@ pub(super) fn get_content(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
 
     let is_template = ctx
         .doc
@@ -119,7 +119,7 @@ pub(super) fn get_outer_html(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     let html = doc
         .get_node(node_id)

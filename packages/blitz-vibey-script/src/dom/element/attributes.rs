@@ -2,10 +2,10 @@
 
 use crate::dom::{define_value, js_str, to_rust_string};
 use crate::dom::{dom_ctx, this_node_id};
+use crate::js::object::JsObject;
+use crate::js::{Context, JsResult, JsValue};
 use crate::state::DomCtx;
 use blitz_dom::{LocalName, NodeId, QualName};
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsResult, JsValue};
 
 /// Construct a `QualName` for an attribute (no namespace)
 pub(crate) fn attr_name(local: &str) -> QualName {
@@ -37,7 +37,7 @@ pub(super) fn clear_attr(ctx: &DomCtx, node_id: NodeId, name: &str) {
 
 pub(super) fn attr_getter(name: &str, this: &JsValue, context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     Ok(js_str(&read_attr(&ctx, node_id, name).unwrap_or_default()))
 }
 
@@ -48,7 +48,7 @@ pub(super) fn attr_setter(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let value = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     write_attr(&ctx, node_id, name, &value);
     Ok(JsValue::undefined())
@@ -62,7 +62,7 @@ pub(super) fn get_attribute(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     match read_attr(&ctx, node_id, &name) {
@@ -92,12 +92,12 @@ pub(super) fn get_attribute_names(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let names: Vec<JsValue> = read_attrs(&ctx, node_id)
         .into_iter()
         .map(|(name, _)| js_str(&name))
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(names, context).into())
+    Ok(crate::js::object::builtins::JsArray::from_iter(names, context).into())
 }
 
 /// `element.attributes`: a snapshot `NamedNodeMap` — an array-like of
@@ -109,11 +109,11 @@ pub(super) fn attributes(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let items: Vec<JsValue> = read_attrs(&ctx, node_id)
         .into_iter()
         .map(|(name, value)| {
-            let attr = JsObject::with_object_proto(context.intrinsics());
+            let attr = JsObject::with_object_proto(context);
             define_value(&attr, "name", js_str(&name), context);
             define_value(&attr, "nodeName", js_str(&name), context);
             define_value(&attr, "localName", js_str(&name), context);
@@ -123,7 +123,7 @@ pub(super) fn attributes(
             attr.into()
         })
         .collect();
-    let map = boa_engine::object::builtins::JsArray::from_iter(items.iter().cloned(), context);
+    let map = crate::js::object::builtins::JsArray::from_iter(items.iter().cloned(), context);
     Ok(map.into())
 }
 
@@ -133,7 +133,7 @@ pub(super) fn set_attribute(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     let value = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
@@ -147,7 +147,7 @@ pub(super) fn remove_attribute(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     clear_attr(&ctx, node_id, &name);
@@ -160,7 +160,7 @@ pub(super) fn has_attribute(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     Ok(JsValue::from(read_attr(&ctx, node_id, &name).is_some()))
@@ -217,7 +217,7 @@ pub(super) fn get_disabled(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     if element_local_name(&ctx, node_id).is_some_and(|tag| is_stylesheet_owner_tag(&tag)) {
         return Ok(JsValue::from(ctx.doc.borrow().stylesheet_disabled(node_id)));
     }
@@ -232,8 +232,11 @@ pub(super) fn set_disabled(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let disabled = args.first().map(JsValue::to_boolean).unwrap_or(false);
+    let node_id = this_node_id(this, context)?;
+    let disabled = args
+        .first()
+        .map(|value| value.to_boolean(context))
+        .unwrap_or(false);
     if let Some(tag) = element_local_name(&ctx, node_id) {
         if is_stylesheet_owner_tag(&tag) {
             ctx.doc
@@ -258,7 +261,7 @@ pub(super) fn get_hidden(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     Ok(JsValue::from(read_attr(&ctx, node_id, "hidden").is_some()))
 }
 
@@ -268,8 +271,11 @@ pub(super) fn set_hidden(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let hidden = args.first().map(JsValue::to_boolean).unwrap_or(false);
+    let node_id = this_node_id(this, context)?;
+    let hidden = args
+        .first()
+        .map(|value| value.to_boolean(context))
+        .unwrap_or(false);
     if hidden {
         write_attr(&ctx, node_id, "hidden", "");
     } else {
@@ -318,7 +324,7 @@ fn parse_unsigned_long_attr(value: Option<String>, default: u32) -> u32 {
 
 fn dimension_getter(attr: &str, this: &JsValue, context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let Some(tag) = element_local_name(&ctx, node_id) else {
         return Ok(JsValue::undefined());
     };
@@ -336,7 +342,7 @@ fn dimension_setter(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let Some(tag) = element_local_name(&ctx, node_id) else {
         return Ok(JsValue::undefined());
     };
@@ -344,9 +350,13 @@ fn dimension_setter(
         // Not a reflected attribute on this element: behave like a plain
         // expando property so `div.width = x` still round-trips.
         if let Some(obj) = this.as_object() {
-            obj.create_data_property_or_throw(
-                boa_engine::JsString::from(attr),
-                args.first().cloned().unwrap_or_default(),
+            obj.define_property_or_throw(
+                crate::js::JsString::from(attr).into(),
+                crate::js::PropertyDescriptor::builder()
+                    .value(args.first().cloned().unwrap_or_default())
+                    .writable(true)
+                    .enumerable(true)
+                    .configurable(true),
                 context,
             )?;
         }

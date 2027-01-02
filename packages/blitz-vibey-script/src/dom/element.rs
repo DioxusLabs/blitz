@@ -1,8 +1,8 @@
 //! Element prototype installation and tree navigation.
 
+use crate::js::object::JsObject;
+use crate::js::{Context, JsResult, JsValue};
 use blitz_dom::NodeId;
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsResult, JsValue};
 
 use super::{define_accessor, define_method, dom_ctx, js_str, node_wrapper, this_node_id};
 
@@ -397,7 +397,7 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
 
 fn tag_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     let name = doc
         .get_node(node_id)
@@ -409,7 +409,7 @@ fn tag_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<Js
 
 fn local_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     let name = doc
         .get_node(node_id)
@@ -421,7 +421,7 @@ fn local_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<
 
 fn namespace_uri(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     let ns = doc
         .get_node(node_id)
@@ -449,13 +449,13 @@ pub(crate) fn element_child_ids(doc: &blitz_dom::BaseDocument, node_id: NodeId) 
 
 pub(crate) fn children(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let child_ids = element_child_ids(&ctx.doc.borrow(), node_id);
     let wrappers: Vec<JsValue> = child_ids
         .into_iter()
         .map(|child_id| node_wrapper(&ctx, child_id, context).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(wrappers, context).into())
+    Ok(crate::js::object::builtins::JsArray::from_iter(wrappers, context).into())
 }
 
 pub(crate) fn child_element_count(
@@ -464,7 +464,7 @@ pub(crate) fn child_element_count(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let count = element_child_ids(&ctx.doc.borrow(), node_id).len();
     Ok(JsValue::from(count as f64))
 }
@@ -475,7 +475,7 @@ pub(crate) fn first_element_child(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let child_id = element_child_ids(&ctx.doc.borrow(), node_id)
         .first()
         .copied();
@@ -488,7 +488,7 @@ pub(crate) fn last_element_child(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let child_id = element_child_ids(&ctx.doc.borrow(), node_id)
         .last()
         .copied();
@@ -519,7 +519,7 @@ fn element_sibling(
 
 fn next_element_sibling(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let sibling_id = element_sibling(&ctx.doc.borrow(), node_id, 1);
     Ok(super::node_or_null(&ctx, sibling_id, context))
 }
@@ -530,7 +530,7 @@ fn previous_element_sibling(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let sibling_id = element_sibling(&ctx.doc.borrow(), node_id, -1);
     Ok(super::node_or_null(&ctx, sibling_id, context))
 }

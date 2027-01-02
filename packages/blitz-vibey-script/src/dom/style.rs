@@ -1,9 +1,9 @@
 //! A minimal `CSSStyleDeclaration` binding (`element.style`).
 
+use crate::js::object::JsObject;
+use crate::js::value::JsValue;
+use crate::js::{Context, JsResult};
 use blitz_dom::NodeId;
-use boa_engine::object::JsObject;
-use boa_engine::value::JsValue;
-use boa_engine::{Context, JsResult};
 
 use super::element::attr_name;
 use super::{
@@ -49,14 +49,11 @@ fn noop(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::undefined())
 }
 
-fn style_target(this: &JsValue) -> JsResult<(NodeId, StyleTarget)> {
+fn style_target(this: &JsValue, context: &Context) -> JsResult<(NodeId, StyleTarget)> {
     this.as_object()
-        .and_then(|o| {
-            o.downcast_ref::<ComputedStyleRef>()
-                .map(|r| (r.owner, r.target))
-        })
+        .and_then(|o| o.with_data(context, |r: &ComputedStyleRef| (r.owner, r.target)))
         .ok_or_else(|| {
-            boa_engine::JsNativeError::typ()
+            crate::js::JsNativeError::typ()
                 .with_message("Invalid computed style receiver")
                 .into()
         })
@@ -88,7 +85,7 @@ fn get_resolved_property_value(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let (owner, target) = style_target(this)?;
+    let (owner, target) = style_target(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .trim()
         .to_ascii_lowercase();
@@ -127,7 +124,7 @@ fn write_style_attr(ctx: &crate::state::DomCtx, node_id: NodeId, style_attr: &st
 
 fn get_css_text(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let style_attr = read_style_attr(&ctx, node_id);
     let css = ctx.doc.borrow().style_attr_serialize(&style_attr);
     Ok(js_str(&css))
@@ -139,7 +136,7 @@ pub(crate) fn set_css_text(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let css = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     // Parse and re-serialize so that the stored attribute is canonical and
     // invalid declarations are dropped
@@ -150,7 +147,7 @@ pub(crate) fn set_css_text(
 
 fn set_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     // Both arguments are `[LegacyNullToEmptyString]` in the WebIDL
     let value = match args.get(1) {
@@ -177,7 +174,7 @@ fn set_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
 
 fn remove_property(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
 
     let style_attr = read_style_attr(&ctx, node_id);
@@ -198,7 +195,7 @@ fn get_property_value(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
 
     let style_attr = read_style_attr(&ctx, node_id);

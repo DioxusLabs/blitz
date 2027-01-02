@@ -2,9 +2,9 @@
 
 use crate::dom::to_rust_string;
 use crate::dom::{dom_ctx, this_node_id};
+use crate::js::{Context, JsResult, JsValue};
+use crate::js::{JsNativeError, js_string};
 use blitz_dom::{NodeId, ScrollBehavior, ScrollLogicalPosition};
-use boa_engine::{Context, JsResult, JsValue};
-use boa_engine::{JsNativeError, js_string};
 
 // === Scrolling ===
 
@@ -118,7 +118,7 @@ pub(super) fn get_scroll_top(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     Ok(JsValue::from(current_scroll_offset(&doc, node_id).y))
 }
@@ -129,7 +129,7 @@ pub(super) fn get_scroll_left(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let doc = ctx.doc.borrow();
     Ok(JsValue::from(current_scroll_offset(&doc, node_id).x))
 }
@@ -141,7 +141,7 @@ pub(super) fn set_scroll_top(
 ) -> JsResult<JsValue> {
     let value = scroll_coord(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
@@ -156,7 +156,7 @@ pub(super) fn set_scroll_left(
 ) -> JsResult<JsValue> {
     let value = scroll_coord(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
@@ -171,7 +171,7 @@ pub(super) fn scroll_to_method(
 ) -> JsResult<JsValue> {
     let parsed = parse_scroll_to_args(args, context)?;
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let current = current_scroll_offset(&doc, node_id);
@@ -191,7 +191,7 @@ pub(super) fn scroll_by_method(
 ) -> JsResult<JsValue> {
     let parsed = parse_scroll_to_args(args, context)?;
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     doc.scroll_by(
@@ -245,7 +245,7 @@ pub(super) fn scroll_into_view(
         let inline =
             parse_scroll_logical_position(&inline, ScrollLogicalPosition::Nearest, context)?;
         (behavior, block, inline)
-    } else if arg.is_null_or_undefined() || arg.to_boolean() {
+    } else if arg.is_null_or_undefined() || arg.to_boolean(context) {
         (
             ScrollBehavior::Auto,
             ScrollLogicalPosition::Start,
@@ -260,7 +260,7 @@ pub(super) fn scroll_into_view(
     };
 
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     doc.scroll_into_view(node_id, behavior, block, inline);

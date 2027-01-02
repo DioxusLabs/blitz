@@ -1,9 +1,10 @@
 //! Event dispatch, window listeners, and uncaught exception reporting.
 
+use crate::js::ContextExt as _;
+use crate::js::object::JsObject;
+use crate::js::{Context, JsError, JsResult, JsString, JsValue, js_string};
 use blitz_dom::NodeId;
 use blitz_traits::events::{DomEvent, EventState};
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsError, JsResult, JsString, JsValue, js_string};
 
 use super::ScriptRuntime;
 use crate::dom::event::{EventRef, create_event, create_event_for_dom_event};
@@ -17,11 +18,12 @@ use crate::state::{DomCtx, Listener};
 /// steps) so that `window.onerror` / `addEventListener("error")` handlers
 /// observe it.
 pub(super) fn report_js_error(ctx: &DomCtx, context: &mut Context, what: &str, error: &JsError) {
+    let error_text = error.describe(context);
     #[cfg(feature = "tracing")]
-    tracing::error!("Uncaught JS error in {what}: {error}");
+    tracing::error!("Uncaught JS error in {what}: {error_text}");
     let already_dispatching = {
         let mut state = ctx.state.borrow_mut();
-        state.record_error(format!("Uncaught JS error in {what}: {error}"));
+        state.record_error(format!("Uncaught JS error in {what}: {error_text}"));
         std::mem::replace(&mut state.dispatching_error_event, true)
     };
     if already_dispatching {
@@ -58,15 +60,12 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
     let global: JsValue = context.global_object().into();
     let event_obj = create_event(ctx, "error", false, true, &global, context);
     crate::dom::define_value(&event_obj, "currentTarget", global.clone(), context);
-    let error_value = error
-        .clone()
-        .into_opaque(context)
-        .unwrap_or_else(|_| js_str(&error.to_string()));
+    let error_value = error.to_value(context);
     let message = error_value
         .as_object()
         .and_then(|obj| obj.get(js_string!("message"), context).ok())
         .filter(|message| message.is_string())
-        .unwrap_or_else(|| js_str(&error.to_string()));
+        .unwrap_or_else(|| js_str(&error.describe(context)));
     crate::dom::define_value(&event_obj, "message", message.clone(), context);
     crate::dom::define_value(&event_obj, "filename", js_str(""), context);
     crate::dom::define_value(&event_obj, "lineno", JsValue::from(0), context);
@@ -215,11 +214,8 @@ impl ScriptRuntime {
             .get(JsString::from("event"), context)
             .unwrap_or(JsValue::undefined());
         crate::dom::define_value(&window, "event", event_obj.clone().into(), context);
-        let event_ref = |event_obj: &JsObject, f: &dyn Fn(&EventRef) -> bool| -> bool {
-            event_obj
-                .downcast_ref::<EventRef>()
-                .map(|event| f(&event))
-                .unwrap_or(false)
+        let event_ref = |context: &Context, f: &dyn Fn(&EventRef) -> bool| -> bool {
+            event_obj.with_data(context, f).unwrap_or(false)
         };
 
         let mut any_called = false;
@@ -268,12 +264,12 @@ impl ScriptRuntime {
                 {
                     report_js_error(&ctx, context, "event listener", &error);
                 }
-                if event_ref(&event_obj, &|event| event.stopped_immediate.get()) {
+                if event_ref(context, &|event| event.stopped_immediate.get()) {
                     break 'chain;
                 }
             }
 
-            if !bubbles || event_ref(&event_obj, &|event| event.stopped.get()) {
+            if !bubbles || event_ref(context, &|event| event.stopped.get()) {
                 break;
             }
         }
@@ -284,7 +280,7 @@ impl ScriptRuntime {
         };
 
         // Window-level listeners
-        if bubbles && !event_ref(&event_obj, &|event| event.stopped.get()) {
+        if bubbles && !event_ref(context, &|event| event.stopped.get()) {
             let listeners: Vec<Listener> = {
                 let mut state = ctx.state.borrow_mut();
                 match state.window_listeners.get_mut(name) {
@@ -308,7 +304,7 @@ impl ScriptRuntime {
                     {
                         report_js_error(&ctx, context, "event listener", &error);
                     }
-                    if event_ref(&event_obj, &|event| event.stopped_immediate.get()) {
+                    if event_ref(context, &|event| event.stopped_immediate.get()) {
                         break;
                     }
                 }
@@ -319,10 +315,10 @@ impl ScriptRuntime {
         restore_event(context);
 
         // Feed `preventDefault` / `stopPropagation` back into Blitz
-        if event_ref(&event_obj, &|event| event.prevented.get()) {
+        if event_ref(context, &|event| event.prevented.get()) {
             event_state.prevent_default();
         }
-        if event_ref(&event_obj, &|event| event.stopped.get()) {
+        if event_ref(context, &|event| event.stopped.get()) {
             event_state.stop_propagation();
         }
         if any_called {
