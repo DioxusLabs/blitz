@@ -374,7 +374,11 @@ fn role_from_element_data(element_data: &ElementData) -> Option<Role> {
         "tr" => Some(Role::Row),
         "td" => Some(Role::Cell),
         "th" => match element_data.attr(local_name!("scope")) {
-            Some("row") | Some("rowgroup") => Some(Role::RowHeader),
+            Some(scope)
+                if scope.eq_ignore_ascii_case("row") || scope.eq_ignore_ascii_case("rowgroup") =>
+            {
+                Some(Role::RowHeader)
+            }
             _ => Some(Role::ColumnHeader),
         },
 
