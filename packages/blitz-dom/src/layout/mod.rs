@@ -416,7 +416,8 @@ impl LayoutPassState<'_> {
                         }
                         None
                         | Some(
-                            "text" | "password" | "email" | "number" | "tel" | "url" | "search",
+                            "text" | "password" | "email" | "number" | "tel" | "url" | "search"
+                            | "date" | "time" | "month" | "week" | "datetime-local",
                         ) => {
                             return compute_leaf_layout(
                                 inputs,
