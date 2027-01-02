@@ -22,6 +22,7 @@ mod bootstrap;
 mod css;
 mod events;
 mod fetch;
+mod media;
 mod modules;
 mod timers;
 pub(crate) use timers::FRAME_INTERVAL;

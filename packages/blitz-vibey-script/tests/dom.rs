@@ -15,6 +15,16 @@ fn doc_from_html(html: &str) -> ScriptDocument {
     doc
 }
 
+fn doc_with_viewport(width: u32, html: &str) -> ScriptDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport::new(width, 600, 1.0, ColorScheme::Light)),
+        ..Default::default()
+    };
+    let mut doc = ScriptDocument::from_html(html, config);
+    doc.execute_scripts();
+    doc
+}
+
 fn text_of_selector(doc: &ScriptDocument, selector: &str) -> String {
     let inner = doc.inner();
     let node_id = inner
@@ -1476,4 +1486,99 @@ fn clipboard_events_expose_shared_data_and_bubble_to_ancestor() {
             "true|true|true|true|true|true|true|pasted|true|text/plain;",
         )
     );
+}
+
+#[test]
+fn match_media_evaluates_and_serializes() {
+    let mut doc = doc_from_html(
+        r#"
+        <html><body><div id="out"></div><script>
+            const list = matchMedia("(max-width: 1px), ALL and (min-width:1px)");
+            document.getElementById("out").textContent = [
+                list.media,
+                list.matches,
+                matchMedia("").matches,
+                matchMedia("::").media,
+                matchMedia("::").matches,
+                list instanceof MediaQueryList,
+            ].join("|");
+        </script></body></html>
+        "#,
+    );
+    assert_eq!(
+        text_of_selector(&doc, "#out"),
+        "(max-width: 1px), (min-width: 1px)|true|true|not all|false|true"
+    );
+    assert!(doc.take_js_errors().is_empty());
+}
+
+#[test]
+fn media_query_list_fires_change_events() {
+    let mut doc = doc_with_viewport(
+        800,
+        r#"
+        <html><body><script>
+            const log = (text) => __blitz_send_message(text);
+            const wide = matchMedia("(min-width: 700px)");
+            const alsoWide = matchMedia("(min-width: 700px)");
+            const dark = matchMedia("(prefers-color-scheme: dark)");
+            const removed = () => log("removed");
+            // Added in reverse: events fire in the order the lists were created
+            alsoWide.addEventListener("change", { handleEvent(e) { log(`object ${e.matches}`); } });
+            wide.addListener((e) => log(`wide ${e.matches} ${wide.matches === alsoWide.matches} ${e.media}`));
+            wide.addEventListener("change", () => log("once"), { once: true });
+            wide.addEventListener("change", removed);
+            wide.removeListener(removed);
+            dark.onchange = (e) => log(`dark ${e.matches} ${e instanceof MediaQueryListEvent}`);
+        </script></body></html>
+        "#,
+    );
+    doc.inner_mut().viewport_mut().window_size = (750, 600);
+    doc.poll(None);
+    assert!(doc.take_messages().is_empty());
+
+    doc.inner_mut().viewport_mut().window_size = (600, 600);
+    doc.poll(None);
+    assert_eq!(
+        doc.take_messages(),
+        ["wide false true (min-width: 700px)", "once", "object false"]
+    );
+
+    doc.inner_mut().viewport_mut().window_size = (800, 600);
+    doc.poll(None);
+    assert_eq!(
+        doc.take_messages(),
+        ["wide true true (min-width: 700px)", "object true"]
+    );
+
+    doc.inner_mut().viewport_mut().color_scheme = ColorScheme::Dark;
+    doc.poll(None);
+    doc.poll(None);
+    assert_eq!(doc.take_messages(), ["dark true true"]);
+
+    doc.eval("dark.onchange = null");
+    doc.inner_mut().viewport_mut().color_scheme = ColorScheme::Light;
+    doc.poll(None);
+    assert!(doc.take_messages().is_empty());
+    assert!(doc.take_js_errors().is_empty());
+}
+
+#[test]
+fn media_query_list_reports_listener_exceptions() {
+    let mut doc = doc_with_viewport(
+        800,
+        r#"
+        <html><body><script>
+            const wide = matchMedia("(min-width: 700px)");
+            wide.addListener(() => { throw new Error("first"); });
+            wide.addListener(() => __blitz_send_message("second"));
+        </script></body></html>
+        "#,
+    );
+    doc.inner_mut().viewport_mut().window_size = (600, 600);
+    doc.poll(None);
+    assert_eq!(doc.take_messages(), ["second"]);
+    let errors = doc.take_js_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("first"), "{errors:?}");
 }
