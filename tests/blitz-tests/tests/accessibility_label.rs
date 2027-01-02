@@ -126,6 +126,25 @@ fn ignores_labelledby_element_which_does_not_correspond_to_element_in_the_dom() 
 }
 
 #[test]
+fn repeated_references_keep_the_first_occurrence() {
+    let mut doc = HtmlDocument::from_html(
+        r#"<button aria-labelledby="b a b" aria-describedby="a a"></button>
+           <span id="a">First</span><span id="b">Second</span>"#,
+        default_document_config(),
+    );
+    doc.resolve_at_time_origin();
+    let tree = doc.build_accessibility_tree();
+    let (_, button) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button)
+        .unwrap();
+    assert_eq!(button.label(), Some("Second First"));
+    assert_eq!(button.labelled_by().len(), 2);
+    assert_eq!(button.described_by().len(), 1);
+}
+
+#[test]
 fn uses_text_of_aria_labelledby_targets_as_label() -> TestResult<()> {
     let mut document = HtmlDocument::from_html(
         r#"<html>

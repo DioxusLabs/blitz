@@ -100,9 +100,11 @@ impl BaseDocument {
         &'a self,
         nodes_reference: &'a str,
     ) -> impl Iterator<Item = BlitzDomNodeId> + 'a {
+        let mut seen = std::collections::HashSet::new();
         nodes_reference
             .split_ascii_whitespace()
             .filter_map(|dom_id| self.nodes_to_id.get(dom_id)?.first().copied())
+            .filter(move |id| seen.insert(*id))
     }
 
     fn build_accessibility_node(
