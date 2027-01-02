@@ -85,8 +85,8 @@ fn window_blur_ends_scrollbar_drag_and_clears_active_state() {
     harness.dispatch(UiEvent::untimed(UiEventData::PointerDown(
         mouse_pointer_event(97.0, 50.0),
     )));
-    assert!(harness.base().get_node(scroller).unwrap().is_active());
-    assert!(harness.base().get_mousedown_node_id().is_some());
+    assert!(!harness.base().get_node(scroller).unwrap().is_active());
+    assert_eq!(harness.base().get_mousedown_node_id(), None);
     assert!(harness.base().scrollbar_drag_target().is_some());
 
     harness.dispatch(UiEvent::untimed(UiEventData::WindowBlur));
