@@ -444,9 +444,11 @@ pub(crate) fn handle_pointerdown(
     // are not dispatched to the page (matching native scrollbars). A
     // faded-out thumb doesn't capture: the click goes to the content.
     if button == MouseEventButton::Main {
-        if let (_, Some(scrollbar)) = doc.hit_with_scrollbar(x, y)
-            && doc.scrollbar_opacity(scrollbar.node_id) > 0.0
+        if let (_, Some(sb_hit)) = doc.hit_with_scrollbar(x, y)
+            && sb_hit.on_thumb
+            && doc.scrollbar_opacity(sb_hit.scrollbar.node_id) > 0.0
         {
+            let scrollbar = sb_hit.scrollbar;
             doc.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
                 scrollbar,
                 last_pos: match scrollbar.axis {

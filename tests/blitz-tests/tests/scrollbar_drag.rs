@@ -135,7 +135,7 @@ fn faded_out_thumb_does_not_capture_drags() {
 }
 
 #[test]
-fn pointer_hover_does_not_summon_hidden_scrollbars() {
+fn pointer_hover_on_scrollbar_strip_summons_hidden_scrollbars() {
     use anyrender::render_to_buffer;
     use anyrender_vello_cpu::VelloCpuImageRenderer;
     use blitz_paint::paint_scene;
@@ -151,19 +151,20 @@ fn pointer_hover_does_not_summon_hidden_scrollbars() {
     let mut doc = scroller_doc();
     let at_rest = render(&mut doc);
 
-    // Only scrolling shows overlay scrollbars: hovering where the thumb
-    // would be must not fade them in.
     {
         let mut driver = EventDriver::new(&mut doc, NoopEventHandler);
         driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(pointer_event(
             95.0,
-            8.0,
+            80.0,
             MouseEventButtons::None,
         ))));
     }
     let hovered = render(&mut doc);
 
-    assert_eq!(at_rest, hovered, "hovering must not paint a thumb");
+    assert_ne!(
+        at_rest, hovered,
+        "hovering scrollbar strip must wake and paint the thumb"
+    );
 }
 
 #[test]
