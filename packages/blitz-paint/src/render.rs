@@ -353,6 +353,16 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         if self.root_element_id == Some(node.id) {
             return BlitzPoint { x: false, y: false };
         }
+        if node.flags.is_fieldset_content() {
+            let Some(parent_styles) = node.fieldset_parent_styles() else {
+                return BlitzPoint { x: false, y: false };
+            };
+            let box_style = parent_styles.get_box();
+            return BlitzPoint {
+                x: !matches!(box_style.overflow_x, Overflow::Visible),
+                y: !matches!(box_style.overflow_y, Overflow::Visible),
+            };
+        }
         let box_style = styles.get_box();
         let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
             let display = styles.clone_display();
@@ -361,6 +371,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 && display.inside() != DisplayInside::TableCell;
             !display.is_inline_flow() && !is_internal_table_box_other_than_cell
         };
+        // For `<fieldset>`, `overflow` clipping applies to its anonymous fieldset-content
+        // box rather than the outer `<fieldset>` box (unless `contain: paint` is set).
+        if node.is_html_fieldset() {
+            return BlitzPoint {
+                x: contain_paint,
+                y: contain_paint,
+            };
+        }
         let element = node.element_data();
         let clips_both_axes = element.and_then(|e| e.raster_image_data()).is_some()
             || element.and_then(|e| e.sub_doc_data()).is_some()

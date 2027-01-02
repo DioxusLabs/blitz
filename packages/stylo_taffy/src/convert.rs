@@ -214,6 +214,33 @@ pub fn button_input_display(input: stylo::Display) -> stylo::Display {
     }
 }
 
+/// The outer display of an HTML `<fieldset>`: always a `flow-root` container
+/// (preserving outer `inline` when the fieldset is `inline-flex`, `inline-grid`,
+/// `inline-block`, etc.), unless `display: none` or `display: contents`.
+#[inline]
+pub fn fieldset_outer_display(input: stylo::Display) -> stylo::Display {
+    match input.inside() {
+        stylo::DisplayInside::None | stylo::DisplayInside::Contents => input,
+        _ => match input.outside() {
+            stylo::DisplayOutside::Inline => stylo::Display::InlineBlock,
+            _ => stylo::Display::FlowRoot,
+        },
+    }
+}
+
+/// The forwarded display of an HTML `<fieldset>`'s anonymous fieldset-content box:
+/// outer `block` with the fieldset's inner formatting context (`flex`, `grid`,
+/// `grid-lanes`, or `flow-root` for all other inner displays).
+#[inline]
+pub fn fieldset_content_display(fieldset_display: stylo::Display) -> stylo::Display {
+    match fieldset_display.inside() {
+        stylo::DisplayInside::Flex => stylo::Display::Flex,
+        stylo::DisplayInside::Grid => stylo::Display::Grid,
+        stylo::DisplayInside::GridLanes => stylo::Display::GridLanes,
+        _ => stylo::Display::FlowRoot,
+    }
+}
+
 #[inline]
 pub fn is_block(input: stylo::Display) -> bool {
     self::display(input) == taffy::Display::Block
