@@ -436,7 +436,14 @@ impl LayoutPassState<'_> {
                     }
                 }
 
-                if is_replaced_element(&element_data.name.local) {
+                let content_image = element_data
+                    .content_image
+                    .as_ref()
+                    .filter(|data| data.status == crate::node::Status::Ok)
+                    .map(|data| &data.image);
+                let shows_content_image = content_image.is_some();
+
+                if is_replaced_element(&element_data.name.local) || shows_content_image {
                     // Width/height attributes are presentational hints mapped to the CSS
                     // width/height properties by
                     // `synthesize_presentational_hints_for_legacy_attributes`, so they
@@ -452,9 +459,13 @@ impl LayoutPassState<'_> {
                             .and_then(|val| val.parse::<f32>().ok()),
                     };
 
+                    let image_data = content_image.or(match &element_data.special_data {
+                        SpecialElementData::Image(data) => Some(data.as_ref()),
+                        _ => None,
+                    });
                     // Get the element's intrinsic dimensions and default object size
-                    let (intrinsic_sizes, default_object_size) = match &element_data.special_data {
-                        SpecialElementData::Image(image_data) => match &**image_data {
+                    let (intrinsic_sizes, default_object_size) = match image_data {
+                        Some(image_data) => match image_data {
                             ImageData::Raster(image) => {
                                 let (width, height) = (image.width as f32, image.height as f32);
                                 (
@@ -492,45 +503,68 @@ impl LayoutPassState<'_> {
                             }
                             ImageData::None => (IntrinsicSizes::default(), taffy::Size::ZERO),
                         },
-                        SpecialElementData::Canvas(_)
-                        | SpecialElementData::SubDocument(_)
-                        | SpecialElementData::None => {
-                            tag_intrinsic_sizes(&element_data.name.local, attr_size)
-                        }
-                        #[cfg(feature = "custom-widget")]
-                        SpecialElementData::CustomWidget(widget_data) => {
-                            let (fallback, default_object_size) =
-                                tag_intrinsic_sizes(&element_data.name.local, attr_size);
-                            // A canvas's content attributes determine its intrinsic size,
-                            // overriding the widget-reported one; the widget-reported size
-                            // in turn overrides the tag's fallback.
-                            let attr_intrinsic =
-                                if *element_data.name.local == local_name!("canvas") {
-                                    attr_size
-                                } else {
-                                    taffy::Size::NONE
+                        None => match &element_data.special_data {
+                            SpecialElementData::Canvas(_)
+                            | SpecialElementData::SubDocument(_)
+                            | SpecialElementData::None => {
+                                tag_intrinsic_sizes(&element_data.name.local, attr_size)
+                            }
+                            #[cfg(feature = "custom-widget")]
+                            SpecialElementData::CustomWidget(widget_data) => {
+                                let (fallback, default_object_size) =
+                                    tag_intrinsic_sizes(&element_data.name.local, attr_size);
+                                // A canvas's content attributes determine its intrinsic size,
+                                // overriding the widget-reported one; the widget-reported size
+                                // in turn overrides the tag's fallback.
+                                let attr_intrinsic =
+                                    if *element_data.name.local == local_name!("canvas") {
+                                        attr_size
+                                    } else {
+                                        taffy::Size::NONE
+                                    };
+                                let attr_ratio = match (attr_intrinsic.width, attr_intrinsic.height)
+                                {
+                                    (Some(w), Some(h)) => Some(w / h),
+                                    _ => None,
                                 };
-                            let attr_ratio = match (attr_intrinsic.width, attr_intrinsic.height) {
-                                (Some(w), Some(h)) => Some(w / h),
-                                _ => None,
-                            };
-                            let widget_sizes = widget_data.widget.intrinsic_sizes();
-                            (
-                                IntrinsicSizes {
-                                    width: attr_intrinsic
-                                        .width
-                                        .or(widget_sizes.width)
-                                        .or(fallback.width),
-                                    height: attr_intrinsic
-                                        .height
-                                        .or(widget_sizes.height)
-                                        .or(fallback.height),
-                                    ratio: attr_ratio.or(widget_sizes.ratio).or(fallback.ratio),
-                                },
-                                default_object_size,
-                            )
-                        }
-                        _ => unreachable!(),
+                                let widget_sizes = widget_data.widget.intrinsic_sizes();
+                                (
+                                    IntrinsicSizes {
+                                        width: attr_intrinsic
+                                            .width
+                                            .or(widget_sizes.width)
+                                            .or(fallback.width),
+                                        height: attr_intrinsic
+                                            .height
+                                            .or(widget_sizes.height)
+                                            .or(fallback.height),
+                                        ratio: attr_ratio.or(widget_sizes.ratio).or(fallback.ratio),
+                                    },
+                                    default_object_size,
+                                )
+                            }
+                            _ => unreachable!(),
+                        },
+                    };
+
+                    // Scale intrinsic dimensions by the `image-set()` resolution so
+                    // denser candidates keep the intended CSS size. Ignore densities
+                    // that would make any dimension non-finite.
+                    let density = shows_content_image
+                        .then(|| node.primary_styles())
+                        .flatten()
+                        .and_then(|style| Some(crate::stylo::content_image(&style)?.1))
+                        .filter(|density| {
+                            [intrinsic_sizes.width, intrinsic_sizes.height]
+                                .into_iter()
+                                .flatten()
+                                .all(|side| (side / density).is_finite())
+                        })
+                        .unwrap_or(1.0);
+                    let intrinsic_sizes = IntrinsicSizes {
+                        width: intrinsic_sizes.width.map(|width| width / density),
+                        height: intrinsic_sizes.height.map(|height| height / density),
+                        ratio: intrinsic_sizes.ratio,
                     };
 
                     #[cfg(feature = "writing-mode")]

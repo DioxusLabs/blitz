@@ -575,6 +575,12 @@ impl Node {
         match display.outside() {
             DisplayOutside::None => false,
             DisplayOutside::Block => true,
+            _ if self
+                .element_data()
+                .is_some_and(ElementData::has_loaded_content_image) =>
+            {
+                false
+            }
             _ => display.inside() == DisplayInside::Flow && self.any_child_is_or_contains_block(),
         }
     }
@@ -1308,7 +1314,9 @@ impl Node {
 
         let mut flags = stylo_taffy::StyleFlags::empty();
         if let Some(el) = self.data.downcast_element() {
-            if crate::layout::replaced::is_replaced_element(&el.name.local) {
+            if crate::layout::replaced::is_replaced_element(&el.name.local)
+                || el.has_loaded_content_image()
+            {
                 flags |= stylo_taffy::StyleFlags::IS_REPLACED;
             }
             if el.name.local == local_name!("button") {

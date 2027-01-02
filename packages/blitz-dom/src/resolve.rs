@@ -114,6 +114,11 @@ impl BaseDocument {
             timer.record_time("mark_all");
         }
 
+        // Flush style-driven images before damage propagation so synchronous
+        // cache hits for CSS `content` images mark reconstruct damage in time
+        // for this frame's `resolve_layout_children()`.
+        self.flush_pending_style_images();
+
         // Propagate damage flags (from mutation and restyles) up and down the tree
         self.propagate_damage_flags(root_node_id);
         timer.record_time("damage");

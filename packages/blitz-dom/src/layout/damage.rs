@@ -9,7 +9,11 @@ use crate::node::NodeFlags;
 use crate::stylo::BlitzNode;
 use crate::tree::NodeTree;
 use crate::{
-    BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,
+    BaseDocument,
+    net::ImageHandler,
+    node::ImageResourceData,
+    node::Status,
+    util::{ImageLayerKind, ImageType},
 };
 use style::matching::StyleChange;
 use style::properties::ComputedValues;
@@ -410,7 +414,8 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             }
         }
 
-        new.is_pseudo_style() && old.get_counters().content != new.get_counters().content
+        (new.is_pseudo_style() && old.get_counters().content != new.get_counters().content)
+            || crate::stylo::content_image(old) != crate::stylo::content_image(new)
     };
 
     let text_shaping_needs_recollect = || {
@@ -546,6 +551,7 @@ impl BaseDocument {
             if !self.nodes.contains_key(node_id) {
                 continue;
             }
+            self.flush_content_image_from_style(node_id);
             self.flush_image_layers_from_style(node_id, ImageLayerKind::Background);
             self.flush_image_layers_from_style(node_id, ImageLayerKind::Mask);
         }
@@ -650,6 +656,104 @@ impl BaseDocument {
 
             // Element will always exist due to resize_with above
             elem_images[idx] = new_image;
+        }
+    }
+
+    /// Clear layout caches and mark full damage on a node whose CSS `content`
+    /// image changed replacement state, as well as its parent and layout parent.
+    pub(crate) fn invalidate_content_image_node(&mut self, node_id: NodeId) {
+        let Some(node) = self.get_node_mut(node_id) else {
+            return;
+        };
+        let parent_id = node.parent;
+        let layout_parent_id = node.layout_parent.get();
+        node.clear_layout_cache();
+        node.insert_damage(ALL_DAMAGE);
+        if let Some(parent_id) = parent_id
+            && let Some(parent) = self.get_node_mut(parent_id)
+        {
+            parent.clear_layout_cache();
+            parent.insert_damage(ALL_DAMAGE);
+        }
+        if let Some(layout_parent_id) = layout_parent_id
+            && Some(layout_parent_id) != parent_id
+            && let Some(layout_parent) = self.get_node_mut(layout_parent_id)
+        {
+            layout_parent.clear_layout_cache();
+            layout_parent.insert_damage(ALL_DAMAGE);
+        }
+    }
+
+    /// Flush a single-image CSS `content` value (`url()` or `image-set()`) from
+    /// style to dedicated storage on the node, fetching it if not yet loaded.
+    pub(crate) fn flush_content_image_from_style(&mut self, node_id: NodeId) {
+        let Some(node) = self.nodes.get(node_id) else {
+            return;
+        };
+        let style = {
+            let stylo_element_data = node.try_stylo_element_data().and_then(|s| s.get());
+            let Some(style) = stylo_element_data
+                .as_ref()
+                .and_then(|data| data.styles.get_primary())
+            else {
+                return;
+            };
+            style.clone()
+        };
+
+        if crate::stylo::is_content_image_set(&style) {
+            self.content_image_sets.insert(node_id);
+        } else {
+            self.content_image_sets.remove(&node_id);
+        }
+
+        let desired_url = match crate::stylo::content_image_url(&style) {
+            Some(ComputedUrl::Valid(url)) => Some(url.clone()),
+            _ => None,
+        };
+
+        let cached_image = desired_url
+            .as_ref()
+            .and_then(|url| self.image_cache.get(url.as_str()).cloned());
+
+        let (fetch_url, needs_invalidation) = {
+            let Some(elem) = self.nodes[node_id].data.downcast_element_mut() else {
+                return;
+            };
+            let existing_url = elem.content_image.as_ref().map(|data| &data.url);
+            if existing_url == desired_url.as_ref() {
+                return;
+            }
+            let was_loaded = elem.has_loaded_content_image();
+            match desired_url {
+                None => {
+                    elem.content_image = None;
+                    (None, was_loaded)
+                }
+                Some(new_url) => {
+                    if let Some(image) = cached_image {
+                        #[cfg(feature = "tracing")]
+                        tracing::info!("Loading content image {new_url} from cache");
+                        elem.content_image = Some(ImageResourceData {
+                            url: new_url,
+                            status: Status::Ok,
+                            image,
+                        });
+                        (None, true)
+                    } else {
+                        elem.content_image = Some(ImageResourceData::new(new_url.clone()));
+                        (Some((*new_url).clone()), was_loaded)
+                    }
+                }
+            }
+        };
+
+        if needs_invalidation {
+            self.invalidate_content_image_node(node_id);
+        }
+
+        if let Some(url) = fetch_url {
+            self.fetch_image(url, node_id, ImageType::Content);
         }
     }
 }
