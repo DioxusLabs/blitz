@@ -183,9 +183,9 @@ console_error_panic_hook = "0.1"
 
 # JavaScript engine (Boa)
 # The Boa revision formal-web pins, plus ICU4X 2.4, which Parley 0.14 requires.
-boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "2b7d0e701f346411eefe6e533595775bb71f2163" }
-boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "2b7d0e701f346411eefe6e533595775bb71f2163" }
-boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "2b7d0e701f346411eefe6e533595775bb71f2163" }
+boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
 
 # Other dependencies
 bytes = "1.7.1"
