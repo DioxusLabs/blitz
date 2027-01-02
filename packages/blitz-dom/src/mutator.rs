@@ -478,6 +478,10 @@ impl DocumentMutator<'_> {
     }
 
     pub fn clear_attribute(&mut self, node_id: NodeId, name: QualName) {
+        if self.doc.nodes[node_id].is_layer_root() && name.ns == ns!() && &*name.local == "popover"
+        {
+            self.doc.set_popover_open(node_id, None);
+        }
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
         if node_is_in_document {
             self.doc.snapshot_node(node_id, &name.local);
@@ -1308,6 +1312,9 @@ impl<'doc> DocumentMutator<'doc> {
     fn process_removed_subtree(&mut self, node_id: NodeId) {
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
             doc.reset_node_scroll_state(node_id);
+            if doc.nodes[node_id].is_layer_root() {
+                doc.set_popover_open(node_id, None);
+            }
             doc.nodes[node_id]
                 .flags
                 .set(NodeFlags::IS_IN_DOCUMENT, false);

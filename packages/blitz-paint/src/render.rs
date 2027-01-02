@@ -272,6 +272,21 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         };
 
         self.render_element(scene, root_id, root_transform, viewport_clip_rect);
+        for id in self.dom.as_ref().visible_layer_roots() {
+            let node = &self.dom.as_ref().tree()[id];
+            let transform = if node.position()
+                == style::properties::generated::longhands::position::computed_value::T::Fixed
+            {
+                root_transform
+                    * Affine::translate(Vec2::new(
+                        viewport_scroll.x * self.scale,
+                        viewport_scroll.y * self.scale,
+                    ))
+            } else {
+                root_transform
+            };
+            self.render_element(scene, id, transform, viewport_clip_rect);
+        }
 
         // Render debug overlay
         if self.dom.devtools().highlight_hover {
