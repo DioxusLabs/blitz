@@ -1,0 +1,21 @@
+[package]
+name = "browser-android-view"
+version = "0.0.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+# The browser, packaged by `dx` to run inside an Android `View` rather than a `NativeActivity`.
+# This is a separate package so that it can have its own `Dioxus.toml`.
+#
+#   dx build --android --renderer native --features cpu-softbuffer
+[[bin]]
+name = "blitz-android-view"
+path = "src/main.rs"
+
+[features]
+skia = ["browser/skia"]
+cpu-softbuffer = ["browser/cpu-softbuffer"]
+
+[dependencies]
+browser = { path = "..", default-features = false, features = ["android-view", "cookies"] }
