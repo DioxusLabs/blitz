@@ -74,6 +74,11 @@ pub struct DocumentMutator<'doc> {
     title_node: Option<NodeId>,
     style_nodes: HashSet<NodeId>,
     form_nodes: HashSet<NodeId>,
+    /// Textareas whose child text changed and whose editor text should sync at flush.
+    textarea_nodes: HashSet<NodeId>,
+    /// Textareas whose `value` attribute was explicitly written in this batch, taking precedence
+    /// over concurrent child-list updates during the same flush.
+    textarea_value_written: HashSet<NodeId>,
 
     /// Whether an element/attribute that affect animation status has been seen
     recompute_is_animating: bool,
@@ -108,6 +113,8 @@ impl DocumentMutator<'_> {
             title_node: None,
             style_nodes: HashSet::new(),
             form_nodes: HashSet::new(),
+            textarea_nodes: HashSet::new(),
+            textarea_value_written: HashSet::new(),
             recompute_is_animating: false,
             mutations_occurred: false,
             #[cfg(feature = "autofocus")]
@@ -290,6 +297,7 @@ impl DocumentMutator<'_> {
                 if let Some(parent_id) = parent_id {
                     self.doc.nodes[parent_id].insert_damage(ALL_DAMAGE);
                 }
+                self.maybe_record_node(parent_id);
                 Ok(())
             }
             None => Err(AppendTextErr::NotTextNode),
@@ -402,6 +410,10 @@ impl DocumentMutator<'_> {
         }
 
         if *attr == local_name!("value") {
+            if *tag == local_name!("textarea") {
+                self.textarea_value_written.insert(node_id);
+            }
+            let mut text_changed = false;
             if let Some(input_data) = element.text_input_data_mut() {
                 // Update text input value
                 if input_data.editor.raw_text() != value {
@@ -419,7 +431,11 @@ impl DocumentMutator<'_> {
                         self.doc
                             .queue_selectionchange(node_id, self.doc.frame_time());
                     }
+                    text_changed = true;
                 }
+            }
+            if text_changed {
+                self.doc.clamp_text_input_scroll(node_id);
             }
             return;
         }
@@ -557,22 +573,41 @@ impl DocumentMutator<'_> {
         let mut selection_changed = false;
         // Update text input value
         if name.local == local_name!("value") {
-            if let Some(input_data) = element.text_input_data_mut() {
-                if input_data.editor.raw_text() != "" {
-                    let previous = input_data.selection_endpoints();
-                    input_data.set_text(
-                        &mut self.doc.font_ctx.lock().unwrap(),
-                        &mut self.doc.layout_ctx,
-                        "",
-                    );
-                    if self.doc.focus_node_id == Some(node_id) {
-                        self.doc.focused_input_committed_value =
-                            Some(input_data.editor.raw_text().to_string());
-                    }
-                    selection_changed = input_data.selection_endpoints() != previous;
+            let target = if self.doc.nodes[node_id]
+                .data
+                .is_element_with_tag_name(&local_name!("textarea"))
+            {
+                self.doc.nodes[node_id].text_content()
+            } else {
+                String::new()
+            };
+            let mut text_changed = false;
+            if let Some(element) = self.doc.nodes[node_id].element_data_mut()
+                && let Some(input_data) = element.text_input_data_mut()
+                && input_data.editor.raw_text() != target
+            {
+                let previous = input_data.selection_endpoints();
+                input_data.set_text(
+                    &mut self.doc.font_ctx.lock().unwrap(),
+                    &mut self.doc.layout_ctx,
+                    &target,
+                );
+                if self.doc.focus_node_id == Some(node_id) {
+                    self.doc.focused_input_committed_value =
+                        Some(input_data.editor.raw_text().to_string());
                 }
+                selection_changed = input_data.selection_endpoints() != previous;
+                text_changed = true;
+            }
+            if text_changed {
+                self.doc.clamp_text_input_scroll(node_id);
             }
         }
+
+        let node = &mut self.doc.nodes[node_id];
+        let Some(element) = node.element_data_mut() else {
+            return;
+        };
         let tag = &element.name.local;
         let attr = &name.local;
 
@@ -649,6 +684,7 @@ impl DocumentMutator<'_> {
     /// Remove the node from it's parent but don't drop it
     pub fn remove_node(&mut self, node_id: NodeId) {
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
+        let is_comment = matches!(self.doc.nodes[node_id].data, NodeData::Comment { .. });
         // Process the subtree *before* severing the parent link so that
         // interaction state referencing removed nodes can retarget to the
         // nearest surviving ancestor.
@@ -670,7 +706,7 @@ impl DocumentMutator<'_> {
                     MutationRecord::NodeRemoved(NodeRemoved { parent_id, node_id })
                 );
             }
-            self.maybe_record_node(parent_id);
+            self.maybe_record_node_for_child_mutation(parent_id, !is_comment);
         }
     }
 
@@ -686,6 +722,7 @@ impl DocumentMutator<'_> {
         on_drop: &mut dyn FnMut(NodeId),
     ) -> Option<Node> {
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
+        let is_comment = matches!(self.doc.nodes[node_id].data, NodeData::Comment { .. });
         self.process_removed_subtree(node_id);
 
         let node = self.doc.drop_node_ignoring_parent_with(node_id, on_drop);
@@ -707,7 +744,7 @@ impl DocumentMutator<'_> {
                 );
             }
 
-            self.maybe_record_node(parent_id);
+            self.maybe_record_node_for_child_mutation(parent_id, !is_comment);
         }
 
         node
@@ -717,6 +754,9 @@ impl DocumentMutator<'_> {
         let parent = &mut self.doc.nodes[node_id];
         let parent_is_in_doc = parent.flags.is_in_document();
         let children = mem::take(&mut parent.children);
+        let has_non_comment = children
+            .iter()
+            .any(|&child_id| !matches!(self.doc.nodes[child_id].data, NodeData::Comment { .. }));
         self.mutations_occurred |= parent_is_in_doc && !children.is_empty();
 
         if parent_is_in_doc {
@@ -736,7 +776,7 @@ impl DocumentMutator<'_> {
                 );
             }
         }
-        self.maybe_record_node(node_id);
+        self.maybe_record_node_for_child_mutation(node_id, has_non_comment);
     }
 
     /// Restyle an in-document element whose attribute is about to change. Only the element
@@ -931,6 +971,7 @@ impl DocumentMutator<'_> {
             }
 
             let child = &mut self.doc.nodes[child_id];
+            let child_is_comment = matches!(child.data, NodeData::Comment { .. });
             let child_was_in_doc = child.flags.is_in_document();
             self.mutations_occurred |= child_was_in_doc;
             let Some(old_parent_id) = child.parent.take() else {
@@ -953,7 +994,7 @@ impl DocumentMutator<'_> {
                 );
             }
 
-            self.maybe_record_node(old_parent_id);
+            self.maybe_record_node_for_child_mutation(old_parent_id, !child_is_comment);
         }
 
         let new_parent = &mut self.doc.nodes[parent_id];
@@ -1021,7 +1062,10 @@ impl DocumentMutator<'_> {
             }
         }
 
-        self.maybe_record_node(parent_id);
+        let has_non_comment = child_ids
+            .iter()
+            .any(|&child_id| !matches!(self.doc.nodes[child_id].data, NodeData::Comment { .. }));
+        self.maybe_record_node_for_child_mutation(parent_id, has_non_comment);
     }
 
     /// The nearest preceding sibling of `node_id` in `parent_id`'s children
@@ -1049,7 +1093,10 @@ impl DocumentMutator<'_> {
 
     pub fn reparent_children(&mut self, old_parent_id: NodeId, new_parent_id: NodeId) {
         let child_ids = std::mem::take(&mut self.doc.nodes[old_parent_id].children);
-        self.maybe_record_node(old_parent_id);
+        let has_non_comment = child_ids
+            .iter()
+            .any(|&child_id| !matches!(self.doc.nodes[child_id].data, NodeData::Comment { .. }));
+        self.maybe_record_node_for_child_mutation(old_parent_id, has_non_comment);
         self.append_children(new_parent_id, &child_ids);
     }
 
@@ -1196,6 +1243,8 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.reset_form_owner(id);
         }
 
+        self.flush_textarea_nodes();
+
         #[cfg(feature = "autofocus")]
         if let Some(node_id) = self.node_to_autofocus.take() {
             if self.doc.get_node(node_id).is_some() {
@@ -1210,6 +1259,62 @@ impl<'doc> DocumentMutator<'doc> {
             }
             self.devtools_records.clear();
         }
+    }
+
+    fn flush_textarea_nodes(&mut self) {
+        let textarea_value_written = mem::take(&mut self.textarea_value_written);
+        for id in mem::take(&mut self.textarea_nodes) {
+            if !textarea_value_written.contains(&id) {
+                self.sync_textarea_node(id);
+            }
+        }
+    }
+
+    fn sync_textarea_node(&mut self, id: NodeId) {
+        let Some(node) = self.doc.get_node(id) else {
+            return;
+        };
+        let Some(element) = node.element_data() else {
+            return;
+        };
+        if element.name.local != local_name!("textarea") {
+            return;
+        }
+        let Some(input_data) = element.text_input_data() else {
+            return;
+        };
+        let new_text = node.text_content();
+        if input_data.editor.raw_text() == new_text {
+            return;
+        }
+        let node_is_in_document = node.flags.is_in_document();
+        let mut selection_changed = false;
+        if let Some(input_data) = self.doc.nodes[id]
+            .element_data_mut()
+            .and_then(|el| el.text_input_data_mut())
+        {
+            let previous = input_data.selection_endpoints();
+            input_data.set_text(
+                &mut self.doc.font_ctx.lock().unwrap(),
+                &mut self.doc.layout_ctx,
+                &new_text,
+            );
+            if self.doc.focus_node_id == Some(id) {
+                self.doc.focused_input_committed_value =
+                    Some(input_data.editor.raw_text().to_string());
+            }
+            selection_changed = input_data.selection_endpoints() != previous;
+        }
+        if selection_changed {
+            self.doc.queue_selectionchange(id, self.doc.frame_time());
+        }
+        let node = &mut self.doc.nodes[id];
+        node.insert_damage(ALL_DAMAGE);
+        node.mark_ancestors_dirty();
+        if node_is_in_document {
+            self.mutations_occurred = true;
+        }
+        self.doc.clamp_text_input_scroll(id);
     }
 
     pub fn set_inner_html(&mut self, node_id: NodeId, html: &str) {
@@ -1367,6 +1472,22 @@ impl<'doc> DocumentMutator<'doc> {
     }
 
     fn maybe_record_node(&mut self, node_id: impl Into<Option<NodeId>>) {
+        self.maybe_record_node_inner(node_id, true);
+    }
+
+    fn maybe_record_node_for_child_mutation(
+        &mut self,
+        node_id: impl Into<Option<NodeId>>,
+        has_non_comment_child: bool,
+    ) {
+        self.maybe_record_node_inner(node_id, has_non_comment_child);
+    }
+
+    fn maybe_record_node_inner(
+        &mut self,
+        node_id: impl Into<Option<NodeId>>,
+        record_textarea: bool,
+    ) {
         let Some(node_id) = node_id.into() else {
             return;
         };
@@ -1383,6 +1504,9 @@ impl<'doc> DocumentMutator<'doc> {
             "title" => self.title_node = Some(node_id),
             "style" => {
                 self.style_nodes.insert(node_id);
+            }
+            "textarea" if record_textarea => {
+                self.textarea_nodes.insert(node_id);
             }
             _ => {}
         }

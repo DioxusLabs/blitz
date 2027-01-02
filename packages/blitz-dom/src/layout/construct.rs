@@ -926,7 +926,7 @@ fn create_text_editor(
         .unwrap_or(parley::BaseDirection::Auto);
 
     let initial_text = if is_multiline {
-        node.text_content()
+        node.textarea_default_value()
     } else {
         node.attr(local_name!("value")).unwrap_or("").to_string()
     };
