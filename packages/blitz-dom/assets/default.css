@@ -87,7 +87,8 @@ input,
 textarea {
     border: 1px solid #999;
     padding: 2px;
-    background-color: white;
+    background-color: Field;
+    color: FieldText;
 }
 
 input,
