@@ -1,7 +1,8 @@
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::{AntiAliasing, PaintScene};
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::{BaseDocument, NodeId, node::TextBrush, util::ToColorColor};
+use blitz_dom::node::{TextBrush, TextOverflowCut};
+use blitz_dom::{BaseDocument, NodeId, util::ToColorColor};
 use kurbo::{Affine, BezPath, Cap, Circle, Rect, Stroke, Vec2};
 use parley::Line;
 use peniko::{Fill, Mix};
@@ -680,6 +681,7 @@ pub(crate) fn draw_line_text_shadows(
     transform: Affine,
     options: TextPaintOptions,
     inline_root_id: NodeId,
+    cut: Option<TextOverflowCut>,
 ) {
     let line_metrics = line.metrics();
     let line_baseline = line_metrics.baseline;
@@ -751,7 +753,14 @@ pub(crate) fn draw_line_text_shadows(
 
             let shadow_transform = transform * Affine::translate(shadow.offset);
             for run in batch() {
-                draw_glyph_run(scene, &run, shadow.color, shadow_transform, options.hint);
+                draw_glyph_run(
+                    scene,
+                    &run,
+                    shadow.color,
+                    shadow_transform,
+                    options.hint,
+                    cut,
+                );
             }
             if has_decorations {
                 flush_line_decorations(

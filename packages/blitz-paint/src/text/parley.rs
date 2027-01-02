@@ -1,6 +1,7 @@
 use anyrender::{AntiAliasing, GlyphPixelSnap, PaintScene};
 use blitz_dom::CopyStyleGetters;
-use blitz_dom::{BaseDocument, NodeId, node::TextBrush};
+use blitz_dom::node::{TextBrush, TextOverflowCut};
+use blitz_dom::{BaseDocument, NodeId};
 use kurbo::{Affine, Rect};
 use parley::{Affinity, Cursor, GlyphRun, Layout, Line, PositionedLayoutItem, Selection};
 use peniko::Fill;
@@ -100,6 +101,9 @@ pub(crate) struct TextPaintOptions {
     pub hint: bool,
 }
 
+/// Paints the text of `lines`. `text_overflow_cuts` is where `text-overflow` cuts the lines it
+/// truncates, as `(line index, cut)` in line order: content past a cut is not painted.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stroke_text<'a>(
     scene: &mut impl PaintScene,
     lines: impl Iterator<Item = Line<'a, TextBrush>>,
@@ -108,6 +112,7 @@ pub(crate) fn stroke_text<'a>(
     options: TextPaintOptions,
     inline_root_id: NodeId,
     context: &mut DrawTextContext,
+    text_overflow_cuts: &[(usize, TextOverflowCut)],
 ) {
     let TextPaintOptions {
         scale,
@@ -133,7 +138,12 @@ pub(crate) fn stroke_text<'a>(
     // ancestor chain on every run, we cache each node's resolved values here and,
     // for each run, only resolve styles for the nodes newly descended into (popping
     // as we ascend). `path_scratch` is a reusable buffer for the run's node path.
-    for line in lines {
+    let mut remaining_cuts = text_overflow_cuts.iter().peekable();
+    for (line_index, line) in lines.enumerate() {
+        // Where `text-overflow` cuts this line, if it truncates it.
+        let cut = remaining_cuts
+            .next_if(|(index, _)| *index == line_index)
+            .map(|(_, cut)| *cut);
         // Decorations accumulated for this line, keyed by decorating box, so each box is
         // painted once (spanning all its runs) using its own font — matching Firefox, which
         // draws one decoration per box rather than one stepped segment per differently-sized
@@ -216,8 +226,15 @@ pub(crate) fn stroke_text<'a>(
                 css_font_size,
             };
             let run_node_id = style.brush.id;
-            let run_x0 = glyph_run.offset() as f64;
-            let run_x1 = run_x0 + glyph_run.advance() as f64;
+            let mut run_x0 = glyph_run.offset() as f64;
+            let mut run_x1 = run_x0 + glyph_run.advance() as f64;
+            // Decorations stop at the cut. The marker itself is not decorated, as in Chrome.
+            if let Some(cut) = cut {
+                let Some((x0, x1)) = cut.clamp(run_x0 as f32, run_x1 as f32) else {
+                    continue;
+                };
+                (run_x0, run_x1) = (x0 as f64, x1 as f64);
+            }
 
             for entry in stack.iter() {
                 if entry.decoration.is_none() {
@@ -277,12 +294,13 @@ pub(crate) fn stroke_text<'a>(
                 transform,
                 options,
                 inline_root_id,
+                cut,
             );
         }
 
         // Pass 3: the glyphs themselves.
         for (glyph_run, record) in glyph_runs(&line).zip(run_records.iter()) {
-            draw_glyph_run(scene, &glyph_run, record.fill_color, transform, hint);
+            draw_glyph_run(scene, &glyph_run, record.fill_color, transform, hint, cut);
         }
 
         // Pass 4: decorations, on top of the glyphs.
@@ -321,13 +339,14 @@ pub(crate) fn glyph_runs<'a, 'b>(
     })
 }
 
-/// Draw a glyph run's glyphs in a single colour.
+/// Draw a glyph run's glyphs in a single colour, leaving out those that `cut` hides.
 pub(crate) fn draw_glyph_run(
     scene: &mut impl PaintScene,
     glyph_run: &GlyphRun<'_, TextBrush>,
     color: Color,
     transform: Affine,
     hint: bool,
+    cut: Option<TextOverflowCut>,
 ) {
     let run = glyph_run.run();
     let font_size = run.font_size();
@@ -355,6 +374,22 @@ pub(crate) fn draw_glyph_run(
         GlyphPixelSnap::Hinted
     };
 
+    // This compares the pen position rather than `glyph.x`, so that a glyph's own offset (e.g.
+    // that of a combining mark) cannot move it across the cut on its own.
+    let mut pen = glyph_run.offset();
+    let glyphs = glyph_run.positioned_glyphs().filter_map(move |glyph| {
+        let start = pen;
+        pen += glyph.advance;
+        if cut.is_some_and(|cut| cut.hides(start, pen)) {
+            return None;
+        }
+        Some(anyrender::Glyph {
+            id: glyph.id as _,
+            x: glyph.x,
+            y: glyph.y,
+        })
+    });
+
     let normalized_coords: &[i16] = bytemuck::cast_slice(run.normalized_coords());
     scene.draw_glyphs(
         run.font(),
@@ -367,11 +402,7 @@ pub(crate) fn draw_glyph_run(
         1.0,
         transform,
         glyph_xform,
-        glyph_run.positioned_glyphs().map(|glyph| anyrender::Glyph {
-            id: glyph.id as _,
-            x: glyph.x,
-            y: glyph.y,
-        }),
+        glyphs,
         AntiAliasing::Enabled,
     );
 }
