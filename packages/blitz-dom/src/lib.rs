@@ -125,7 +125,7 @@ pub use style::invalidation::element::restyle_hints::RestyleHint;
 pub use style::media_queries::MediaType;
 pub use style::stylist::RegisterCustomPropertyResult;
 pub type SelectorList = selectors::SelectorList<style::selector_parser::SelectorImpl>;
-pub use events::{EventDriver, EventHandler, NoopEventHandler};
+pub use events::{EventDriver, EventHandler, NoopEventHandler, ToggledControl};
 pub use html::{DummyHtmlParserProvider, HtmlParserProvider};
 pub use util::{Point, decode_font_bytes};
 

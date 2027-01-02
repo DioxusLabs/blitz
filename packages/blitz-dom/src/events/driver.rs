@@ -548,9 +548,23 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
     }
 
     fn dispatch_event(&mut self, mut event: DomEvent) {
+        let toggled = match event.data {
+            DomEventData::Click(_) => self.doc.inner_mut().toggle_for_click(event.target),
+            _ => None,
+        };
         let event_state = self.run_handler_event(&mut event, EventState::default());
         let default_prevented = is_default_prevented(&event, &event_state);
-        self.run_default_action(&mut event, default_prevented);
+        match toggled {
+            Some(toggled) => {
+                let mut doc = self.doc.inner_mut();
+                let is_trusted = event.is_trusted();
+                doc.finish_toggle(toggled, default_prevented, is_trusted, event.timestamp);
+                if !default_prevented {
+                    super::queue_double_click(&mut doc, &event);
+                }
+            }
+            None => self.run_default_action(&mut event, default_prevented),
+        }
     }
 
     /// Dispatch the events queued on the document (see [`BaseDocument::queue_event`]) until
@@ -658,9 +672,26 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             _ => {}
         }
 
+        let is_user_activation = event.is_trusted()
+            && matches!(
+                event.data,
+                DomEventData::Click(_)
+                    | DomEventData::KeyDown(_)
+                    | DomEventData::PointerDown(_)
+                    | DomEventData::PointerUp(_)
+                    | DomEventData::MouseDown(_)
+                    | DomEventData::MouseUp(_)
+                    | DomEventData::TouchEnd(_)
+            );
+        let previous = std::mem::replace(
+            &mut self.doc.inner_mut().has_user_activation,
+            is_user_activation,
+        );
+
         let mut event_state = initial_event_state;
         self.handler
             .handle_event(&chain, event, self.doc, &mut event_state);
+        self.doc.inner_mut().has_user_activation = previous;
 
         event_state
     }
