@@ -582,12 +582,27 @@ impl ElementData {
         self.element_state.set(ElementState::OPEN, is_open);
     }
 
+    /// Whether this element is an HTML `<video>` element.
+    pub fn is_html_video(&self) -> bool {
+        self.name.ns == ns!(html) && self.name.local == local_name!("video")
+    }
+
+    pub(crate) fn video_poster(&self) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|attr| attr.name.ns == ns!() && attr.name.local == local_name!("poster"))
+            .map(|attr| attr.value.trim())
+            .filter(|value| !value.is_empty())
+    }
+
     pub fn is_html_img(&self) -> bool {
         self.name.expanded() == nsname!(html:"img")
     }
 
     pub(crate) fn image_source_attr(&self) -> Option<&str> {
-        if self.name.ns == ns!(svg) {
+        if self.is_html_video() {
+            self.video_poster()
+        } else if self.name.ns == ns!(svg) {
             // usvg resolves `data:` URLs and `#fragment` references itself
             self.svg_href()
                 .filter(|href| !href.starts_with('#') && !is_data_url(href))

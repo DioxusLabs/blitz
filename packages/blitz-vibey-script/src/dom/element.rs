@@ -71,6 +71,13 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
     );
     define_accessor(
         proto,
+        "poster",
+        Some(attributes::get_poster),
+        Some(attributes::set_poster),
+        context,
+    );
+    define_accessor(
+        proto,
         "width",
         Some(attributes::get_width),
         Some(attributes::set_width),
