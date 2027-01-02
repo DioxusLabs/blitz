@@ -378,7 +378,20 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::PointerLeave(_) => {}
             UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
             UiEventData::Wheel(data) => {
-                self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
+                let mut doc = self.doc.inner_mut();
+                let mut gesture = doc.wheel_gesture;
+                let (target, cancelable) =
+                    gesture.begin_wheel_dispatch(&doc, &data, target, timestamp);
+                doc.wheel_gesture = gesture;
+                drop(doc);
+                let mut dom_event = DomEvent::new(
+                    target,
+                    DomEventData::Wheel(data),
+                    EventDispatchSource::Input,
+                    timestamp,
+                );
+                dom_event.cancelable = cancelable;
+                self.handle_dom_event(dom_event);
             }
             UiEventData::KeyUp(mut data) => {
                 data.is_composing |= self.doc.inner().is_composing_node(target);

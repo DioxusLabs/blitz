@@ -223,6 +223,7 @@ pub(crate) fn handle_pointermove(
     let (x, y) = (event.client_x(), event.client_y());
     let buttons = event.buttons;
 
+    doc.wheel_gesture.on_pointer_move(x, y);
     let mut changed = doc.set_pointer_hover_to(event.id, x, y);
 
     // Check if we've moved enough to be considered a selection drag (2px threshold).
