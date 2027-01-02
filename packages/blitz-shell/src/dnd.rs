@@ -47,9 +47,7 @@ impl IncomingDrag {
             for_each_readable_type(event_loop, &*source, |type_, format| {
                 if format != URI_LIST_FORMAT {
                     data_transfer.add_unfetched(format);
-                } else if pending_data.is_empty()
-                    && let Ok(serial) = event_loop.fetch_data_transfer(id, type_)
-                {
+                } else if let Ok(serial) = event_loop.fetch_data_transfer(id, type_) {
                     pending_data.push(serial);
                 }
             });
@@ -257,17 +255,35 @@ fn is_readable_type(event_loop: &dyn ActiveEventLoop, type_: &dyn TransferType) 
     true
 }
 
-/// Call `callback` with each type of data a drag carries that Blitz can read, along
-/// with the format it is exposed as
+/// Call `callback` with the type to read each format that a drag carries from, along
+/// with the format
 fn for_each_readable_type(
     event_loop: &dyn ActiveEventLoop,
     data_transfer: &dyn DataTransfer,
+    callback: impl FnMut(&dyn TransferType, &'static str),
+) {
+    for_each_format(
+        data_transfer,
+        |type_| is_readable_type(event_loop, type_),
+        callback,
+    );
+}
+
+/// A drag source can offer one format as several types, some of them lossy: GTK offers
+/// text as `UTF8_STRING` and then as `text/plain`, in which it escapes non-ASCII
+/// characters. Only the first type of each format is used, as winit does for the clipboard.
+fn for_each_format(
+    data_transfer: &dyn DataTransfer,
+    is_readable: impl Fn(&dyn TransferType) -> bool,
     mut callback: impl FnMut(&dyn TransferType, &'static str),
 ) {
+    let mut seen = Vec::new();
     data_transfer.for_each_available_type(&mut |type_| {
         if let Some(format) = transfer_type_format(type_)
-            && is_readable_type(event_loop, type_)
+            && !seen.contains(&format)
+            && is_readable(type_)
         {
+            seen.push(format);
             callback(type_, format);
         }
         ControlFlow::Continue(())
@@ -311,4 +327,60 @@ fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     // `Url::to_file_path` does not exist on wasm32-unknown-unknown.
     #[cfg(target_arch = "wasm32")]
     return Some(PathBuf::from(url.path()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq)]
+    struct NamedType(&'static str, TypeHint);
+
+    impl TransferType for NamedType {
+        fn hint(&self) -> Option<TypeHint> {
+            Some(self.1)
+        }
+
+        fn matches(&self, other: &dyn TransferType) -> bool {
+            other.cast_ref::<Self>() == Some(self)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Offer(Vec<NamedType>);
+
+    impl DataTransfer for Offer {
+        fn for_each_available_type<'this>(
+            &'this self,
+            func: &'_ mut dyn FnMut(&'this dyn TransferType) -> ControlFlow<()>,
+        ) {
+            let _ = self
+                .0
+                .iter()
+                .map(|t| t as &dyn TransferType)
+                .try_for_each(func);
+        }
+    }
+
+    #[test]
+    fn reads_each_format_from_the_first_type_offered() {
+        let offer = Offer(vec![
+            NamedType("text/html", TypeHint::Html),
+            NamedType("UTF8_STRING", TypeHint::Plaintext),
+            NamedType("text/plain;charset=utf-8", TypeHint::Plaintext),
+            NamedType("text/plain", TypeHint::Plaintext),
+        ]);
+
+        let mut read = Vec::new();
+        for_each_format(
+            &offer,
+            |_| true,
+            |type_, format| read.push((type_.cast_ref::<NamedType>().unwrap().0, format)),
+        );
+
+        assert_eq!(
+            read,
+            [("text/html", "text/html"), ("UTF8_STRING", "text/plain")]
+        );
+    }
 }
