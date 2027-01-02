@@ -87,23 +87,33 @@ fn keyboard_select_reports_utf16_offsets_and_direction_only_when_changed() {
         let mut recorder = SelectionRecorder::new(&harness);
         harness.click("#field");
         let select_all = || keydown(Key::Character("a".into()), SELECT_ALL_MODIFIER);
-        let selections = recorder.dispatch(
-            &mut harness,
-            [
-                keydown(Key::Named(NamedKey::Home), Modifiers::empty()),
-                keydown(Key::Named(NamedKey::ArrowRight), Modifiers::empty()),
-                keydown(
-                    Key::Named(NamedKey::ArrowRight),
-                    Modifiers::SHIFT | Modifiers::ALT,
-                ),
-                keydown(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT),
-                keydown(Key::Named(NamedKey::ArrowLeft), Modifiers::empty()),
-                UiEventData::AppleStandardKeybinding("moveForward:".into()),
-                UiEventData::AppleStandardKeybinding("moveBackwardAndModifySelection:".into()),
-                select_all(),
-                select_all(),
-            ],
-        );
+        #[cfg(target_os = "macos")]
+        let events = [
+            keydown(Key::Named(NamedKey::Home), Modifiers::empty()),
+            UiEventData::AppleStandardKeybinding("moveRight:".into()),
+            UiEventData::AppleStandardKeybinding("moveRightAndModifySelection:".into()),
+            UiEventData::AppleStandardKeybinding("moveLeft:".into()),
+            UiEventData::AppleStandardKeybinding("moveForward:".into()),
+            UiEventData::AppleStandardKeybinding("moveBackwardAndModifySelection:".into()),
+            select_all(),
+            select_all(),
+        ];
+        #[cfg(not(target_os = "macos"))]
+        let events = [
+            keydown(Key::Named(NamedKey::Home), Modifiers::empty()),
+            keydown(Key::Named(NamedKey::ArrowRight), Modifiers::empty()),
+            keydown(
+                Key::Named(NamedKey::ArrowRight),
+                Modifiers::SHIFT | Modifiers::ALT,
+            ),
+            keydown(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT),
+            keydown(Key::Named(NamedKey::ArrowLeft), Modifiers::empty()),
+            UiEventData::AppleStandardKeybinding("moveForward:".into()),
+            UiEventData::AppleStandardKeybinding("moveBackwardAndModifySelection:".into()),
+            select_all(),
+            select_all(),
+        ];
+        let selections = recorder.dispatch(&mut harness, events);
         assert_eq!(
             selections,
             [

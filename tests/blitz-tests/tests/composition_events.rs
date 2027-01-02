@@ -618,6 +618,14 @@ fn keydown_does_not_edit_text_or_selection_while_composing() {
 
     let mut harness = input_harness();
     harness.type_text("abc");
+    #[cfg(target_os = "macos")]
+    {
+        harness.dispatch(UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "moveLeft:".into(),
+        )));
+        harness.pump();
+    }
+    #[cfg(not(target_os = "macos"))]
     harness.press(Key::Named(NamedKey::ArrowLeft));
     harness.ime(preedit("ㅎ"));
     harness.press(Key::Named(NamedKey::Delete));
@@ -628,6 +636,14 @@ fn keydown_does_not_edit_text_or_selection_while_composing() {
 
     harness.ime(commit("한"));
     assert_value(&harness, "ab한c");
+    #[cfg(target_os = "macos")]
+    {
+        harness.dispatch(UiEvent::untimed(UiEventData::AppleStandardKeybinding(
+            "deleteForward:".into(),
+        )));
+        harness.pump();
+    }
+    #[cfg(not(target_os = "macos"))]
     harness.press(Key::Named(NamedKey::Delete));
     assert_value(&harness, "ab한");
 }

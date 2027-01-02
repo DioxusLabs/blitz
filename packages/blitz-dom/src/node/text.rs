@@ -11,8 +11,9 @@ use parley_web::TextEditor;
 use std::range::Range;
 
 use crate::text::parley::TextBrush;
-use crate::util::ACTION_MOD;
+use crate::util::{ACTION_MOD, action_key};
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum GeneratedTextInputEvent {
     BeforeInput(BlitzBeforeInputEvent),
     Input,
@@ -411,76 +412,133 @@ impl TextInputData {
         let shift = mods.contains(Modifiers::SHIFT);
         let action_mod = mods.contains(ACTION_MOD);
 
-        match event.key {
-            Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if shift {
-                    driver.collapse_selection()
-                } else {
-                    driver.select_all()
-                }
-                return Some(GeneratedTextInputEvent::Select);
+        if action_mod && action_key(&event) == Some('a') {
+            let mut driver = self.editor.driver(font_ctx, layout_ctx);
+            if shift {
+                driver.collapse_selection();
+            } else {
+                driver.select_all();
             }
+            return Some(GeneratedTextInputEvent::Select);
+        }
+
+        match event.key {
             Key::Named(NamedKey::ArrowLeft) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                #[cfg(target_os = "macos")]
                 if action_mod {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
                     if shift {
-                        driver.select_word_left()
+                        driver.select_to_line_start();
                     } else {
-                        driver.move_word_left()
+                        driver.move_to_line_start();
                     }
-                } else if shift {
-                    driver.select_left()
-                } else {
-                    driver.move_left()
+                    return Some(GeneratedTextInputEvent::Select);
                 }
-                return Some(GeneratedTextInputEvent::Select);
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if action_mod {
+                        if shift {
+                            driver.select_word_left();
+                        } else {
+                            driver.move_word_left();
+                        }
+                    } else if shift {
+                        driver.select_left();
+                    } else {
+                        driver.move_left();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
+                }
             }
             Key::Named(NamedKey::ArrowRight) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                #[cfg(target_os = "macos")]
                 if action_mod {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
                     if shift {
-                        driver.select_word_right()
+                        driver.select_to_line_end();
                     } else {
-                        driver.move_word_right()
+                        driver.move_to_line_end();
                     }
-                } else if shift {
-                    driver.select_right()
-                } else {
-                    driver.move_right()
+                    return Some(GeneratedTextInputEvent::Select);
                 }
-                return Some(GeneratedTextInputEvent::Select);
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if action_mod {
+                        if shift {
+                            driver.select_word_right();
+                        } else {
+                            driver.move_word_right();
+                        }
+                    } else if shift {
+                        driver.select_right();
+                    } else {
+                        driver.move_right();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
+                }
             }
             Key::Named(NamedKey::ArrowUp) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if shift {
-                    driver.select_up()
-                } else {
-                    driver.move_up()
+                #[cfg(target_os = "macos")]
+                if action_mod {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if shift {
+                        driver.select_to_text_start();
+                    } else {
+                        driver.move_to_text_start();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
                 }
-                return Some(GeneratedTextInputEvent::Select);
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if shift {
+                        driver.select_up();
+                    } else {
+                        driver.move_up();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
+                }
             }
             Key::Named(NamedKey::ArrowDown) => {
-                let mut driver = self.editor.driver(font_ctx, layout_ctx);
-                if shift {
-                    driver.select_down()
-                } else {
-                    driver.move_down()
+                #[cfg(target_os = "macos")]
+                if action_mod {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if shift {
+                        driver.select_to_text_end();
+                    } else {
+                        driver.move_to_text_end();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
                 }
-                return Some(GeneratedTextInputEvent::Select);
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut driver = self.editor.driver(font_ctx, layout_ctx);
+                    if shift {
+                        driver.select_down();
+                    } else {
+                        driver.move_down();
+                    }
+                    return Some(GeneratedTextInputEvent::Select);
+                }
             }
             Key::Named(NamedKey::Home) => {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
-                        driver.select_to_text_start()
+                        driver.select_to_text_start();
                     } else {
-                        driver.move_to_text_start()
+                        driver.move_to_text_start();
                     }
                 } else if shift {
-                    driver.select_to_line_start()
+                    driver.select_to_line_start();
                 } else {
-                    driver.move_to_line_start()
+                    driver.move_to_line_start();
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
@@ -488,29 +546,43 @@ impl TextInputData {
                 let mut driver = self.editor.driver(font_ctx, layout_ctx);
                 if action_mod {
                     if shift {
-                        driver.select_to_text_end()
+                        driver.select_to_text_end();
                     } else {
-                        driver.move_to_text_end()
+                        driver.move_to_text_end();
                     }
                 } else if shift {
-                    driver.select_to_line_end()
+                    driver.select_to_line_end();
                 } else {
-                    driver.move_to_line_end()
+                    driver.move_to_line_end();
                 }
                 return Some(GeneratedTextInputEvent::Select);
             }
             Key::Named(NamedKey::Delete) => {
-                let input_type = if action_mod {
-                    BlitzInputType::DeleteWordForward
-                } else {
-                    BlitzInputType::DeleteContentForward
-                };
+                #[cfg(target_os = "macos")]
+                if action_mod {
+                    return Some(GeneratedTextInputEvent::BeforeInput(
+                        self.before_input_event(BlitzInputType::DeleteSoftLineForward, None, false),
+                    ));
+                }
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let input_type = if action_mod {
+                        BlitzInputType::DeleteWordForward
+                    } else {
+                        BlitzInputType::DeleteContentForward
+                    };
+                    return Some(GeneratedTextInputEvent::BeforeInput(
+                        self.before_input_event(input_type, None, false),
+                    ));
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Key::Named(NamedKey::Backspace) if action_mod => {
                 return Some(GeneratedTextInputEvent::BeforeInput(
-                    self.before_input_event(input_type, None, false),
+                    self.before_input_event(BlitzInputType::DeleteSoftLineBackward, None, false),
                 ));
             }
-
-            // On macOS this is handled by the apple standard keybindings
             #[cfg(not(target_os = "macos"))]
             Key::Named(NamedKey::Backspace) => {
                 let input_type = if action_mod {
@@ -760,7 +832,7 @@ impl TextInputData {
                 return Some(GeneratedTextInputEvent::Select);
             }
             "moveToEndOfDocumentAndModifySelection:" => {
-                driver.move_to_text_end();
+                driver.select_to_text_end();
                 return Some(GeneratedTextInputEvent::Select);
             }
 
@@ -955,5 +1027,152 @@ mod tests {
             .select_byte_range(6, 6);
         input.set_text(&mut font_ctx, &mut layout_ctx, "Hello @world ");
         assert_eq!(input.editor.selection_focus(), 6);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_apple_keybinding_and_keydown_do_not_double_apply() {
+        use blitz_traits::events::KeyState;
+        use keyboard_types::{Code, Location};
+
+        let mut font_ctx = FontContext::new();
+        let mut layout_ctx = LayoutContext::new();
+        let mut input = TextInputData::new(false);
+        input.set_text(&mut font_ctx, &mut layout_ctx, "hello world");
+        // Move caret to end via Cmd+ArrowRight
+        input.apply_keydown_event(
+            &mut font_ctx,
+            &mut layout_ctx,
+            BlitzKeyEvent {
+                key: Key::Named(NamedKey::ArrowRight),
+                code: Code::ArrowRight,
+                modifiers: Modifiers::META,
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state: KeyState::Pressed,
+                text: None,
+            },
+        );
+
+        // 1. Backspace: AppleStandardKeybinding("deleteBackward:") + KeyDown(Backspace) -> deletes 1 char
+        let Some(GeneratedTextInputEvent::BeforeInput(before_input)) = input
+            .apply_apple_standard_keybinding(&mut font_ctx, &mut layout_ctx, "deleteBackward:")
+        else {
+            panic!("expected BeforeInput for deleteBackward:");
+        };
+        assert_eq!(
+            input.apply_before_input_event(&mut font_ctx, &mut layout_ctx, &before_input),
+            Some(GeneratedTextInputEvent::Input)
+        );
+        assert_eq!(
+            input.apply_keydown_event(
+                &mut font_ctx,
+                &mut layout_ctx,
+                BlitzKeyEvent {
+                    key: Key::Named(NamedKey::Backspace),
+                    code: Code::Backspace,
+                    modifiers: Modifiers::empty(),
+                    location: Location::Standard,
+                    is_auto_repeating: false,
+                    is_composing: false,
+                    state: KeyState::Pressed,
+                    text: None,
+                },
+            ),
+            None
+        );
+        assert_eq!(input.editor.raw_text(), "hello worl");
+
+        // 2. ArrowLeft: AppleStandardKeybinding("moveLeft:") + KeyDown(ArrowLeft) -> moves 1 char left
+        assert_eq!(
+            input.apply_apple_standard_keybinding(&mut font_ctx, &mut layout_ctx, "moveLeft:"),
+            Some(GeneratedTextInputEvent::Select)
+        );
+        assert_eq!(
+            input.apply_keydown_event(
+                &mut font_ctx,
+                &mut layout_ctx,
+                BlitzKeyEvent {
+                    key: Key::Named(NamedKey::ArrowLeft),
+                    code: Code::ArrowLeft,
+                    modifiers: Modifiers::empty(),
+                    location: Location::Standard,
+                    is_auto_repeating: false,
+                    is_composing: false,
+                    state: KeyState::Pressed,
+                    text: None,
+                },
+            ),
+            None
+        );
+        // Delete forward 1 char ("l") -> "hello wor"
+        let Some(GeneratedTextInputEvent::BeforeInput(before_input)) =
+            input.apply_apple_standard_keybinding(&mut font_ctx, &mut layout_ctx, "deleteForward:")
+        else {
+            panic!("expected BeforeInput for deleteForward:");
+        };
+        assert_eq!(
+            input.apply_before_input_event(&mut font_ctx, &mut layout_ctx, &before_input),
+            Some(GeneratedTextInputEvent::Input)
+        );
+        assert_eq!(
+            input.apply_keydown_event(
+                &mut font_ctx,
+                &mut layout_ctx,
+                BlitzKeyEvent {
+                    key: Key::Named(NamedKey::Delete),
+                    code: Code::Delete,
+                    modifiers: Modifiers::empty(),
+                    location: Location::Standard,
+                    is_auto_repeating: false,
+                    is_composing: false,
+                    state: KeyState::Pressed,
+                    text: None,
+                },
+            ),
+            None
+        );
+        assert_eq!(input.editor.raw_text(), "hello wor");
+
+        // 3. Korean layout physical Cmd+A (`Key::Character("ㅁ")`, `Code::KeyA`, `Modifiers::META`) + Cmd+Backspace
+        assert_eq!(
+            input.apply_keydown_event(
+                &mut font_ctx,
+                &mut layout_ctx,
+                BlitzKeyEvent {
+                    key: Key::Character("ㅁ".into()),
+                    code: Code::KeyA,
+                    modifiers: Modifiers::META,
+                    location: Location::Standard,
+                    is_auto_repeating: false,
+                    is_composing: false,
+                    state: KeyState::Pressed,
+                    text: Some("ㅁ".into()),
+                },
+            ),
+            Some(GeneratedTextInputEvent::Select)
+        );
+        let Some(GeneratedTextInputEvent::BeforeInput(before_input)) = input.apply_keydown_event(
+            &mut font_ctx,
+            &mut layout_ctx,
+            BlitzKeyEvent {
+                key: Key::Named(NamedKey::Backspace),
+                code: Code::Backspace,
+                modifiers: Modifiers::META,
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state: KeyState::Pressed,
+                text: None,
+            },
+        ) else {
+            panic!("expected BeforeInput for Cmd+Backspace");
+        };
+        assert_eq!(
+            input.apply_before_input_event(&mut font_ctx, &mut layout_ctx, &before_input),
+            Some(GeneratedTextInputEvent::Input)
+        );
+        assert_eq!(input.editor.raw_text(), "");
     }
 }

@@ -6,7 +6,9 @@ use blitz_traits::events::{
 };
 use blitz_traits::node_id::NodeId;
 use dioxus_core::prelude::*;
-use keyboard_types::{Key, Modifiers, NamedKey};
+#[cfg(not(target_os = "macos"))]
+use keyboard_types::NamedKey;
+use keyboard_types::{Key, Modifiers};
 
 #[derive(Default)]
 struct SelectionChanges {
@@ -169,7 +171,13 @@ fn native_text_control_caret_selection_and_edit_events() {
         );
 
         let select_all = || keydown(Key::Character("a".into()), select_modifier);
+        #[cfg(target_os = "macos")]
+        let right = || UiEventData::AppleStandardKeybinding("moveRight:".into());
+        #[cfg(not(target_os = "macos"))]
         let right = || keydown(Key::Named(NamedKey::ArrowRight), Modifiers::empty());
+        #[cfg(target_os = "macos")]
+        let left = || UiEventData::AppleStandardKeybinding("moveLeftAndModifySelection:".into());
+        #[cfg(not(target_os = "macos"))]
         let left = || keydown(Key::Named(NamedKey::ArrowLeft), Modifiers::SHIFT);
         assert_eq!(changes.dispatch(&mut *doc, [select_all()]), [field]);
         assert!(changes.dispatch(&mut *doc, [select_all()]).is_empty());

@@ -80,6 +80,15 @@ fn keypress_fires_for_character_keys_only() {
     assert_eq!(value(&harness), "a");
 
     let events = harness.dispatch_recorded([key_down(Key::Named(NamedKey::ArrowLeft))]);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(events, ["keydown"]);
+        let events = harness.dispatch_recorded([UiEvent::untimed(
+            UiEventData::AppleStandardKeybinding("moveLeft:".into()),
+        )]);
+        assert_eq!(events, ["selectionchange"]);
+    }
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(events, ["keydown", "selectionchange"]);
 }
 
