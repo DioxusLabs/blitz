@@ -58,6 +58,10 @@ pub struct TaffyStyloStyle<T: Deref<Target = ComputedValues>> {
     /// `parent_size.width`, i.e. the containing block's block size.
     #[cfg(feature = "writing-mode")]
     pub percent_basis: Option<f32>,
+    /// A minimum height the quirks-mode rules give this box, in pixels, in the terms of the
+    /// box's own `box-sizing`. It replaces the style's own `min-height`, which is a floor as
+    /// well, so the larger of the two is what the rules ask for.
+    pub quirks_min_height: Option<f32>,
 }
 
 impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
@@ -86,6 +90,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
             align_axis_is_inline: false,
             #[cfg(feature = "writing-mode")]
             percent_basis: None,
+            quirks_min_height: None,
         }
     }
 
@@ -102,6 +107,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
             align_axis_is_inline: false,
             #[cfg(feature = "writing-mode")]
             percent_basis: None,
+            quirks_min_height: None,
         }
     }
 
@@ -259,10 +265,16 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
     #[inline]
     fn min_size(&self) -> taffy::Size<taffy::LengthPercentageAuto> {
         let position_styles = self.style.get_position();
-        self.size(taffy::Size {
+        let mut size = self.size(taffy::Size {
             width: convert::min_size(&position_styles.min_width),
             height: convert::min_size(&position_styles.min_height),
-        })
+        });
+        // The quirks-mode rules give the root and the body a minimum height that no
+        // declaration can say, so the layout sets it here (see blitz-dom's `layout::quirks`).
+        if let Some(min_height) = self.quirks_min_height {
+            size.height = taffy::LengthPercentageAuto::length(min_height);
+        }
+        size
     }
 
     #[inline]
@@ -448,6 +460,12 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
         {
             self.percent_basis = basis;
         }
+    }
+
+    /// Sets the minimum height the quirks-mode rules give this box, in pixels and in the terms
+    /// of the box's own `box-sizing`.
+    pub fn set_quirks_min_height(&mut self, min_height: f32) {
+        self.quirks_min_height = Some(min_height);
     }
 
     /// Item alignment in the layout writing mode's block axis. With the feature on, `self-start`/`self-end`
