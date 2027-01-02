@@ -2,6 +2,7 @@ use blitz_traits::node_id::NodeId;
 use selectors::context::QuirksMode;
 use std::sync::atomic::Ordering as Ao;
 use std::{
+    collections::VecDeque,
     io::Cursor,
     sync::{Arc, Mutex, atomic::AtomicUsize, mpsc::Sender},
 };
@@ -23,6 +24,7 @@ use blitz_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::ShellProvider;
 
 use parley::FontContext;
+use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride};
 use url::Url;
 
 use crate::text::FaceDescriptors;
@@ -307,10 +309,51 @@ impl NetHandler for ResourceHandler<NestedStylesheetHandler> {
 struct FontFaceHandler {
     format: FontFaceSourceFormatKeyword,
     overrides: FontFaceOverrides,
+    /// The sources to try, in order, if this one fails to load
+    fallback_sources: VecDeque<(Url, FontFaceSourceFormatKeyword)>,
+    net_provider: Arc<dyn NetProvider>,
+    abort_signal: Option<AbortSignal>,
 }
 impl NetHandler for ResourceHandler<FontFaceHandler> {
+    fn error(self: Box<Self>, url: String, error: String) {
+        self.respond_or_fall_back(url, Err(error));
+    }
+
     fn bytes(mut self: Box<Self>, resolved_url: String, bytes: Bytes) {
         let result = self.data.parse(bytes);
+        self.respond_or_fall_back(resolved_url, result)
+    }
+}
+impl ResourceHandler<FontFaceHandler> {
+    /// Fetch the next source of the `src` list if this one failed to load.
+    /// Respond if it loaded, or if there is no other source to try.
+    fn respond_or_fall_back(
+        mut self: Box<Self>,
+        resolved_url: String,
+        result: Result<Resource, String>,
+    ) {
+        // Cancelling a request also reports an error, which is not the source's fault
+        let aborted = self.data.abort_signal.as_ref().is_some_and(|s| s.aborted());
+
+        if let Err(_error) = &result
+            && !aborted
+            && let Some((url, format)) = self.data.fallback_sources.pop_front()
+        {
+            #[cfg(feature = "tracing")]
+            tracing::warn!(
+                url = resolved_url.as_str(),
+                error = _error.as_str(),
+                "@font-face source failed to load, trying the next one"
+            );
+
+            self.request_url = url.clone();
+            self.data.format = format;
+            let net_provider = self.data.net_provider.clone();
+            let request = stamped_request(url, self.data.abort_signal.as_ref());
+            net_provider.fetch(self.doc_id, request, self);
+            return;
+        }
+
         self.respond(resolved_url, result)
     }
 }
@@ -375,13 +418,33 @@ impl FontFaceHandler {
                 }
             }
             FontFaceSourceFormatKeyword::None => {
-                // Should this be an error?
-                return Ok(Resource::None);
+                return Err("Unrecognised font format".to_string());
             }
             _ => {}
         }
 
+        if !self.is_usable_font(&bytes) {
+            return Err(format!("Could not parse font ({} bytes)", bytes.len()));
+        }
+
         Ok(Resource::Font(bytes, std::mem::take(&mut self.overrides)))
+    }
+
+    /// Whether registering `bytes` with the document's font collection would
+    /// yield a font. Checked against an empty collection, as the document's
+    /// own can only be updated on the document thread.
+    fn is_usable_font(&self, bytes: &Bytes) -> bool {
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        });
+        let info_override = FontInfoOverride {
+            family_name: self.overrides.family_name.as_deref(),
+            ..Default::default()
+        };
+        !collection
+            .register_fonts(Blob::new(Arc::new(bytes.clone())), Some(info_override))
+            .is_empty()
     }
 }
 
@@ -439,7 +502,8 @@ pub(crate) fn fetch_font_face_rules<'a>(
             _ => None,
         })
         .for_each(|(source_list, overrides)| {
-            if let Some((url, format)) = preferred_font_source(source_list) {
+            let mut sources = supported_font_sources(source_list);
+            if let Some((url, format)) = sources.pop_front() {
                 network_provider.fetch(
                     doc_id,
                     stamped_request(url.clone(), abort_signal),
@@ -449,17 +513,25 @@ pub(crate) fn fetch_font_face_rules<'a>(
                         node_id,
                         url,
                         shell_provider.clone(),
-                        FontFaceHandler { format, overrides },
+                        FontFaceHandler {
+                            format,
+                            overrides,
+                            fallback_sources: sources,
+                            net_provider: network_provider.clone(),
+                            abort_signal: abort_signal.cloned(),
+                        },
                     ),
                 );
             }
         })
 }
 
-/// The first source in an `@font-face` `src` list that is in a format we
-/// support, with its resolved url and format.
-fn preferred_font_source(source_list: &SourceList) -> Option<(Url, FontFaceSourceFormatKeyword)> {
-    source_list.0.iter().find_map(|source| {
+/// The sources in an `@font-face` `src` list that are in a format we support,
+/// in order of preference, with their resolved urls and formats.
+fn supported_font_sources(
+    source_list: &SourceList,
+) -> VecDeque<(Url, FontFaceSourceFormatKeyword)> {
+    let supported_source = |source: &Source| {
         let url_source = match source {
             Source::Url(url_source) => url_source,
             // TODO: support local fonts in @font-face
@@ -499,7 +571,8 @@ fn preferred_font_source(source_list: &SourceList) -> Option<(Url, FontFaceSourc
         }
 
         Some((url.as_ref().clone(), format))
-    })
+    };
+    source_list.0.iter().filter_map(supported_source).collect()
 }
 
 /// Map a `format("...")` string hint to a format. Besides the keywords, this
@@ -657,7 +730,10 @@ mod tests {
                 CssRule::FontFace(font_face) => font_face.read_with(&guard).descriptors.src.clone(),
                 _ => None,
             })
-            .map(|src| preferred_font_source(&src).map(|(url, format)| (url.to_string(), format)))
+            .map(|src| {
+                let (url, format) = supported_font_sources(&src).pop_front()?;
+                Some((url.to_string(), format))
+            })
             .collect()
     }
 
