@@ -47,6 +47,7 @@ impl HtmlParserProvider for HtmlProvider {
 
 pub struct DocumentHtmlParser<'m, 'doc> {
     document_mutator: RefCell<&'m mut DocumentMutator<'doc>>,
+    document_id: NodeId,
 
     /// Errors that occurred during parsing.
     pub errors: RefCell<Vec<Cow<'static, str>>>,
@@ -66,8 +67,17 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
 
 impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
     pub fn new(mutr: &'m mut DocumentMutator<'doc>) -> DocumentHtmlParser<'m, 'doc> {
+        let document_id = mutr.doc.root_node().id;
+        Self::with_document(mutr, document_id)
+    }
+
+    fn with_document(
+        mutr: &'m mut DocumentMutator<'doc>,
+        document_id: NodeId,
+    ) -> DocumentHtmlParser<'m, 'doc> {
         DocumentHtmlParser {
             document_mutator: RefCell::new(mutr),
+            document_id,
             errors: RefCell::new(Vec::new()),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
             is_xml: false,
@@ -156,7 +166,8 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
         element_id: NodeId,
         html: &str,
     ) {
-        let sink = DocumentHtmlParser::new(mutr);
+        let fragment_doc_id = mutr.create_comment_node("");
+        let sink = DocumentHtmlParser::with_document(mutr, fragment_doc_id);
 
         let opts = ParseOpts {
             tokenizer: TokenizerOpts::default(),
@@ -173,13 +184,11 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             .read_from(&mut html.as_bytes())
             .unwrap();
 
-        // html5ever creates a new fragment root node under the document node and parses the nodes into that fragment root.
-        // So here we move the children of the fragment root to element_id and then drop the fragment root.
-        let document_id = mutr.doc.root_node().id;
-        let fragment_root_id = mutr.last_child_id(document_id).unwrap();
-        let child_ids = mutr.child_ids(fragment_root_id);
-        mutr.append_children(element_id, &child_ids);
-        mutr.remove_and_drop_node(fragment_root_id);
+        if let Some(fragment_root_id) = mutr.last_child_id(fragment_doc_id) {
+            let child_ids = mutr.child_ids(fragment_root_id);
+            mutr.append_children(element_id, &child_ids);
+        }
+        mutr.remove_and_drop_node(fragment_doc_id);
     }
 }
 
@@ -206,7 +215,7 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
     }
 
     fn get_document(&self) -> Self::Handle {
-        self.document_mutator.borrow().doc.root_node().id
+        self.document_id
     }
 
     fn elem_name<'a>(&'a self, target: &'a Self::Handle) -> Self::ElemName<'a> {
