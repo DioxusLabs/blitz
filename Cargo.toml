@@ -182,10 +182,11 @@ web-time = "1"
 console_error_panic_hook = "0.1"
 
 # JavaScript engine (Boa)
-# Temporary until upstream Boa supports ICU4X 2.4, which Parley 0.14 requires.
-boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
-boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
-boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
+# The Boa revision formal-web pins, plus ICU4X 2.4, which Parley 0.14 requires.
+# Also backports a fix for slow native calls from boa-dev/boa#5854.
+boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
 
 # Other dependencies
 bytes = "1.7.1"
