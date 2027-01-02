@@ -137,7 +137,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 android-activity = { version = "0.6", default-features = false, optional = true }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
-anyrender_vello_cpu = { workspace = true, features = ["pixels_window_renderer"]}
+anyrender_vello_cpu = { workspace = true, optional = true, features = ["pixels_window_renderer"] }
 
 [package.metadata.docs.rs]
 all-features = true
