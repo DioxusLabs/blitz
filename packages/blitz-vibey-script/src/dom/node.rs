@@ -12,6 +12,7 @@ use super::{
     define_accessor, define_method, dom_ctx, js_str, node_id_of_value, node_or_null, node_wrapper,
     this_node_id, to_rust_string,
 };
+use crate::runtime::node_dispatch_event;
 use crate::state::Listener;
 
 pub(crate) fn init_node_proto(proto: &JsObject, context: &mut Context) {
@@ -60,6 +61,7 @@ pub(crate) fn init_node_proto(proto: &JsObject, context: &mut Context) {
     define_method(proto, "contains", 1, contains, context);
     define_method(proto, "cloneNode", 1, clone_node, context);
     define_method(proto, "addEventListener", 2, add_event_listener, context);
+    define_method(proto, "dispatchEvent", 1, node_dispatch_event, context);
     define_method(
         proto,
         "removeEventListener",
@@ -600,6 +602,23 @@ fn clone_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 
 // === Event listeners ===
 
+/// The `capture` and `once` flags from the options of `addEventListener`, which are an
+/// object or just the `capture` flag
+pub(crate) fn listener_options(
+    options: Option<&JsValue>,
+    context: &mut Context,
+) -> JsResult<(bool, bool)> {
+    let Some(options) = options else {
+        return Ok((false, false));
+    };
+    let Some(object) = options.as_object() else {
+        return Ok((options.to_boolean(), false));
+    };
+    let capture = object.get(boa_engine::js_string!("capture"), context)?;
+    let once = object.get(boa_engine::js_string!("once"), context)?;
+    Ok((capture.to_boolean(), once.to_boolean()))
+}
+
 fn add_event_listener(
     this: &JsValue,
     args: &[JsValue],
@@ -615,22 +634,7 @@ fn add_event_listener(
         return Ok(JsValue::undefined());
     }
 
-    // Parse options (bool `capture` or `{ capture, once }`)
-    let mut capture = false;
-    let mut once = false;
-    match args.get(2) {
-        Some(options) if options.is_object() => {
-            let options = options.as_object().unwrap();
-            capture = options
-                .get(boa_engine::js_string!("capture"), context)?
-                .to_boolean();
-            once = options
-                .get(boa_engine::js_string!("once"), context)?
-                .to_boolean();
-        }
-        Some(options) => capture = options.to_boolean(),
-        None => {}
-    }
+    let (capture, once) = listener_options(args.get(2), context)?;
 
     let mut state = ctx.state.borrow_mut();
     let listeners = state
@@ -667,15 +671,7 @@ fn remove_event_listener(
         return Ok(JsValue::undefined());
     };
 
-    let capture = match args.get(2) {
-        Some(options) if options.is_object() => options
-            .as_object()
-            .unwrap()
-            .get(boa_engine::js_string!("capture"), context)?
-            .to_boolean(),
-        Some(options) => options.to_boolean(),
-        None => false,
-    };
+    let (capture, _) = listener_options(args.get(2), context)?;
 
     let mut state = ctx.state.borrow_mut();
     if let Some(listeners) = state

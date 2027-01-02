@@ -327,6 +327,7 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
         None,
         context,
     );
+    define_method(proto, "click", 0, crate::runtime::element_click, context);
     define_method(proto, "focus", 0, form_controls::focus, context);
     define_method(proto, "blur", 0, form_controls::blur, context);
     define_method(

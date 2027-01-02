@@ -1,5 +1,7 @@
 use crate::NodeTree;
-use crate::events::{DragMode, EventQueue, ImeComposition, WheelGesture, handle_dom_event};
+use crate::events::{
+    ClickOptions, DragMode, EventQueue, ImeComposition, WheelGesture, handle_dom_event,
+};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
 use crate::mutator::ViewportMut;
@@ -379,6 +381,9 @@ pub struct BaseDocument {
     /// [`EventDriver`](crate::EventDriver).
     pending_events: EventQueue,
     pending_selectionchange: Vec<NodeId>,
+    /// Whether the handlers of a click, key press or similar by the user are running, which
+    /// lets script open a file dialog or a window
+    pub(crate) has_user_activation: bool,
     /// Nodes being observed for layout size changes, refcounted per node.
     pub(crate) resize_observers: HashMap<NodeId, ResizeObserverEntry>,
     /// The trackpad scroll gesture under way, locked to its main axis
@@ -640,6 +645,7 @@ impl BaseDocument {
             active_scroll_nodes: Vec::new(),
             pending_events: EventQueue::default(),
             pending_selectionchange: Vec::new(),
+            has_user_activation: false,
             resize_observers: HashMap::new(),
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
@@ -1014,6 +1020,22 @@ impl BaseDocument {
                 return Some(event);
             }
         }
+    }
+
+    /// Run `action` and return the events that it queued instead of leaving them in the queue,
+    /// for script that expects them to be dispatched at once.
+    pub fn collect_events(&mut self, action: impl FnOnce(&mut Self)) -> Vec<DomEvent> {
+        let earlier_events = std::mem::take(&mut self.pending_events);
+        action(self);
+        let events = std::iter::from_fn(|| self.pop_pending_event()).collect();
+        self.pending_events = earlier_events;
+        events
+    }
+
+    /// Whether a click may open a file dialog or a window. One from script may do so once for
+    /// each input by the user.
+    pub(crate) fn take_user_activation(&mut self, click: ClickOptions) -> bool {
+        click.is_trusted || std::mem::take(&mut self.has_user_activation)
     }
 
     pub(crate) fn on_event_queue_drained(&mut self) {

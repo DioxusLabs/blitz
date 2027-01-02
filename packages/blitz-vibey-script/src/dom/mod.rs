@@ -84,12 +84,12 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
         return wrapper.clone();
     }
 
-    let (proto, is_body) = {
+    let proto = {
         let doc = ctx.doc.borrow();
         let state = ctx.state.borrow();
         let protos = state.protos();
         let node_data = doc.get_node(node_id).map(|node| &node.data);
-        let proto = match node_data {
+        match node_data {
             Some(NodeData::Document(_)) => protos.document.clone(),
             Some(NodeData::Element(_)) | Some(NodeData::AnonymousBlock(_)) => {
                 protos.element.clone()
@@ -98,15 +98,9 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
                 protos.character_data.clone()
             }
             None => protos.node.clone(),
-        };
-        let is_body = matches!(
-            node_data,
-            Some(NodeData::Element(element))
-                if element.name.local == blitz_dom::local_name!("body")
-                    || element.name.local == blitz_dom::local_name!("frameset")
-        );
-        (proto, is_body)
+        }
     };
+    let is_body = is_body_or_frameset(ctx, node_id);
 
     let wrapper = JsObject::from_proto_and_data(Some(proto), NodeRef { node_id });
     if is_body {
@@ -117,6 +111,20 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
         .node_wrappers
         .insert(node_id, wrapper.clone());
     wrapper
+}
+
+fn is_body_or_frameset(ctx: &DomCtx, node_id: NodeId) -> bool {
+    let doc = ctx.doc.borrow();
+    let element = doc.get_node(node_id).and_then(|node| node.element_data());
+    element.is_some_and(|element| {
+        element.name.local == blitz_dom::local_name!("body")
+            || element.name.local == blitz_dom::local_name!("frameset")
+    })
+}
+
+/// Whether the `on<event>` property of a node is that of the window
+pub(crate) fn reflects_window_handler(ctx: &DomCtx, node_id: NodeId, name: &str) -> bool {
+    WINDOW_REFLECTING_BODY_EVENTS.contains(&name) && is_body_or_frameset(ctx, node_id)
 }
 
 /// Event handler IDL attributes on `<body>` / `<frameset>` elements that are
