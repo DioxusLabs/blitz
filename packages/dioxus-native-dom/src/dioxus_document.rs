@@ -4,7 +4,7 @@ use crate::events::{
     BlitzKeyboardData, NativeAnimationData, NativeBeforeInputData, NativeClipboardData,
     NativeCompositionData, NativeConverter, NativeDragData, NativeFocusData, NativeFormData,
     NativeLoadData, NativePointerData, NativeResizeData, NativeScrollData, NativeSelectionData,
-    NativeTouchData, NativeTransitionData, NativeWheelData, NodeHandle,
+    NativeTouchData, NativeTransitionData, NativeVisibleData, NativeWheelData, NodeHandle,
 };
 use crate::mutation_writer::DioxusState;
 use crate::qual_name;
@@ -360,6 +360,7 @@ impl EventHandler for DioxusEventHandler<'_> {
             }
             DomEventData::Wheel(wevent) => Some(wrap_event_data(NativeWheelData(wevent.clone()))),
             DomEventData::Resize(revent) => Some(wrap_event_data(NativeResizeData(*revent))),
+            DomEventData::Visible(visible) => Some(wrap_event_data(NativeVisibleData(*visible))),
             DomEventData::SelectStart
             | DomEventData::WindowResize(_)
             | DomEventData::WindowFocus

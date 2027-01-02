@@ -137,6 +137,7 @@ impl BaseDocument {
         self.clamp_scroll_animation();
         self.queue_scrollend_events();
         self.check_resize_observers();
+        self.check_visibility_observers();
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 

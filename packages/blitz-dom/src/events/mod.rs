@@ -126,7 +126,8 @@ fn map_dom_event_to_ui_event(
         DomEventData::Resize(_)
         | DomEventData::WindowResize(_)
         | DomEventData::WindowFocus
-        | DomEventData::WindowBlur => None,
+        | DomEventData::WindowBlur
+        | DomEventData::Visible(_) => None,
         DomEventData::Focus(_) => None,
         DomEventData::Blur(_) => None,
         DomEventData::FocusIn(_) => None,
@@ -411,7 +412,8 @@ pub(crate) fn handle_dom_event(
         DomEventData::Resize(_)
         | DomEventData::WindowResize(_)
         | DomEventData::WindowFocus
-        | DomEventData::WindowBlur => {
+        | DomEventData::WindowBlur
+        | DomEventData::Visible(_) => {
             // Do nothing (no default action)
         }
         DomEventData::AnimationStart(_)
