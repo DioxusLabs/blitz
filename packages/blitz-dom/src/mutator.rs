@@ -1337,6 +1337,12 @@ impl<'doc> DocumentMutator<'doc> {
                 return;
             };
 
+            // Only surviving ancestors keep their state until the next hover refresh.
+            // A detached element can be reinserted without another pointer event.
+            element
+                .element_state
+                .remove(ElementState::HOVER | ElementState::ACTIVE);
+
             match &element.special_data {
                 SpecialElementData::SubDocument(_) => {
                     self.eager_op_queue
