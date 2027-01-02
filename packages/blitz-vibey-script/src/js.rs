@@ -208,9 +208,11 @@ impl JsValue {
             return Ok(s.clone());
         }
         let value = self.to_engine(context);
-        ExecutionContext::to_rust_string(context, value)
-            .map(JsString::from)
-            .map_err(JsError::from_engine)
+        let string =
+            ExecutionContext::to_js_string(context, value).map_err(JsError::from_engine)?;
+        // Not `to_rust_string`, which turns lone surrogates into escape sequences on Boa
+        let units = context.js_string_to_utf16(&string);
+        Ok(String::from_utf16_lossy(&units).into())
     }
 }
 
