@@ -57,6 +57,22 @@ impl EventHandler for &mut SubmitRecorder {
     }
 }
 
+struct DoubleClicks(usize);
+
+impl EventHandler for &mut DoubleClicks {
+    fn handle_event(
+        &mut self,
+        _chain: &[NodeId],
+        event: &mut DomEvent,
+        _doc: &mut dyn Document,
+        _event_state: &mut EventState,
+    ) {
+        if let DomEventData::DoubleClick(_) = &event.data {
+            self.0 += 1;
+        }
+    }
+}
+
 fn html_doc(html: &str, nav: Arc<RecordingNav>) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(
         html,
@@ -226,6 +242,95 @@ fn enter_in_text_input_dispatches_cancelable_submit_event() {
     }
     assert_eq!(recorder.seen, vec![(form_id, None, true, true)]);
     assert_eq!(nav.take(), vec!["https://example.com/search?q=blitz"]);
+}
+
+/// Presses Enter in the focused field and returns the submitters and the navigations.
+fn enter_in_field(form: &str) -> (Vec<Option<String>>, Vec<String>) {
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(form, nav.clone());
+    let mut recorder = SubmitRecorder {
+        prevent: false,
+        seen: Vec::new(),
+    };
+    EventDriver::new(&mut doc, &mut recorder).handle_ui_event(key_enter());
+    let submitters = recorder.seen.iter().map(|(_, submitter, ..)| {
+        let element = doc.get_node((*submitter)?)?.element_data()?;
+        element.id.as_ref().map(|id| id.to_string())
+    });
+    (submitters.collect(), nav.take())
+}
+
+#[test]
+fn enter_clicks_the_first_submit_button() {
+    // The button may stand outside of its form, and other buttons do not count.
+    let (submitters, navigations) = enter_in_field(
+        r#"<button id="first" form="f" name="pick" value="first">Go</button>
+        <form id="f" action="/login">
+            <input type="text" name="user" value="alice" autofocus>
+            <input type="password" name="key" value="secret">
+            <button type="button">Show</button>
+            <button id="second" name="pick" value="second">Other</button>
+        </form>"#,
+    );
+    assert_eq!(submitters, [Some("first".to_string())]);
+    assert_eq!(
+        navigations,
+        ["https://example.com/login?pick=first&user=alice&key=secret"]
+    );
+}
+
+#[test]
+fn enter_does_nothing_if_the_first_submit_button_is_disabled() {
+    let (submitters, navigations) = enter_in_field(
+        r#"<form action="/search">
+            <input type="text" name="q" value="blitz" autofocus>
+            <button disabled>Go</button>
+            <button>Other</button>
+        </form>"#,
+    );
+    assert!(submitters.is_empty());
+    assert!(navigations.is_empty());
+}
+
+#[test]
+fn enter_after_a_removed_submit_button_still_submits() {
+    let nav = Arc::new(RecordingNav::default());
+    let mut doc = html_doc(
+        r#"<form action="/search">
+            <input type="text" name="q" value="blitz" autofocus>
+            <button id="btn">Go</button>
+        </form>"#,
+        nav.clone(),
+    );
+    let button = doc.query_selector("#btn").unwrap().unwrap();
+    doc.mutate().remove_and_drop_node(button);
+    let mut recorder = SubmitRecorder {
+        prevent: false,
+        seen: Vec::new(),
+    };
+    EventDriver::new(&mut doc, &mut recorder).handle_ui_event(key_enter());
+    assert_eq!(nav.take(), ["https://example.com/search?q=blitz"]);
+}
+
+#[test]
+fn enter_after_a_double_click_does_not_double_click_the_button() {
+    let mut doc = html_doc(
+        r#"<form action="/search">
+            <input type="text" name="q" value="blitz"
+                style="position:fixed;left:0;top:0;width:80px;height:40px">
+            <button>Go</button>
+        </form>"#,
+        Arc::default(),
+    );
+    let mut double_clicks = DoubleClicks(0);
+    let mut driver = EventDriver::new(&mut doc, &mut double_clicks);
+    for _ in 0..2 {
+        let ev = mouse_pointer_event(20.0, 20.0);
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(ev.clone())));
+        driver.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(ev)));
+    }
+    driver.handle_ui_event(key_enter());
+    assert_eq!(double_clicks.0, 1);
 }
 
 #[test]
