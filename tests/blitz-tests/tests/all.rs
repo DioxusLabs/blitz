@@ -113,6 +113,7 @@ mod scrollbars;
 mod scrollend;
 mod select_event;
 mod selectionchange_event;
+mod srcset;
 mod stale_dirty_descendants;
 mod stale_grid_info;
 mod stale_interaction_state;
