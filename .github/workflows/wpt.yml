@@ -61,11 +61,18 @@ jobs:
           mkdir -p ./sites/gh-pages
           cp ./wpt/output/wptreport.json ./sites/gh-pages/wptreport.json
           cp ./wpt/output/wptreport.json.zst ./sites/gh-pages/wptreport.json.zst
-      - uses: cargo-bins/cargo-binstall@v1.27.0
       - name: Install wpt cli
-        run: cargo binstall --no-confirm --disable-strategies compile wpt@0.2.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=0.2.0
+          install_dir="$RUNNER_TEMP/wpt-cli"
+          mkdir -p "$install_dir"
+          archive="$install_dir/wpt.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --retry 3 --retry-all-errors --max-time 30 --output "$archive" \
+            "https://github.com/nicoburns/wpt-rs/releases/download/v${version}/wpt-aarch64-unknown-linux-gnu-v${version}.tar.gz"
+          printf '%s  %s\n' 'be2c0e0f791c232291c15f0d7cf4443313df2109bbbc1c8b26a4b87ed1ca2155' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$install_dir" wpt
+          echo "$install_dir" >> "$GITHUB_PATH"
       - name: Generate scores.json
         run: |
           wpt calc-scores --in ./sites/gh-pages/wptreport.json --out ./sites/gh-pages/wptscores.json
