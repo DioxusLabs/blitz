@@ -1,0 +1,210 @@
+# Builds, tests and publishes the Python bindings in bindings/python.
+# Based on `maturin generate-ci github --pytest`.
+#
+# The extension uses the stable ABI (abi3), so each job builds a single wheel that covers
+# every supported CPython version.
+name: Python
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "python-v*"
+  pull_request:
+    paths:
+      - "bindings/python/**"
+      - "packages/blitz-dom/**"
+      - "packages/blitz-html/**"
+      - "packages/blitz-paint/**"
+      - "packages/blitz-render/**"
+      - "packages/blitz-traits/**"
+      - ".github/workflows/python.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: bindings/python
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/python
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  linux:
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: ubuntu-22.04
+            target: x86_64
+            manylinux: auto
+          - runner: ubuntu-22.04-arm
+            target: aarch64
+            manylinux: auto
+          - runner: ubuntu-22.04
+            target: x86_64
+            manylinux: musllinux_1_2
+          - runner: ubuntu-22.04-arm
+            target: aarch64
+            manylinux: musllinux_1_2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist
+          working-directory: bindings/python
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: ${{ matrix.platform.manylinux }}
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: wheels-linux-${{ matrix.platform.manylinux }}-${{ matrix.platform.target }}
+          path: bindings/python/dist
+      - name: pytest
+        if: ${{ matrix.platform.manylinux == 'auto' }}
+        run: |
+          set -e
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install blitz-render --no-index --no-deps --find-links dist
+          pip install pytest pillow
+          pytest
+      - name: pytest (musl)
+        if: ${{ matrix.platform.manylinux != 'auto' }}
+        run: |
+          set -e
+          docker run --rm -v ${{ github.workspace }}:/io -w /io/bindings/python alpine:latest sh -c '
+            set -e
+            apk add python3
+            python3 -m venv .venv
+            . .venv/bin/activate
+            pip install blitz-render --no-index --no-deps --find-links dist
+            pip install pytest pillow
+            pytest
+          '
+
+  windows:
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: windows-latest
+            target: x64
+            python_arch: x64
+          - runner: windows-11-arm
+            target: aarch64
+            python_arch: arm64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          # The first version with native Windows ARM64 builds
+          python-version: "3.11"
+          architecture: ${{ matrix.platform.python_arch }}
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist
+          working-directory: bindings/python
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: wheels-windows-${{ matrix.platform.target }}
+          path: bindings/python/dist
+      - name: pytest
+        shell: bash
+        run: |
+          set -e
+          python -m venv .venv
+          source .venv/Scripts/activate
+          pip install blitz-render --no-index --no-deps --find-links dist
+          pip install pytest pillow
+          pytest
+
+  macos:
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: macos-15-intel
+            target: x86_64
+          - runner: macos-latest
+            target: aarch64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist
+          working-directory: bindings/python
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: wheels-macos-${{ matrix.platform.target }}
+          path: bindings/python/dist
+      - name: pytest
+        run: |
+          set -e
+          python -m venv .venv
+          source .venv/bin/activate
+          pip install blitz-render --no-index --no-deps --find-links dist
+          pip install pytest pillow
+          pytest
+
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: ${{ startsWith(github.ref, 'refs/tags/python-v') }}
+    needs: [lint, linux, windows, macos]
+    environment: pypi
+    permissions:
+      # Used for PyPI trusted publishing and to sign the artifact attestation
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: "dist/*"
+      - name: Publish to PyPI
+        uses: PyO3/maturin-action@v1
+        with:
+          command: upload
+          args: --non-interactive --skip-existing dist/*
