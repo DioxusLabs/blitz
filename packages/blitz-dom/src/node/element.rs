@@ -597,11 +597,18 @@ impl ElementData {
         self.name.expanded() == nsname!(html:"img")
     }
 
-    pub(crate) fn image_source_attr(&self) -> Option<&str> {
+    /// The URL of the image an `<img>` or SVG `<image>`/`<feImage>` loads.
+    /// `native_svg` is whether the document renders inline SVG natively.
+    pub(crate) fn image_source_attr(&self, native_svg: bool) -> Option<&str> {
         if self.name.ns == ns!(svg) {
-            // usvg resolves `data:` URLs and `#fragment` references itself
-            self.svg_href()
-                .filter(|href| !href.starts_with('#') && !is_data_url(href))
+            let href = self.svg_href()?;
+            if native_svg {
+                // A fragment-only `href` refers to an element of this document, not an image.
+                (!href.trim_start().starts_with('#')).then_some(href)
+            } else {
+                // usvg resolves `data:` URLs and `#fragment` references itself
+                (!href.starts_with('#') && !is_data_url(href)).then_some(href)
+            }
         } else {
             self.attr(local_name!("src"))
         }
