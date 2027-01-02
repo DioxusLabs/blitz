@@ -1,7 +1,7 @@
 #![warn(missing_docs)]
 
-//! CSS text processing for Parley: `text-transform`, white space collapsing, and a map between
-//! offsets in the source text nodes and offsets in the laid out text.
+//! CSS text processing for Parley: `text-transform`, `text-overflow`, white space collapsing,
+//! and a map between offsets in the source text nodes and offsets in the laid out text.
 //!
 //! [`InlineBuilder`] builds an inline formatting context from a tree of styled spans: push spans
 //! with [`InlineBuilder::push_span`], push each text node, inline box and line break into the
@@ -17,6 +17,11 @@
 //! text and selection it reports are those of the field's value, which it can mask as a password
 //! field does.
 //!
+//! For `text-overflow`, the [`text_overflow`] module finds the lines that overflow after layout
+//! and shapes the ellipsis or custom string. [`text_overflow::TextOverflowLayout::resolve`] then
+//! gives the cut and marker position for an overflowing line at paint time, accounting for the
+//! current horizontal scroll offset.
+//!
 //! Callers identify text nodes by `u64` ids from their own document tree. The
 //! text transforms and white space handling are CSS values, which callers convert from their
 //! own style system.
@@ -25,6 +30,7 @@ mod builder;
 mod collapse;
 mod editor;
 mod offset_map;
+pub mod text_overflow;
 mod text_transform;
 
 pub use builder::{InlineBuilder, InlineBuilderScratch};
