@@ -723,7 +723,21 @@ impl ElementData {
         }
     }
 
+    /// Whether this HTML element carries the global `inert` boolean attribute
+    /// (HTML Living Standard §6.3).
+    pub fn has_inert_attr(&self) -> bool {
+        matches!(self.name.ns, ns!(html) | ns!())
+            && self
+                .attrs
+                .iter()
+                .any(|a| a.name.ns == ns!() && &*a.name.local == "inert")
+    }
+
     pub fn flush_is_focussable(&mut self) {
+        if self.has_inert_attr() {
+            self.is_focussable = false;
+            return;
+        }
         let disabled: bool = self.attr_parsed(local_name!("disabled")).unwrap_or(false);
         let tabindex: Option<i32> = self.attr_parsed(local_name!("tabindex"));
         let contains_sub_document: bool = self.sub_doc_data().is_some();

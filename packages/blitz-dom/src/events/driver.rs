@@ -175,7 +175,11 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
         let target = doc
             .hit(event.client_x(), event.client_y())
             .and_then(|hit| doc.nearest_non_anonymous_ancestor(hit.node_id))
-            .or_else(|| doc.try_root_element().map(|el| el.id));
+            .or_else(|| {
+                doc.try_root_element()
+                    .filter(|el| !el.is_inert())
+                    .map(|el| el.id)
+            });
         doc.drag_target_node_id = target;
         drop(doc);
 
@@ -318,7 +322,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 drag_target = doc
                     .drag_target_node_id
                     .take()
-                    .filter(|id| doc.get_node(*id).is_some());
+                    .filter(|id| doc.get_node(*id).is_some_and(|node| !node.is_inert()));
                 drop(doc);
 
                 if drag_target.is_none() {
@@ -352,94 +356,113 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEventData::Drop(_) => drag_target,
             UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
         };
-        // Fall back to the root element. A document without a root element (e.g. an
-        // empty iframe sub-document) has no event target, so there is nothing to do.
-        let Some(target) = target.or_else(|| self.doc.inner().try_root_element().map(|el| el.id))
-        else {
-            return;
-        };
+        // Fall back to the root element unless it is inert. A document without a
+        // non-inert root element (e.g. an empty iframe sub-document or `<html inert>`)
+        // has no event target, but post-dispatch cleanup below still runs.
+        let target = target
+            .filter(|&id| !self.doc.inner().is_node_inert(id))
+            .or_else(|| {
+                self.doc
+                    .inner()
+                    .try_root_element()
+                    .filter(|el| !el.is_inert())
+                    .map(|el| el.id)
+            });
 
-        match event {
-            UiEventData::PointerMove(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerMove(data), timestamp)
-            }
-            UiEventData::PointerUp(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerUp(data), timestamp)
-            }
-            UiEventData::PointerDown(data) => {
-                self.handle_input_pointer_event(target, DomEventData::PointerDown(data), timestamp)
-            }
-            UiEventData::PointerCancel(data) => self.handle_input_pointer_event(
-                target,
-                DomEventData::PointerCancel(data),
-                timestamp,
-            ),
-            // Out/leave events were dispatched by `handle_pointer_leave`
-            UiEventData::PointerLeave(_) => {}
-            UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
-            UiEventData::Wheel(data) => {
-                self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
-            }
-            UiEventData::KeyUp(mut data) => {
-                data.is_composing |= self.doc.inner().is_composing_node(target);
-                self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
-            }
-            UiEventData::KeyDown(mut data) => {
-                let mut doc = self.doc.inner_mut();
-                doc.finish_pending_composition(target, timestamp);
-                data.is_composing |= doc.is_composing_node(target);
-                drop(doc);
-                self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
-            }
-            UiEventData::Ime(data) => {
-                self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
-            }
-            UiEventData::Paste(text) => {
-                let mut doc = self.doc.inner_mut();
-                // The text input being pasted into may be focused in a focused sub-document
-                if let Some(sub_doc) = doc.subdoc_mut(target) {
-                    sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
-                } else {
-                    let target = focussed_node_id
-                        .or_else(|| doc.find_body_node().map(|body| body.id))
-                        .unwrap_or(target);
+        if let Some(target) = target {
+            match event {
+                UiEventData::PointerMove(data) => self.handle_input_pointer_event(
+                    target,
+                    DomEventData::PointerMove(data),
+                    timestamp,
+                ),
+                UiEventData::PointerUp(data) => self.handle_input_pointer_event(
+                    target,
+                    DomEventData::PointerUp(data),
+                    timestamp,
+                ),
+                UiEventData::PointerDown(data) => self.handle_input_pointer_event(
+                    target,
+                    DomEventData::PointerDown(data),
+                    timestamp,
+                ),
+                UiEventData::PointerCancel(data) => self.handle_input_pointer_event(
+                    target,
+                    DomEventData::PointerCancel(data),
+                    timestamp,
+                ),
+                // Out/leave events were dispatched by `handle_pointer_leave`
+                UiEventData::PointerLeave(_) => {}
+                UiEventData::WindowFocus | UiEventData::WindowBlur => unreachable!(),
+                UiEventData::Wheel(data) => {
+                    self.dispatch_input_event(target, DomEventData::Wheel(data), timestamp)
+                }
+                UiEventData::KeyUp(mut data) => {
+                    data.is_composing |= self.doc.inner().is_composing_node(target);
+                    self.dispatch_input_event(target, DomEventData::KeyUp(data), timestamp)
+                }
+                UiEventData::KeyDown(mut data) => {
+                    let mut doc = self.doc.inner_mut();
+                    doc.finish_pending_composition(target, timestamp);
+                    data.is_composing |= doc.is_composing_node(target);
                     drop(doc);
-                    self.dispatch_input_event(
+                    self.dispatch_input_event(target, DomEventData::KeyDown(data), timestamp)
+                }
+                UiEventData::Ime(data) => {
+                    self.dispatch_input_event(target, DomEventData::Ime(data), timestamp)
+                }
+                UiEventData::Paste(text) => {
+                    let mut doc = self.doc.inner_mut();
+                    // The text input being pasted into may be focused in a focused sub-document
+                    if let Some(sub_doc) = doc.subdoc_mut(target) {
+                        sub_doc.handle_ui_event(UiEvent::new(UiEventData::Paste(text), timestamp));
+                    } else {
+                        let target = focussed_node_id
+                            .filter(|&id| !doc.is_node_inert(id))
+                            .or_else(|| {
+                                doc.find_body_node()
+                                    .filter(|body| !body.is_inert())
+                                    .map(|body| body.id)
+                            })
+                            .unwrap_or(target);
+                        drop(doc);
+                        self.dispatch_input_event(
+                            target,
+                            DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
+                            timestamp,
+                        );
+                    }
+                }
+                UiEventData::AppleStandardKeybinding(data) => {
+                    let mut dom_event = DomEvent::new(
                         target,
-                        DomEventData::Paste(BlitzClipboardEvent::for_paste(text)),
+                        DomEventData::AppleStandardKeybinding(data),
+                        EventDispatchSource::Input,
                         timestamp,
                     );
+                    self.run_default_action(&mut dom_event, false);
+                    self.flush_pending_events();
                 }
-            }
-            UiEventData::AppleStandardKeybinding(data) => {
-                let mut dom_event = DomEvent::new(
-                    target,
-                    DomEventData::AppleStandardKeybinding(data),
-                    EventDispatchSource::Input,
-                    timestamp,
-                );
-                self.run_default_action(&mut dom_event, false);
-                self.flush_pending_events();
-            }
-            UiEventData::DragOver(data) => {
-                self.dispatch_input_event(target, DomEventData::DragOver(data), timestamp)
-            }
-            // `dragleave` was dispatched by `handle_drag_leave`
-            UiEventData::DragLeave(_) => {}
-            UiEventData::Drop(data) => {
-                // The last `dragover` left the operation a drop would perform in
-                // `dropEffect`. A drop that nothing accepted is a drag that left.
-                let accepted = data.data_transfer().drop_effect() != BlitzDragOperation::None;
-                let data = if accepted {
-                    data.data_transfer_mut()
-                        .set_mode(BlitzDragDataStoreMode::ReadOnly);
-                    DomEventData::Drop(data)
-                } else {
-                    DomEventData::DragLeave(data)
-                };
-                self.dispatch_input_event(target, data, timestamp);
-            }
-        };
+                UiEventData::DragOver(data) => {
+                    self.dispatch_input_event(target, DomEventData::DragOver(data), timestamp)
+                }
+                // `dragleave` was dispatched by `handle_drag_leave`
+                UiEventData::DragLeave(_) => {}
+                UiEventData::Drop(data) => {
+                    // The last `dragover` left the operation a drop would perform in
+                    // `dropEffect`. A drop that nothing accepted is a drag that left.
+                    let accepted = data.data_transfer().drop_effect() != BlitzDragOperation::None;
+                    let data = if accepted {
+                        data.data_transfer_mut()
+                            .set_mode(BlitzDragDataStoreMode::ReadOnly);
+                        DomEventData::Drop(data)
+                    } else {
+                        DomEventData::DragLeave(data)
+                    };
+                    self.dispatch_input_event(target, data, timestamp);
+                }
+            };
+        }
 
         // The pointer goes back to hovering whatever is under it
         if let Some(event) = capture_end_event
