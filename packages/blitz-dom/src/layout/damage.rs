@@ -375,6 +375,15 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             return true;
         }
 
+        // Inline collection stores the baseline shift on spans and inline boxes.
+        // Relayout alone would reuse the previous shift.
+        if new_box.display.outside() == DisplayOutside::Inline
+            && !std::ptr::eq(old_box, new_box)
+            && old_box.get_baseline_shift() != new_box.get_baseline_shift()
+        {
+            return true;
+        }
+
         if old.get_font() != new.get_font() {
             return true;
         }

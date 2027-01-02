@@ -75,3 +75,19 @@ fn trailing_br_does_not_move_last_baseline() {
     assert_eq!(a_height, 20.0);
     assert_eq!(a_y, b_y);
 }
+
+#[test]
+fn changing_vertical_align_updates_an_existing_inline_box() {
+    let mut doc = layout_doc(&format!(
+        r#"{STYLE}<div><span style="height:40px"></span><span id="box" style="height:10px"></span></div>"#
+    ));
+    let id = doc.get_element_by_id("box").unwrap();
+    let (before, _) = rect(&doc, "#box");
+    doc.mutate().set_attribute(
+        id,
+        blitz_dom::qual_name!("style"),
+        "height:10px; vertical-align:10px",
+    );
+    doc.resolve_at_time_origin();
+    assert_eq!(rect(&doc, "#box").0, before - 10.0);
+}
