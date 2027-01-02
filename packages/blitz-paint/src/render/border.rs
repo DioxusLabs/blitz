@@ -652,4 +652,35 @@ impl ElementCx<'_, '_> {
         let frame = self.frame.outline_as_border(width, offset);
         self.draw_border_frame(scene, &frame, [BorderSide { style, color }; 4]);
     }
+
+    pub(crate) fn outline_bounds(&self) -> Option<Rect> {
+        let outline = self.style.get_outline();
+
+        let style = match outline.outline_style {
+            OutlineStyle::Auto => return None,
+            OutlineStyle::BorderStyle(style) => style,
+        };
+
+        if style.none_or_hidden() {
+            return None;
+        }
+
+        let width = outline.outline_width.0.to_f64_px() * self.scale;
+        let offset = outline.outline_offset.to_f64_px() * self.scale;
+        if width <= 0.0 || offset + width <= 0.0 {
+            return None;
+        }
+
+        let current_color = self.style.clone_color();
+        let color = outline
+            .outline_color
+            .resolve_to_absolute(&current_color)
+            .as_srgb_color();
+
+        if color.components[3] <= 0.0 {
+            return None;
+        }
+
+        Some(self.frame.outline_as_border(width, offset).border_box)
+    }
 }
