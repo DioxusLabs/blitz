@@ -169,7 +169,9 @@ pub(crate) fn handle_dom_event(
         match &event.data {
             // A scroll gesture has to see each of its events to know where it starts and ends.
             DomEventData::Wheel(data) => {
-                doc.wheel_gesture.track(data, event.timestamp);
+                if !data.mods.contains(keyboard_types::Modifiers::CONTROL) {
+                    doc.wheel_gesture.track(data, event.timestamp);
+                }
             }
             // The pointer has pressed or lifted whether or not the page wanted the default
             // action.

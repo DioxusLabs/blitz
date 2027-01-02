@@ -136,6 +136,9 @@ pub(crate) fn handle_wheel(
     event: BlitzWheelEvent,
     timestamp: Timestamp,
 ) {
+    if event.mods.contains(keyboard_types::Modifiers::CONTROL) {
+        return;
+    }
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
     let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event, timestamp) {
         WheelAxes::Both => (scroll_x, scroll_y),
