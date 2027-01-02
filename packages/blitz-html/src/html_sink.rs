@@ -5,6 +5,7 @@ use html5ever::tokenizer::TokenizerOpts;
 use html5ever::tree_builder::TreeBuilderOpts;
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::rc::Rc;
 
 use blitz_dom::node::Attribute;
 use blitz_dom::{DocumentMutator, HtmlParserProvider, NodeId};
@@ -54,6 +55,10 @@ pub struct DocumentHtmlParser<'m, 'doc> {
     /// The document's quirks mode.
     pub quirks_mode: Cell<QuirksMode>,
     pub is_xml: bool,
+
+    /// Where to store the root element when parsing a fragment. It isn't added to the
+    /// document, as its content would load there even if the fragment goes elsewhere.
+    fragment_root: Option<Rc<Cell<Option<NodeId>>>>,
 }
 
 impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
@@ -71,6 +76,7 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             errors: RefCell::new(Vec::new()),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
             is_xml: false,
+            fragment_root: None,
         }
     }
 
@@ -156,7 +162,9 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
         element_id: NodeId,
         html: &str,
     ) {
-        let sink = DocumentHtmlParser::new(mutr);
+        let fragment_root = Rc::new(Cell::new(None));
+        let mut sink = DocumentHtmlParser::new(mutr);
+        sink.fragment_root = Some(fragment_root.clone());
 
         let opts = ParseOpts {
             tokenizer: TokenizerOpts::default(),
@@ -173,10 +181,11 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             .read_from(&mut html.as_bytes())
             .unwrap();
 
-        // html5ever creates a new fragment root node under the document node and parses the nodes into that fragment root.
-        // So here we move the children of the fragment root to element_id and then drop the fragment root.
-        let document_id = mutr.doc.root_node().id;
-        let fragment_root_id = mutr.last_child_id(document_id).unwrap();
+        // html5ever parses the nodes into a new root element. So here we move the children of
+        // the fragment root to element_id and then drop the fragment root.
+        let Some(fragment_root_id) = fragment_root.get() else {
+            return;
+        };
         let child_ids = mutr.child_ids(fragment_root_id);
         mutr.append_children(element_id, &child_ids);
         mutr.remove_and_drop_node(fragment_root_id);
@@ -235,6 +244,21 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
     }
 
     fn append(&self, parent_id: &Self::Handle, child: NodeOrText<Self::Handle>) {
+        if let Some(fragment_root) = &self.fragment_root
+            && *parent_id == self.get_document()
+        {
+            match child {
+                NodeOrText::AppendNode(id) if fragment_root.get().is_none() => {
+                    fragment_root.set(Some(id));
+                }
+                // A comment after the end of the root element, which isn't part of the fragment
+                NodeOrText::AppendNode(id) => {
+                    self.mutr().remove_and_drop_node(id);
+                }
+                NodeOrText::AppendText(_) => {}
+            }
+            return;
+        }
         match child {
             NodeOrText::AppendNode(id) => self.mutr().append_children(*parent_id, &[id]),
             // If content to append is text, first attempt to append it to the last child of parent.

@@ -1,8 +1,9 @@
 //! Form-control values, text-input selection, and focus.
 
-use super::attributes::{attr_getter, attr_setter, clear_attr, read_attr, write_attr};
-use crate::dom::js_str;
+use super::attributes::{attr_getter, attr_name, attr_setter, clear_attr, read_attr, write_attr};
 use crate::dom::{dom_ctx, this_node_id};
+use crate::dom::{js_str, to_rust_string};
+use crate::state::DomCtx;
 use blitz_dom::NodeId;
 use boa_engine::{Context, JsResult, JsValue};
 
@@ -58,9 +59,9 @@ pub(super) fn set_autofocus(
     let node_id = this_node_id(this)?;
     let value = args.first().map(JsValue::to_boolean).unwrap_or(false);
     if value {
-        write_attr(&ctx, node_id, "autofocus", "true");
+        write_attr(&ctx, node_id, "autofocus", "true", context);
     } else {
-        clear_attr(&ctx, node_id, "autofocus");
+        clear_attr(&ctx, node_id, "autofocus", context);
     }
     Ok(JsValue::undefined())
 }
@@ -86,12 +87,23 @@ pub(super) fn get_value(this: &JsValue, _: &[JsValue], context: &mut Context) ->
     Ok(js_str(&value))
 }
 
+/// Blitz keeps the value and the checkedness of a control in its attributes. Script sets a
+/// property here and not an attribute, so a `MutationObserver` doesn't hear of it.
+fn write_property(ctx: &DomCtx, node_id: NodeId, name: &str, value: &str) {
+    let mut doc = ctx.doc.borrow_mut();
+    doc.mutate().set_attribute(node_id, attr_name(name), value);
+}
+
 pub(super) fn set_value(
     this: &JsValue,
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    attr_setter("value", this, args, context)
+    let ctx = dom_ctx(context)?;
+    let node_id = this_node_id(this)?;
+    let value = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+    write_property(&ctx, node_id, "value", &value);
+    Ok(JsValue::undefined())
 }
 
 pub(super) fn get_checked(
@@ -124,12 +136,8 @@ pub(super) fn set_checked(
     let node_id = this_node_id(this)?;
     let checked = args.first().map(JsValue::to_boolean).unwrap_or(false);
     // blitz-dom's checked handling parses the value as a boolean
-    write_attr(
-        &ctx,
-        node_id,
-        "checked",
-        if checked { "true" } else { "false" },
-    );
+    let value = if checked { "true" } else { "false" };
+    write_property(&ctx, node_id, "checked", value);
     Ok(JsValue::undefined())
 }
 
