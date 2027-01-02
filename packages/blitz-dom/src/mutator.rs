@@ -366,6 +366,11 @@ impl DocumentMutator<'_> {
             );
         }
 
+        if name.local == local_name!("contenteditable") {
+            self.contenteditable_changed(node_id);
+            return;
+        }
+
         // Focusability is cached on the element and comes from these
         // attributes, so it has to follow a change to one of them: a widget
         // that hands the focus around its own children - a menu, a grid -
@@ -374,8 +379,11 @@ impl DocumentMutator<'_> {
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
         {
-            element.flush_is_focussable();
+            node.flush_is_focussable();
         }
+        let Some(element) = node.element_data_mut() else {
+            return;
+        };
 
         if name.local == local_name!("href") {
             element.flush_link_state();
@@ -437,7 +445,7 @@ impl DocumentMutator<'_> {
 
         // If node if not in the document, then don't apply any special behaviours
         // and simply set the attribute value
-        if !node.flags.is_in_document() {
+        if !node_is_in_document {
             // Except checkedness, which is read back from the checkbox state once it exists
             if (tag, attr) == tag_and_attr!("input", "checked")
                 && element.checkbox_input_checked().is_some()
@@ -537,14 +545,22 @@ impl DocumentMutator<'_> {
             element.classes.clear();
         }
 
+        if name.local == local_name!("contenteditable") {
+            self.contenteditable_changed(node_id);
+            return;
+        }
+
         // As in `set_attribute`: taking one of these away can make the element
         // unfocusable again.
         if name.local == local_name!("tabindex")
             || name.local == local_name!("href")
             || name.local == local_name!("disabled")
         {
-            element.flush_is_focussable();
+            node.flush_is_focussable();
         }
+        let Some(element) = node.element_data_mut() else {
+            return;
+        };
 
         if name.local == local_name!("href") {
             element.flush_link_state();
@@ -737,6 +753,49 @@ impl DocumentMutator<'_> {
             }
         }
         self.maybe_record_node(node_id);
+    }
+
+    /// Update the editability and focusability of an element and its descendants, and the IME
+    /// if this affects the focussed node, for a change to its `contenteditable` attribute
+    /// or its parent.
+    fn contenteditable_changed(&mut self, node_id: NodeId) {
+        // Editability is computed on insertion for nodes that are not in the document yet
+        if !self.doc.nodes[node_id].flags.is_in_document() {
+            return;
+        }
+
+        let focus_node_id = self.doc.focus_node_id;
+        let focus_supports_ime =
+            |doc: &BaseDocument| focus_node_id.is_some_and(|id| doc.nodes[id].supports_ime());
+        let supported_ime = focus_supports_ime(self.doc);
+        self.cascade_contenteditable(node_id);
+        let supports_ime = focus_supports_ime(self.doc);
+
+        let Some(focus_node_id) = focus_node_id.filter(|_| supports_ime != supported_ime) else {
+            return;
+        };
+        if !supports_ime {
+            let now = self.doc.frame_time();
+            self.doc.cancel_ime_composition(focus_node_id, now);
+        }
+        let node = &self.doc.nodes[focus_node_id];
+        self.doc.shell_provider.set_ime_enabled(
+            supports_ime,
+            node.ime_purpose(),
+            node.ime_cursor_area(),
+        );
+    }
+
+    fn cascade_contenteditable(&mut self, node_id: NodeId) {
+        let node = &mut self.doc.nodes[node_id];
+        let changed = node.flush_is_contenteditable();
+        node.flush_is_focussable();
+        if changed {
+            let children = node.children.clone();
+            for child_id in children {
+                self.cascade_contenteditable(child_id);
+            }
+        }
     }
 
     /// Restyle an in-document element whose attribute is about to change. Only the element
@@ -991,6 +1050,8 @@ impl DocumentMutator<'_> {
                 self.process_added_subtree(child_id);
             } else if !new_parent_is_in_document && child_was_in_doc {
                 self.process_removed_subtree(child_id);
+            } else if new_parent_is_in_document {
+                self.contenteditable_changed(child_id);
             }
         }
 
@@ -1244,6 +1305,9 @@ impl<'doc> DocumentMutator<'doc> {
         self.doc.iter_subtree_mut(node_id, |node_id, doc| {
             let node = &mut doc.nodes[node_id];
             node.flags.set(NodeFlags::IS_IN_DOCUMENT, true);
+            // Parents are visited before their children, so the parent's flag is up to date
+            node.flush_is_contenteditable();
+            node.flush_is_focussable();
             node.insert_damage(ALL_DAMAGE);
 
             // If the node has an "id" attribute, store it in the ID map.

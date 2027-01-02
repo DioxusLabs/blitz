@@ -128,6 +128,8 @@ pub(crate) fn handle_before_input_event(
         .element_data_mut()
         .and_then(|el| el.text_input_data_mut())
     else {
+        // The editor of a `contenteditable` element inserts the text itself
+        doc.finish_ime_commit(target, event, timestamp);
         return;
     };
 
@@ -210,20 +212,18 @@ impl BaseDocument {
         event: GeneratedTextInputEvent,
         timestamp: Timestamp,
     ) {
-        let node = &mut self.nodes[node_id];
-        let element_data = node
-            .element_data_mut()
-            .expect("apply_generated_text_input_event called on a node that is not an element");
-        let input_data = element_data
-            .text_input_data_mut()
-            .expect("apply_generated_text_input_event called on a node that is not a text input");
-
         match event {
             GeneratedTextInputEvent::BeforeInput(before_input) => {
                 self.queue_ua_event(node_id, DomEventData::BeforeInput(before_input), timestamp);
             }
             GeneratedTextInputEvent::Input => {
-                let value = input_data.editor.raw_text().to_string();
+                let value = self.nodes[node_id]
+                    .element_data()
+                    .and_then(|element| element.text_input_data())
+                    .expect("Input event generated for a node that is not a text input")
+                    .editor
+                    .raw_text()
+                    .to_string();
                 self.queue_ua_event(
                     node_id,
                     DomEventData::Input(BlitzInputEvent { value }),

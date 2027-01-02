@@ -63,6 +63,9 @@ bitflags! {
         const IS_IN_DOCUMENT = 0b00000100;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
+        /// Whether the node is editable, from its own `contenteditable` attribute or inherited
+        /// from its parent. Only kept up to date for nodes that are in the document.
+        const IS_CONTENTEDITABLE = 0b00010000;
     }
 }
 
@@ -80,6 +83,11 @@ impl NodeFlags {
     #[inline(always)]
     pub fn is_in_document(&self) -> bool {
         self.contains(Self::IS_IN_DOCUMENT)
+    }
+
+    #[inline(always)]
+    pub fn is_contenteditable(&self) -> bool {
+        self.contains(Self::IS_CONTENTEDITABLE)
     }
 
     #[inline(always)]
@@ -815,6 +823,59 @@ impl Node {
             .is_some_and(|data| data.element_state.contains(ElementState::FOCUS_WITHIN))
     }
 
+    /// Whether this node is editable, either because of its own `contenteditable` attribute or
+    /// one inherited from an ancestor (the DOM's `isContentEditable`).
+    pub fn is_contenteditable(&self) -> bool {
+        self.flags.is_contenteditable()
+    }
+
+    /// Whether this node is the outermost element of a `contenteditable` region.
+    pub fn is_editable_root(&self) -> bool {
+        self.is_contenteditable() && !self.parent_is_contenteditable()
+    }
+
+    fn parent_is_contenteditable(&self) -> bool {
+        self.parent
+            .is_some_and(|parent| self.with(parent).flags.is_contenteditable())
+    }
+
+    /// Recompute whether this node is editable from its attribute and its parent.
+    /// Returns whether that changed.
+    pub(crate) fn flush_is_contenteditable(&mut self) -> bool {
+        let is_contenteditable = self
+            .element_data()
+            .and_then(|element| element.own_editability())
+            .unwrap_or_else(|| self.parent_is_contenteditable());
+        let changed = is_contenteditable != self.is_contenteditable();
+        self.flags
+            .set(NodeFlags::IS_CONTENTEDITABLE, is_contenteditable);
+        changed
+    }
+
+    pub(crate) fn flush_is_focussable(&mut self) {
+        let is_contenteditable = self.is_contenteditable();
+        let is_editable_root = self.is_editable_root();
+        if let Some(element) = self.element_data_mut() {
+            element.flush_is_focussable(is_contenteditable, is_editable_root);
+        }
+    }
+
+    /// Whether the IME should be enabled while this node is focussed
+    pub(crate) fn supports_ime(&self) -> bool {
+        let Some(element) = self.element_data() else {
+            return false;
+        };
+        let is_control = [
+            local_name!("input"),
+            local_name!("textarea"),
+            local_name!("select"),
+            local_name!("button"),
+            local_name!("iframe"),
+        ]
+        .contains(&element.name.local);
+        element.text_input_data().is_some() || (self.is_contenteditable() && !is_control)
+    }
+
     pub fn focus(&mut self, shell_provider: Arc<dyn ShellProvider>) {
         if let Some(data) = self.element_data_mut() {
             data.element_state
@@ -822,15 +883,16 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If focussing a text input, enable IME
+        // If focussing a text input or contenteditable element, enable IME
         if let Some(area) = self.ime_cursor_area() {
             shell_provider.set_ime_enabled(true, self.ime_purpose(), Some(area));
         }
     }
 
-    /// The kind of text this text input accepts, from its tag name and `type` attribute
+    /// The kind of text this text input or `contenteditable` element accepts, from its tag name
+    /// and `type` attribute
     pub(crate) fn ime_purpose(&self) -> ImePurpose {
-        if self.data.is_element_with_tag_name(&local_name!("textarea")) {
+        if !self.data.is_element_with_tag_name(&local_name!("input")) {
             return ImePurpose::MultilineText;
         }
         match self.attr(local_name!("type")) {
@@ -845,11 +907,15 @@ impl Node {
 
     /// The IME cursor area in CSS pixels relative to the viewport:
     /// the caret rectangle of the text input (so IME candidate windows appear next to the
-    /// caret), falling back to the input's content box if the caret geometry is unavailable.
-    /// Returns `None` if the node is not a text input or does not have a text editor yet
-    /// (e.g. it was focussed before the first layout).
+    /// caret), falling back to the node's content box if the caret geometry is unavailable
+    /// (as it always is for a `contenteditable` element).
+    /// Returns `None` if the node is neither `contenteditable` nor a text input with a text
+    /// editor (which it doesn't have if it was focussed before the first layout).
     pub fn ime_cursor_area(&self) -> Option<BoundingRect> {
-        let input_data = self.element_data()?.text_input_data()?;
+        if !self.supports_ime() {
+            return None;
+        }
+        let input_data = self.element_data()?.text_input_data();
         let layout = self.final_layout();
         let mut pos = self.absolute_position(0.0, 0.0);
         if !self.is_viewport_anchored() {
@@ -862,7 +928,9 @@ impl Node {
         let content_x = (pos.x + layout.border.left + layout.padding.left) as f64;
         let content_y = (pos.y + layout.border.top + layout.padding.top) as f64;
 
-        let Some(caret) = input_data.editor.cursor_geometry(1.5) else {
+        let Some((input_data, caret)) =
+            input_data.and_then(|input| Some((input, input.editor.cursor_geometry(1.5)?)))
+        else {
             return Some(BoundingRect {
                 x: content_x,
                 y: content_y,
@@ -895,12 +963,8 @@ impl Node {
         }
         self.mark_ancestors_dirty();
 
-        // If blurring a text input, disable IME
-        if self
-            .element_data()
-            .and_then(|elem| elem.text_input_data())
-            .is_some()
-        {
+        // If blurring a text input or contenteditable element, disable IME
+        if self.supports_ime() {
             shell_provider.set_ime_enabled(false, ImePurpose::default(), None);
         }
     }
