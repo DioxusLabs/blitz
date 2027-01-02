@@ -9,6 +9,7 @@ pub use copy_getters::CopyStyleGetters;
 mod wrapper;
 pub use wrapper::{StyleFlags, TaffyStyloStyle};
 
+pub mod anchor;
 pub mod convert;
 #[doc(inline)]
 pub use convert::to_taffy_style;

@@ -695,3 +695,58 @@ fn non_incremental_resolve_clears_all_damage() {
     doc.resolve_at_time_origin();
     assert_no_damage(&doc, "after mutation");
 }
+
+/// Generated boxes are absent from the DOM child list. When their owner
+/// returns to the tree, they must track the new geometry of the anchor.
+#[test]
+fn anchor_dependency_survives_pseudo_owner_reattachment() {
+    let html = r#"<!doctype html><style>
+        #source { position: absolute; left: 10px; width: 50px; anchor-name: --a }
+        #host::after { content: ""; position: absolute; left: anchor(--a right, 3px) }
+    </style><div id="source"></div><div id="host"></div>"#;
+
+    for incremental in [true, false] {
+        let mut doc = make_doc(html, incremental);
+        let host = id(&doc, "#host");
+        let parent = doc.get_node(host).unwrap().parent.unwrap();
+        let left = |doc: &HtmlDocument| {
+            let pseudo = doc.get_node(host).unwrap().after().unwrap();
+            doc.get_node(pseudo).unwrap().absolute_position(0., 0.).x
+        };
+        assert_eq!(left(&doc), 60.);
+        doc.mutate().remove_node(host);
+        set_style(&mut doc, "#source", "left: 45px");
+        doc.resolve_at_time_origin();
+        doc.mutate().append_children(parent, &[host]);
+        doc.resolve_at_time_origin();
+        assert_eq!(left(&doc), 95.);
+        assert_no_damage(&doc, "reattached pseudo owner");
+    }
+}
+
+#[test]
+fn anchor_order_tracks_reinserted_siblings() {
+    let html = r#"<!doctype html><style>
+        #source { position: absolute; left: 25px; width: 50px; anchor-name: --a }
+        #target { position: absolute; left: anchor(--a right, 3px); width: anchor-size(--a width, 7px) }
+    </style><div></div><div id="source"></div><div id="target"></div>"#;
+    for incremental in [true, false] {
+        let mut doc = make_doc(html, incremental);
+        let source = id(&doc, "#source");
+        let parent = doc.get_node(source).unwrap().parent.unwrap();
+        let target = id(&doc, "#target");
+        let geometry = |doc: &HtmlDocument| {
+            let node = doc.get_node(target).unwrap();
+            (
+                node.absolute_position(0., 0.).x,
+                node.final_layout().size.width,
+            )
+        };
+        assert_eq!(geometry(&doc), (75., 50.));
+        doc.mutate().remove_node(source);
+        doc.mutate().append_children(parent, &[source]);
+        doc.resolve_at_time_origin();
+        assert_eq!(geometry(&doc), (3., 7.));
+        assert_no_damage(&doc, "anchor moved after its dependent");
+    }
+}

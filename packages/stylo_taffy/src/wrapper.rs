@@ -44,6 +44,8 @@ pub struct TaffyStyloStyle<T: Deref<Target = ComputedValues>> {
     pub style: T,
     /// Extra node-derived flags that are not part of the stylo style
     pub flags: StyleFlags,
+    /// Resolved lengths for positioned boxes that use anchor functions.
+    pub anchor_values: Option<Box<crate::anchor::AnchorUsedValues>>,
     /// The writing mode of the algorithm laying this box out, whose inline/block axes the Taffy
     /// getters are expressed in (see [`crate::writing_mode`]). Defaults to the style's own.
     #[cfg(feature = "writing-mode")]
@@ -80,6 +82,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
         Self {
             style,
             flags,
+            anchor_values: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -96,6 +99,7 @@ impl<T: Deref<Target = ComputedValues>> TaffyStyloStyle<T> {
         Self {
             style,
             flags,
+            anchor_values: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -244,11 +248,17 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn inset(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
+        if let Some(values) = &self.anchor_values {
+            return self.rect(values.inset());
+        }
         self.rect(convert::inset_rect(&self.style))
     }
 
     #[inline]
     fn size(&self) -> taffy::Size<taffy::Dimension> {
+        if let Some(values) = &self.anchor_values {
+            return self.size(values.size());
+        }
         let position_styles = self.style.get_position();
         self.size(taffy::Size {
             width: convert::dimension(&position_styles.width),
@@ -258,6 +268,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn min_size(&self) -> taffy::Size<taffy::LengthPercentageAuto> {
+        if let Some(values) = &self.anchor_values {
+            return self.size(values.min_size());
+        }
         let position_styles = self.style.get_position();
         self.size(taffy::Size {
             width: convert::min_size(&position_styles.min_width),
@@ -267,6 +280,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn max_size(&self) -> taffy::Size<taffy::LengthPercentageAuto> {
+        if let Some(values) = &self.anchor_values {
+            return self.size(values.max_size());
+        }
         let position_styles = self.style.get_position();
         self.size(taffy::Size {
             width: convert::max_size(&position_styles.max_width),
@@ -282,6 +298,9 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T> 
 
     #[inline]
     fn margin(&self) -> taffy::Rect<taffy::LengthPercentageAuto> {
+        if let Some(values) = &self.anchor_values {
+            return self.rect(values.margin());
+        }
         let margin_styles = self.style.get_margin();
         self.rect(taffy::Rect {
             left: convert::margin(&margin_styles.margin_left),
