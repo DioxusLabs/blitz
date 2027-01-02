@@ -2436,6 +2436,7 @@ dependencies = [
  "keyboard-types",
  "manganis",
  "peniko",
+ "percent-encoding",
  "raw-window-handle",
  "slotmap",
  "tokio",
