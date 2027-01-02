@@ -438,10 +438,8 @@ impl DocumentMutator<'_> {
         // If node if not in the document, then don't apply any special behaviours
         // and simply set the attribute value
         if !node.flags.is_in_document() {
-            // Except checkedness, which is read back from the checkbox state once it exists
-            if (tag, attr) == tag_and_attr!("input", "checked")
-                && element.checkbox_input_checked().is_some()
-            {
+            // Except checkedness, which is read back from the checkbox state
+            if (tag, attr) == tag_and_attr!("input", "checked") && is_checkbox_or_radio(element) {
                 set_input_checked_state(element, value.to_string());
             }
             return;
@@ -1182,14 +1180,24 @@ impl<'doc> DocumentMutator<'doc> {
             self.doc.has_canvas = self.doc.compute_has_canvas();
         }
 
-        if let Some(id) = self.title_node {
+        // The nodes may have been removed or dropped since they were recorded
+        let is_in_document = |doc: &BaseDocument, id: NodeId| {
+            doc.get_node(id)
+                .is_some_and(|node| node.flags.is_in_document())
+        };
+
+        if let Some(id) = self.title_node
+            && is_in_document(self.doc, id)
+        {
             let title = self.doc.nodes[id].text_content();
             self.doc.shell_provider.set_window_title(title);
         }
 
         // Add/Update inline stylesheets (<style> elements)
         for id in self.style_nodes.drain() {
-            self.doc.process_style_element(id);
+            if is_in_document(self.doc, id) {
+                self.doc.process_style_element(id);
+            }
         }
 
         for id in self.form_nodes.drain() {
@@ -1371,11 +1379,13 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         };
 
-        let Some(tag_name) = self.doc.nodes[node_id]
-            .data
-            .downcast_element()
-            .map(|elem| &elem.name.local)
-        else {
+        // `process_added_subtree` records the others when they are added to the document
+        let node = &self.doc.nodes[node_id];
+        if !node.flags.is_in_document() {
+            return;
+        }
+
+        let Some(tag_name) = node.data.downcast_element().map(|elem| &elem.name.local) else {
             return;
         };
 
@@ -1637,12 +1647,23 @@ pub(crate) fn is_data_url(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
+fn is_checkbox_or_radio(element: &ElementData) -> bool {
+    matches!(
+        element.attr(local_name!("type")),
+        Some("checkbox" | "radio")
+    )
+}
+
 fn set_input_checked_state(element: &mut ElementData, value: String) {
     let Ok(checked) = value.parse() else {
         return;
     };
     match element.special_data {
         SpecialElementData::CheckboxInput(_) => element.set_checkbox_input_checked(checked),
+        SpecialElementData::None if is_checkbox_or_radio(element) => {
+            element.special_data = SpecialElementData::CheckboxInput(checked);
+            element.set_checkbox_input_checked(checked);
+        }
         // If we have just constructed the element, set the node attribute,
         // and NodeSpecificData will be created from that later
         // this simulates the checked attribute being set in html,
