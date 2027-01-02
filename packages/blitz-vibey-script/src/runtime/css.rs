@@ -1,7 +1,7 @@
 //! Native CSS namespace, transform parsing, and computed-style bindings.
 
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsNativeError, JsResult, JsValue, js_string};
+use crate::js::object::JsObject;
+use crate::js::{Context, JsNativeError, JsResult, JsValue, js_string};
 
 use crate::dom::{
     ComputedStyleRef, StyleTarget, dom_ctx, node_id_of_value, to_rust_string, wrap_style_object,
@@ -16,7 +16,7 @@ pub(super) fn css_property_names(
         .map(|id| id.name())
         .filter(|name| blitz_dom::css_property_is_supported(name))
         .map(|name| JsValue::from(js_string!(name)));
-    Ok(boa_engine::object::builtins::JsArray::from_iter(names, context).into())
+    Ok(crate::js::object::builtins::JsArray::from_iter(names, context).into())
 }
 
 pub(super) fn css_property_supported(
@@ -40,11 +40,11 @@ pub(super) fn parse_transform(
     let Some((elements, is_2d)) = blitz_dom::parse_transform_matrix(&value) else {
         return Ok(JsValue::null());
     };
-    let elements = boa_engine::object::builtins::JsArray::from_iter(
+    let elements = crate::js::object::builtins::JsArray::from_iter(
         elements.into_iter().map(JsValue::from),
         context,
     );
-    Ok(boa_engine::object::builtins::JsArray::from_iter(
+    Ok(crate::js::object::builtins::JsArray::from_iter(
         [elements.into(), JsValue::from(is_2d)],
         context,
     )
@@ -86,7 +86,7 @@ pub(super) fn css_register_property(
             .into());
     };
     let get = |key: &str, context: &mut Context| -> JsResult<Option<String>> {
-        let value = descriptor.get(js_string!(key), context)?;
+        let value = descriptor.get(crate::js::JsString::from(key), context)?;
         if value.is_undefined() {
             return Ok(None);
         }
@@ -103,7 +103,7 @@ pub(super) fn css_register_property(
             .with_message("CSS.registerProperty: 'inherits' is required")
             .into());
     }
-    let inherits = inherits.to_boolean();
+    let inherits = inherits.to_boolean(context);
     let syntax = get("syntax", context)?.unwrap_or_else(|| "*".to_string());
     let initial_value = get("initialValue", context)?;
 
@@ -139,8 +139,11 @@ pub(super) fn get_computed_style(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let Some(node_id) = args.first().and_then(node_id_of_value) else {
-        return Err(boa_engine::JsNativeError::typ()
+    let Some(node_id) = args
+        .first()
+        .and_then(|value| node_id_of_value(value, context))
+    else {
+        return Err(crate::js::JsNativeError::typ()
             .with_message("getComputedStyle: argument is not an Element")
             .into());
     };
@@ -164,6 +167,7 @@ pub(super) fn get_computed_style(
             owner: node_id,
             target,
         },
+        context,
     );
     Ok(wrap_style_object(obj, context))
 }

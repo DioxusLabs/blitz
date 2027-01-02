@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use blitz_traits::time::Timestamp;
-use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use web_time::Instant;
+#[cfg(feature = "boa")]
+use web_time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The clock used for JS timer deadlines and `Date`.
 ///
@@ -69,12 +71,14 @@ impl ScriptClock {
 
 /// Adapter exposing a [`ScriptClock`] as a Boa [`Clock`](boa_engine::context::Clock),
 /// so that `Date` observes virtual time consistently with timers.
+#[cfg(feature = "boa")]
 pub(crate) struct BoaClockAdapter {
     pub clock: ScriptClock,
     /// Wall-clock time (ms since the Unix epoch) at the clock's origin
     pub origin_system_millis: i64,
 }
 
+#[cfg(feature = "boa")]
 impl BoaClockAdapter {
     pub fn new(clock: ScriptClock) -> Self {
         let system_millis = SystemTime::now()
@@ -89,6 +93,7 @@ impl BoaClockAdapter {
     }
 }
 
+#[cfg(feature = "boa")]
 impl boa_engine::context::Clock for BoaClockAdapter {
     fn now(&self) -> boa_engine::context::time::JsInstant {
         let elapsed = self.clock.now().since_origin();

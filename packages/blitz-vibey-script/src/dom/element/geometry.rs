@@ -2,11 +2,11 @@
 
 use crate::dom::node_or_null;
 use crate::dom::{dom_ctx, this_node_id};
+use crate::js::js_string;
+use crate::js::object::{JsObject, ObjectInitializer};
+use crate::js::property::Attribute as PropAttribute;
+use crate::js::{Context, JsResult, JsValue};
 use blitz_dom::NodeId;
-use boa_engine::js_string;
-use boa_engine::object::{JsObject, ObjectInitializer};
-use boa_engine::property::Attribute as PropAttribute;
-use boa_engine::{Context, JsResult, JsValue};
 
 // === Geometry ===
 
@@ -19,7 +19,7 @@ fn layout_value(
     f: impl FnOnce(&blitz_dom::Node) -> f32,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let value = doc.get_node(node_id).map(f).unwrap_or(0.0);
@@ -36,7 +36,7 @@ fn offset_value(
     f: impl FnOnce(&blitz_dom::BoundingRect) -> f64,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let value = doc.offset_rect(node_id).map(|rect| f(&rect)).unwrap_or(0.0);
@@ -84,7 +84,7 @@ fn client_size(
     viewport_axis: impl FnOnce(&blitz_dom::Node, (f32, f32)) -> f32,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve_at_frame_time();
     let Some(node) = doc.get_node(node_id) else {
@@ -125,7 +125,7 @@ pub(super) fn offset_parent(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let parent_id = {
         let mut doc = ctx.doc.borrow_mut();
         doc.resolve_at_frame_time();
@@ -212,7 +212,7 @@ pub(super) fn get_bounding_client_rect(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     ctx.doc.borrow_mut().resolve_at_frame_time();
     let rect = ctx.doc.borrow().get_client_bounding_rect(node_id);
     let (x, y, width, height) = match rect {
@@ -228,7 +228,7 @@ pub(super) fn get_client_rects(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     ctx.doc.borrow_mut().resolve_at_frame_time();
 
     // One rect per box fragment: a single border-box rect for nodes with their
@@ -247,5 +247,5 @@ pub(super) fn get_client_rects(
         .into_iter()
         .map(|rect| make_rect_object(context, rect.x, rect.y, rect.width, rect.height).into())
         .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(rect_objects, context).into())
+    Ok(crate::js::object::builtins::JsArray::from_iter(rect_objects, context).into())
 }

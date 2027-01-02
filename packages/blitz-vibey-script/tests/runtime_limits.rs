@@ -1,3 +1,5 @@
+#![cfg(feature = "boa")]
+
 use blitz_dom::DocumentConfig;
 use blitz_vibey_script::ScriptDocument;
 
@@ -38,4 +40,18 @@ fn loops_below_the_limit_run_normally() {
     );
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), vec!["12497500".to_string()]);
+}
+
+#[test]
+#[ignore = "`js_engine` turns Boa's uncatchable errors into ordinary exceptions"]
+fn limit_reached_in_a_nested_callback_cannot_be_caught() {
+    let mut doc = doc_with_loop_limit(10_000);
+    doc.eval(
+        "var caught = false;
+         var name = { toString() { while (true) {} } };
+         try { document.createElement(name); } catch (e) { caught = true; }",
+    );
+    assert_eq!(doc.take_js_errors().len(), 1);
+    doc.eval("__blitz_send_message(String(caught))");
+    assert_eq!(doc.take_messages(), vec!["false".to_string()]);
 }

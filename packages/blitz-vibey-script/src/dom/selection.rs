@@ -1,23 +1,23 @@
 //! Selection API bindings and DOM-to-rendered text offset mapping.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
+use crate::js::{Context, JsNativeError, JsObject, JsResult, JsValue};
 use blitz_dom::node::NodeData;
 use blitz_dom::{BaseDocument, Node, NodeId};
-use boa_engine::{
-    Context, Finalize, JsData, JsNativeError, JsResult, JsValue, Trace, object::JsObject,
-};
 
 use super::{define_method, dom_ctx, dom_exception, js_str, node_id_of_value};
 
 type Point = (NodeId, usize);
 type Range = (NodeId, Option<usize>, usize, usize);
 
-#[derive(Trace, Finalize, JsData)]
-struct Selection {
-    #[unsafe_ignore_trace]
+#[derive(Clone, Default)]
+struct Selection(Rc<SelectionState>);
+
+#[derive(Default)]
+struct SelectionState {
     points: Cell<Option<[Point; 2]>>,
-    #[unsafe_ignore_trace]
     rendered_range: Cell<Option<[Range; 2]>>,
 }
 
@@ -30,13 +30,7 @@ pub(crate) fn get_selection(
     if let Some(selection) = &ctx.state.borrow().selection {
         return Ok(selection.clone().into());
     }
-    let selection = JsObject::from_proto_and_data(
-        Some(context.intrinsics().constructors().object().prototype()),
-        Selection {
-            points: Cell::new(None),
-            rendered_range: Cell::new(None),
-        },
-    );
+    let selection = JsObject::from_proto_and_data(None, Selection::default(), context);
     define_method(
         &selection,
         "setBaseAndExtent",
@@ -51,9 +45,9 @@ pub(crate) fn get_selection(
     Ok(selection.into())
 }
 
-fn selection_object(this: &JsValue) -> JsResult<JsObject> {
+fn selection_state(this: &JsValue, context: &Context) -> JsResult<Rc<SelectionState>> {
     this.as_object()
-        .filter(|object| object.is::<Selection>())
+        .and_then(|object| object.with_data(context, |data: &Selection| data.0.clone()))
         .ok_or_else(|| {
             JsNativeError::typ()
                 .with_message("`this` is not a Selection")
@@ -66,15 +60,15 @@ fn set_base_and_extent(
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    let selection = selection_object(this)?;
+    let data = selection_state(this, context)?;
     if args.len() < 4 {
         return Err(JsNativeError::typ()
             .with_message("setBaseAndExtent requires four arguments")
             .into());
     }
-    let anchor = node_id_of_value(&args[0])
+    let anchor = node_id_of_value(&args[0], context)
         .ok_or_else(|| JsNativeError::typ().with_message("anchorNode is not a Node"))?;
-    let focus = node_id_of_value(&args[2])
+    let focus = node_id_of_value(&args[2], context)
         .ok_or_else(|| JsNativeError::typ().with_message("focusNode is not a Node"))?;
     let points = [
         (anchor, args[1].to_u32(context)? as usize),
@@ -107,15 +101,13 @@ fn set_base_and_extent(
     }
     doc.resolve_at_frame_time();
     apply_points(&mut doc, points);
-    let data = selection.downcast_ref::<Selection>().unwrap();
     data.points.set(Some(points));
     data.rendered_range.set(range_endpoints(&doc));
     Ok(JsValue::undefined())
 }
 
 fn remove_all_ranges(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let object = selection_object(this)?;
-    let data = object.downcast_ref::<Selection>().unwrap();
+    let data = selection_state(this, context)?;
     data.points.set(None);
     data.rendered_range.set(None);
     dom_ctx(context)?.doc.borrow_mut().clear_text_selection();
@@ -123,8 +115,7 @@ fn remove_all_ranges(this: &JsValue, _: &[JsValue], context: &mut Context) -> Js
 }
 
 fn to_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let object = selection_object(this)?;
-    let data = object.downcast_ref::<Selection>().unwrap();
+    let data = selection_state(this, context)?;
     let ctx = dom_ctx(context)?;
     let mut doc = ctx.doc.borrow_mut();
     // A pointer selection replaces a selection previously made by script.

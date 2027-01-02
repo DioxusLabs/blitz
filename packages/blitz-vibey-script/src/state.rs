@@ -5,9 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::js::object::JsObject;
 use blitz_dom::{BaseDocument, NodeId};
-use boa_engine::object::JsObject;
-use boa_engine::{Finalize, JsData, Trace};
 use url::Url;
 
 use crate::clock::ScriptClock;
@@ -128,13 +127,11 @@ impl RuntimeState {
 }
 
 /// Cloneable handle to the document and the runtime state. This is stored as
-/// host-defined data on the Boa [`Context`](boa_engine::Context) so that native
+/// host-defined data on the [`Context`](crate::js::Context) so that native
 /// functions can access the DOM.
-#[derive(Clone, Trace, Finalize, JsData)]
+#[derive(Clone)]
 pub(crate) struct DomCtx {
-    #[unsafe_ignore_trace]
     pub doc: Rc<RefCell<BaseDocument>>,
-    #[unsafe_ignore_trace]
     pub state: Rc<RefCell<RuntimeState>>,
 }
 

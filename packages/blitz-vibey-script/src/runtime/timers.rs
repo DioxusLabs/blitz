@@ -1,8 +1,8 @@
 //! Timer bindings and delivery of due callbacks.
 
+use crate::js::object::JsObject;
+use crate::js::{Context, JsResult, JsValue};
 use blitz_traits::time::Timestamp;
-use boa_engine::object::JsObject;
-use boa_engine::{Context, JsResult, JsValue};
 use web_time::Duration;
 
 use super::{ScriptRuntime, events::report_js_error};

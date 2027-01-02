@@ -2,7 +2,7 @@
 //!
 //! This crate implements a [`ScriptDocument`]: a wrapper around a [`BaseDocument`](blitz_dom::BaseDocument)
 //! which can execute the JavaScript contained in (or referenced by) the document's `<script>` tags
-//! using the [Boa](https://boajs.dev) JavaScript engine, and which exposes JavaScript DOM APIs
+//! using the [Boa](https://boajs.dev) JavaScript engine (or, experimentally, QuickJS), and which exposes JavaScript DOM APIs
 //! (`document`, elements, events, timers, etc) backed by `blitz-dom` to the scripts it runs.
 //!
 //! It is capable of running real-world JavaScript frameworks such as [Preact](https://preactjs.com/).
@@ -35,6 +35,7 @@ mod dom;
 mod event_handler;
 mod fetch;
 mod inner_text;
+mod js;
 mod runtime;
 mod state;
 mod timers;

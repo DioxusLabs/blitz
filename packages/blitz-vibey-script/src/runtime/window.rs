@@ -1,9 +1,10 @@
 //! Window location, named elements, viewport, scrolling, and embedder messages.
 
+use crate::js::ContextExt as _;
+use crate::js::object::ObjectInitializer;
+use crate::js::property::Attribute;
+use crate::js::{Context, JsResult, JsString, JsValue, js_string};
 use blitz_dom::NodeId;
-use boa_engine::object::ObjectInitializer;
-use boa_engine::property::Attribute;
-use boa_engine::{Context, JsResult, JsString, JsValue, js_string};
 use url::Url;
 
 use super::ScriptRuntime;
@@ -15,7 +16,7 @@ impl ScriptRuntime {
     /// globals. Should be called before evaluating scripts so that newly
     /// parsed/created ids are visible.
     pub fn sync_named_element_globals(&mut self) {
-        use boa_engine::property::{PropertyDescriptor, PropertyKey};
+        use crate::js::property::{PropertyDescriptor, PropertyKey};
 
         let ids: Vec<(String, NodeId)> = {
             let doc = self.ctx.doc.borrow();

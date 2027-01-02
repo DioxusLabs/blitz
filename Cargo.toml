@@ -46,7 +46,7 @@ blitz-dom = { version = "=0.3.0-beta.8", path = "./packages/blitz-dom", default-
 blitz-html = { version = "=0.3.0-beta.8", path = "./packages/blitz-html", default-features = false }
 blitz-net = { version = "=0.3.0-beta.8", path = "./packages/blitz-net", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.8", path = "./packages/blitz-paint", default-features = false }
-blitz-vibey-script = { version = "=0.3.0-beta.8", path = "./packages/blitz-vibey-script", default-features = false }
+blitz-vibey-script = { version = "=0.3.0-beta.8", path = "./packages/blitz-vibey-script", default-features = false, features = ["boa"] }
 blitz-shell = { version = "=0.3.0-beta.8", path = "./packages/blitz-shell", default-features = false }
 blitz-vibey-cdp-server = { version = "=0.3.0-beta.8", path = "./packages/blitz-vibey-cdp-server", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.8", path = "./packages/blitz-traits", default-features = false }
@@ -187,6 +187,8 @@ console_error_panic_hook = "0.1"
 boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
 boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
 boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+# Engine abstraction from formal-web, plus our QuickJS backend
+js_engine = { git = "https://github.com/DioxusLabs/formal-web", rev = "396192a055e28e9d7172ab743fec0ca17f1d85f5", default-features = false }
 
 # Other dependencies
 bytes = "1.7.1"
@@ -342,3 +344,8 @@ wgpu_context = { workspace = true }
 # [patch."https://github.com/linebender/parley"]
 # parley = { path = "../parley/parley" }
 # fontique = { path = "../parley/fontique" }
+
+# `js_engine` has to use the same Boa as `blitz-vibey-script`
+[patch."https://github.com/boa-dev/boa"]
+boa_engine = { git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }
+boa_gc = { git = "https://github.com/DioxusLabs/boa", rev = "10cbde7813f7480bef56e760763e82264f280728" }

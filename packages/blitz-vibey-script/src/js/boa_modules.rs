@@ -6,11 +6,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use boa_engine::builtins::promise::PromiseState;
-use boa_engine::module::{Module, ModuleLoader, ModuleRequest, Referrer};
+use boa_engine::module::{Module, ModuleRequest, Referrer};
 use boa_engine::{Context, JsError, JsNativeError, JsResult, Source};
 use url::Url;
 
-use super::{ScriptRuntime, events::report_js_error};
 use crate::fetch::{FetchError, ScriptFetcher, document_may_load};
 
 /// A [`ModuleLoader`] which fetches ES module imports synchronously via the
@@ -55,7 +54,7 @@ impl BlitzModuleLoader {
     }
 }
 
-impl ModuleLoader for BlitzModuleLoader {
+impl boa_engine::module::ModuleLoader for BlitzModuleLoader {
     async fn load_imported_module(
         self: Rc<Self>,
         referrer: Referrer,
@@ -91,42 +90,40 @@ impl ModuleLoader for BlitzModuleLoader {
     }
 }
 
-impl ScriptRuntime {
-    /// Evaluate an ES module script: parse it, load its imports (via the module
-    /// loader), then link and evaluate it. Uncaught errors are logged (but not
-    /// propagated), matching [`eval`](Self::eval).
-    pub fn eval_module(&mut self, code: &str, url: Option<&Url>) {
-        let description = url
-            .map(Url::as_str)
-            .unwrap_or("<inline module>")
-            .to_string();
+/// The document's module loader
+pub(crate) struct ModuleLoader(pub(super) Rc<BlitzModuleLoader>);
+
+impl ModuleLoader {
+    pub(super) fn new(fetcher: Rc<RefCell<Box<dyn ScriptFetcher>>>, base_url: Option<Url>) -> Self {
+        Self(Rc::new(BlitzModuleLoader::new(fetcher, base_url)))
+    }
+
+    /// Parse a module script, load its imports, then link and evaluate it, running
+    /// microtasks so that it can settle.
+    pub(crate) fn evaluate(
+        &self,
+        code: &str,
+        url: Option<&Url>,
+        context: &mut super::Context,
+    ) -> crate::js::JsResult<()> {
         let path = url.map(|url| Path::new(url.as_str()));
         let source = Source::from_reader(code.as_bytes(), path);
-
-        let module = match Module::parse(source, None, &mut self.context) {
-            Ok(module) => module,
-            Err(error) => {
-                report_js_error(&self.ctx, &mut self.context, &description, &error);
-                return;
-            }
-        };
+        let boa = context.context();
+        let module =
+            Module::parse(source, None, boa).map_err(|error| super::convert_error(error, boa))?;
         // Register the module so that imports resolving to this URL (including
         // circular ones) reuse it rather than re-fetching
         if let Some(url) = url
-            && self.module_loader.get(url).is_none()
+            && self.0.get(url).is_none()
         {
-            self.module_loader.insert(url.clone(), module.clone());
+            self.0.insert(url.clone(), module.clone());
         }
 
-        let promise = module.load_link_evaluate(&mut self.context);
-        self.run_jobs(&description);
-        if let PromiseState::Rejected(reason) = promise.state() {
-            report_js_error(
-                &self.ctx,
-                &mut self.context,
-                &description,
-                &JsError::from_opaque(reason),
-            );
+        let promise = module.load_link_evaluate(boa);
+        crate::js::ContextExt::run_microtasks(context)?;
+        match promise.state() {
+            PromiseState::Rejected(reason) => Err(crate::js::JsError::from_engine(reason)),
+            _ => Ok(()),
         }
     }
 }

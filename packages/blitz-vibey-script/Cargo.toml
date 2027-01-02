@@ -1,6 +1,6 @@
 [package]
 name = "blitz-vibey-script"
-description = "JavaScript execution for Blitz using the Boa engine"
+description = "JavaScript execution for Blitz with a choice of engine"
 documentation = "https://docs.rs/blitz-vibey-script"
 version.workspace = true
 license.workspace = true
@@ -11,7 +11,10 @@ rust-version.workspace = true
 publish = false
 
 [features]
-default = []
+# Exactly one engine must be enabled
+default = ["boa"]
+boa = ["dep:boa_engine", "dep:boa_runtime", "dep:boa_gc", "js_engine/boa"]
+quickjs = ["js_engine/quickjs"]
 tracing = ["dep:tracing", "blitz-dom/tracing"]
 
 [dependencies]
@@ -24,9 +27,10 @@ blitz-traits = { workspace = true }
 # `annex-b` enables the Annex B (web-compatibility) ECMAScript features
 # (String.prototype.substr, escape/unescape, HTML comments in scripts, ...)
 # which all browsers implement and web content relies on
-boa_engine = { workspace = true, features = ["annex-b"] }
-boa_runtime = { workspace = true }
-boa_gc = { workspace = true }
+boa_engine = { workspace = true, features = ["annex-b"], optional = true }
+boa_runtime = { workspace = true, optional = true }
+boa_gc = { workspace = true, optional = true }
+js_engine = { workspace = true }
 
 # Servo dependencies
 markup5ever = { workspace = true }

@@ -1,6 +1,6 @@
 //! The native resource bridge used by the JavaScript fetch implementation.
 
-use boa_engine::{Context, JsNativeError, JsResult, JsString, JsValue};
+use crate::js::{Context, JsNativeError, JsResult, JsString, JsValue};
 use url::Url;
 
 use crate::dom::dom_ctx;
@@ -16,7 +16,7 @@ pub(super) fn fetch_sync(
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    use boa_engine::object::builtins::JsArray;
+    use crate::js::object::builtins::JsArray;
 
     let ctx = dom_ctx(context)?;
     let input = args

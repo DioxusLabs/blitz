@@ -2,14 +2,15 @@
 
 use std::cell::Cell;
 
+use crate::js::ContextExt as _;
+use crate::js::object::JsObject;
+use crate::js::object::builtins::JsArray;
+use crate::js::value::JsValue;
+use crate::js::{Context, JsNativeError, JsResult};
 use blitz_traits::events::{
     BlitzDataTransferArc, BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, DomEvent, DomEventData,
 };
 use blitz_traits::time::Timestamp;
-use boa_engine::object::JsObject;
-use boa_engine::object::builtins::JsArray;
-use boa_engine::value::JsValue;
-use boa_engine::{Context, Finalize, JsData, JsNativeError, JsResult, Trace};
 use keyboard_types::Modifiers;
 
 use super::{define_accessor, define_method, define_value, js_str, to_rust_string};
@@ -17,15 +18,10 @@ use crate::state::DomCtx;
 
 /// Native data attached to JS `Event` objects. Tracks the flags set by
 /// `preventDefault` / `stopPropagation` so they can be read back after dispatch.
-#[derive(Trace, Finalize, JsData)]
 pub(crate) struct EventRef {
-    #[unsafe_ignore_trace]
     cancelable: bool,
-    #[unsafe_ignore_trace]
     pub prevented: Cell<bool>,
-    #[unsafe_ignore_trace]
     pub stopped: Cell<bool>,
-    #[unsafe_ignore_trace]
     pub stopped_immediate: Cell<bool>,
 }
 
@@ -68,19 +64,18 @@ fn get_modifier_state(
     };
     let state = this
         .as_object()
-        .and_then(|obj| obj.get(boa_engine::JsString::from(prop), context).ok())
-        .map(|value| value.to_boolean())
+        .and_then(|obj| obj.get(crate::js::JsString::from(prop), context).ok())
+        .map(|value| value.to_boolean(context))
         .unwrap_or(false);
     Ok(JsValue::from(state))
 }
 
-fn event_ref<T>(this: &JsValue, f: impl FnOnce(&EventRef) -> T) -> Option<T> {
-    this.as_object()
-        .and_then(|obj| obj.downcast_ref::<EventRef>().map(|event| f(&event)))
+fn event_ref<T>(this: &JsValue, context: &Context, f: impl FnOnce(&EventRef) -> T) -> Option<T> {
+    this.as_object().and_then(|obj| obj.with_data(context, f))
 }
 
-fn prevent_default(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    event_ref(this, |event| {
+fn prevent_default(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    event_ref(this, context, |event| {
         if event.cancelable {
             event.prevented.set(true);
         }
@@ -88,22 +83,26 @@ fn prevent_default(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<J
     Ok(JsValue::undefined())
 }
 
-fn stop_propagation(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    event_ref(this, |event| event.stopped.set(true));
+fn stop_propagation(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    event_ref(this, context, |event| event.stopped.set(true));
     Ok(JsValue::undefined())
 }
 
-fn stop_immediate_propagation(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    event_ref(this, |event| {
+fn stop_immediate_propagation(
+    this: &JsValue,
+    _: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    event_ref(this, context, |event| {
         event.stopped.set(true);
         event.stopped_immediate.set(true);
     });
     Ok(JsValue::undefined())
 }
 
-fn default_prevented(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+fn default_prevented(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::from(
-        event_ref(this, |event| event.prevented.get()).unwrap_or(false),
+        event_ref(this, context, |event| event.prevented.get()).unwrap_or(false),
     ))
 }
 
@@ -140,6 +139,7 @@ pub(crate) fn create_event_at(
             stopped: Cell::default(),
             stopped_immediate: Cell::default(),
         },
+        context,
     );
     define_value(&event, "type", js_str(event_type), context);
     define_value(&event, "target", target.clone(), context);
@@ -166,32 +166,30 @@ fn set_event_interface(ctx: &DomCtx, event: &JsObject, name: &str, context: &mut
     let Some(proto) = interface_prototype(name, context) else {
         return;
     };
-    proto.set_prototype(Some(ctx.state.borrow().protos().event.clone()));
-    event.set_prototype(Some(proto));
+    proto.set_prototype(Some(ctx.state.borrow().protos().event.clone()), context);
+    event.set_prototype(Some(proto), context);
 }
 
 fn interface_prototype(name: &str, context: &mut Context) -> Option<JsObject> {
     let interface = context
         .global_object()
-        .get(boa_engine::JsString::from(name), context)
+        .get(crate::js::JsString::from(name), context)
         .ok()?
         .as_object()?;
     interface
-        .get(boa_engine::js_string!("prototype"), context)
+        .get(crate::js::js_string!("prototype"), context)
         .ok()?
         .as_object()
 }
 
-#[derive(Trace, Finalize, JsData)]
 struct DataTransferRef {
-    #[unsafe_ignore_trace]
     store: BlitzDataTransferArc,
 }
 
 impl DataTransferRef {
     fn wrap(store: BlitzDataTransferArc, context: &mut Context) -> JsObject {
         let proto = interface_prototype("DataTransfer", context);
-        let object = JsObject::from_proto_and_data(proto, Self { store });
+        let object = JsObject::from_proto_and_data(proto, Self { store }, context);
         define_method(&object, "getData", 1, Self::get_data, context);
         define_method(&object, "setData", 2, Self::set_data, context);
         define_method(&object, "clearData", 0, Self::clear_data, context);
@@ -199,9 +197,9 @@ impl DataTransferRef {
         object
     }
 
-    fn store(this: &JsValue) -> JsResult<BlitzDataTransferArc> {
+    fn store(this: &JsValue, context: &Context) -> JsResult<BlitzDataTransferArc> {
         this.as_object()
-            .and_then(|obj| obj.downcast_ref::<Self>().map(|data| data.store.clone()))
+            .and_then(|obj| obj.with_data(context, |data: &Self| data.store.clone()))
             .ok_or_else(|| {
                 JsNativeError::typ()
                     .with_message("Expected a DataTransfer")
@@ -211,14 +209,16 @@ impl DataTransferRef {
 
     fn get_data(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         let format = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-        let text = Self::store(this)?.borrow().get_data(&format);
+        let text = Self::store(this, context)?.borrow().get_data(&format);
         Ok(js_str(text.as_deref().unwrap_or_default()))
     }
 
     fn set_data(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         let format = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
         let data = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
-        let _ = Self::store(this)?.borrow_mut().set_data(&format, &data);
+        let _ = Self::store(this, context)?
+            .borrow_mut()
+            .set_data(&format, &data);
         Ok(JsValue::undefined())
     }
 
@@ -227,14 +227,14 @@ impl DataTransferRef {
             .first()
             .map(|arg| to_rust_string(arg, context))
             .transpose()?;
-        let _ = Self::store(this)?
+        let _ = Self::store(this, context)?
             .borrow_mut()
             .clear_data(format.as_deref());
         Ok(JsValue::undefined())
     }
 
     fn types(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        let types = Self::store(this)?.borrow().types();
+        let types = Self::store(this, context)?.borrow().types();
         Ok(JsArray::from_iter(types.iter().map(|name| js_str(name)), context).into())
     }
 }
@@ -492,7 +492,7 @@ pub(crate) fn create_event_for_dom_event(
                 "getTargetRanges",
                 0,
                 |_this, _args, context| {
-                    Ok(boa_engine::object::builtins::JsArray::new(context)?.into())
+                    Ok(crate::js::object::builtins::JsArray::new(context)?.into())
                 },
                 context,
             );

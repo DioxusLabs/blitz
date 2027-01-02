@@ -1008,6 +1008,7 @@ dependencies = [
  "boa_gc",
  "boa_runtime",
  "data-url",
+ "js_engine",
  "keyboard-types",
  "log",
  "markup5ever",
@@ -4438,6 +4439,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "js_engine"
+version = "0.1.0"
+source = "git+https://github.com/DioxusLabs/formal-web?rev=396192a055e28e9d7172ab743fec0ca17f1d85f5#396192a055e28e9d7172ab743fec0ca17f1d85f5"
+dependencies = [
+ "boa_engine",
+ "boa_gc",
+ "js_engine_macros",
+ "log",
+ "rquickjs-sys",
+ "serde_json",
+]
+
+[[package]]
+name = "js_engine_macros"
+version = "0.1.0"
+source = "git+https://github.com/DioxusLabs/formal-web?rev=396192a055e28e9d7172ab743fec0ca17f1d85f5#396192a055e28e9d7172ab743fec0ca17f1d85f5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "keccak"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7024,6 +7048,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rquickjs-sys"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

@@ -301,8 +301,9 @@ impl ScriptDocument {
     /// Exceeding a limit throws an error that JavaScript cannot catch. The
     /// script stops, and the error is reported through
     /// [`take_js_errors`](Self::take_js_errors).
+    #[cfg(feature = "boa")]
     pub fn runtime_limits_mut(&mut self) -> &mut boa_engine::vm::RuntimeLimits {
-        self.runtime.context.runtime_limits_mut()
+        self.runtime.context.context().runtime_limits_mut()
     }
 
     /// The deadline of the soonest pending JS timer (if any).

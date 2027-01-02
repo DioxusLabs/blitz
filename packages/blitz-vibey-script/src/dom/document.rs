@@ -1,10 +1,11 @@
 //! The `Document` prototype: node creation and lookup.
 
+use crate::js::ContextExt as _;
+use crate::js::object::JsObject;
+use crate::js::object::builtins::JsArray;
+use crate::js::value::JsValue;
+use crate::js::{Context, JsResult};
 use blitz_dom::NodeId;
-use boa_engine::object::JsObject;
-use boa_engine::object::builtins::JsArray;
-use boa_engine::value::JsValue;
-use boa_engine::{Context, JsResult};
 
 use super::{
     define_accessor, define_method, dom_ctx, node_or_null, node_wrapper, qual_name, qual_name_ns,
@@ -14,7 +15,7 @@ use super::{
 /// `document.styleSheets`: the `StyleSheetList` (built by the JS bootstrap)
 /// of the document's author stylesheets
 fn style_sheets(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    this_node_id(this)?;
+    this_node_id(this, context)?;
     super::call_js_helper("__blitz_style_sheets", &[], context)
 }
 
@@ -121,7 +122,7 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
 
 fn document_element(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let root_id = ctx.doc.borrow().try_root_element().map(|root| root.id);
     Ok(node_or_null(&ctx, root_id, context))
 }
@@ -134,33 +135,33 @@ fn scrolling_element(this: &JsValue, args: &[JsValue], context: &mut Context) ->
 
 fn body(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let body_id = ctx.doc.borrow().find_body_node().map(|node| node.id);
     Ok(node_or_null(&ctx, body_id, context))
 }
 
 fn head(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let head_id = ctx.doc.borrow().find_head_node().map(|node| node.id);
     Ok(node_or_null(&ctx, head_id, context))
 }
 
 fn active_element(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let focus_id = ctx.doc.borrow().get_focussed_node_id();
     Ok(node_or_null(&ctx, focus_id, context))
 }
 
 fn default_view(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     Ok(context.global_object().into())
 }
 
 fn title(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let title = ctx
         .doc
         .borrow()
@@ -172,7 +173,7 @@ fn title(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsVal
 
 fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let ready_state = ctx.state.borrow().ready_state;
     Ok(super::js_str(ready_state.as_str()))
 }
@@ -181,7 +182,7 @@ fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
 
 fn create_element(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let tag = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     let node_id = {
@@ -193,7 +194,7 @@ fn create_element(this: &JsValue, args: &[JsValue], context: &mut Context) -> Js
 
 fn create_element_ns(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let ns = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let tag = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
     let node_id = {
@@ -206,7 +207,7 @@ fn create_element_ns(this: &JsValue, args: &[JsValue], context: &mut Context) ->
 
 fn create_text_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let text = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let node_id = {
         let mut doc = ctx.doc.borrow_mut();
@@ -217,7 +218,7 @@ fn create_text_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> 
 
 fn create_comment(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let text = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let node_id = {
         let mut doc = ctx.doc.borrow_mut();
@@ -232,7 +233,7 @@ fn create_document_fragment(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let node_id = {
         let mut doc = ctx.doc.borrow_mut();
         doc.mutate()
@@ -245,7 +246,7 @@ fn create_document_fragment(
 
 fn get_element_by_id(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let id = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let node_id = ctx.doc.borrow().get_element_by_id(&id);
     Ok(node_or_null(&ctx, node_id, context))
@@ -257,7 +258,7 @@ fn get_elements_by_tag_name(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let tag = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     let match_all = tag == "*";
@@ -280,7 +281,7 @@ fn get_elements_by_class_name(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let class_arg = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let class_names: Vec<&str> = class_arg.split_whitespace().collect();
 
@@ -320,7 +321,7 @@ fn element_from_point(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let (x, y) = point_args(args, context)?;
 
     let element_id = {
@@ -338,7 +339,7 @@ fn elements_from_point(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let (x, y) = point_args(args, context)?;
 
     let element_ids: Vec<NodeId> = {
@@ -356,7 +357,7 @@ fn elements_from_point(
 
 /// A `DOMException` for an unparseable selector, per the spec for
 /// `querySelector` and friends
-fn invalid_selector_error(context: &mut Context, selector: &str) -> boa_engine::JsError {
+fn invalid_selector_error(context: &mut Context, selector: &str) -> crate::js::JsError {
     super::dom_exception(
         context,
         "SyntaxError",
@@ -366,7 +367,7 @@ fn invalid_selector_error(context: &mut Context, selector: &str) -> boa_engine::
 
 fn query_selector(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let selector = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let node_id = match ctx.doc.borrow().query_selector(&selector) {
         Ok(node_id) => node_id,
@@ -381,7 +382,7 @@ fn query_selector_all(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     let selector = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let matches = match ctx.doc.borrow().query_selector_all(&selector) {
         Ok(matches) => matches,

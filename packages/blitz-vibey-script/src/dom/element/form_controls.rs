@@ -3,8 +3,8 @@
 use super::attributes::{attr_getter, attr_setter, clear_attr, read_attr, write_attr};
 use crate::dom::js_str;
 use crate::dom::{dom_ctx, this_node_id};
+use crate::js::{Context, JsResult, JsValue};
 use blitz_dom::NodeId;
-use boa_engine::{Context, JsResult, JsValue};
 
 pub(super) fn get_placeholder(
     this: &JsValue,
@@ -44,7 +44,7 @@ pub(super) fn get_autofocus(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     Ok(JsValue::from(
         read_attr(&ctx, node_id, "autofocus").is_some(),
     ))
@@ -55,8 +55,11 @@ pub(super) fn set_autofocus(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let value = args.first().map(JsValue::to_boolean).unwrap_or(false);
+    let node_id = this_node_id(this, context)?;
+    let value = args
+        .first()
+        .map(|value| value.to_boolean(context))
+        .unwrap_or(false);
     if value {
         write_attr(&ctx, node_id, "autofocus", "true");
     } else {
@@ -67,7 +70,7 @@ pub(super) fn set_autofocus(
 
 pub(super) fn get_value(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let value = {
         let doc = ctx.doc.borrow();
         doc.get_node(node_id)
@@ -100,7 +103,7 @@ pub(super) fn get_checked(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let checked = {
         let doc = ctx.doc.borrow();
         doc.get_node(node_id)
@@ -121,8 +124,11 @@ pub(super) fn set_checked(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let checked = args.first().map(JsValue::to_boolean).unwrap_or(false);
+    let node_id = this_node_id(this, context)?;
+    let checked = args
+        .first()
+        .map(|value| value.to_boolean(context))
+        .unwrap_or(false);
     // blitz-dom's checked handling parses the value as a boolean
     write_attr(
         &ctx,
@@ -192,7 +198,7 @@ pub(super) fn get_selection_start(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     // The text editor is created during layout construction
     doc.resolve_at_frame_time();
@@ -208,7 +214,7 @@ pub(super) fn get_selection_end(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let mut doc = ctx.doc.borrow_mut();
     // The text editor is created during layout construction
     doc.resolve_at_frame_time();
@@ -224,7 +230,7 @@ pub(super) fn set_selection_start(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let start = args
         .first()
         .unwrap_or(&JsValue::undefined())
@@ -244,7 +250,7 @@ pub(super) fn set_selection_end(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let end = args
         .first()
         .unwrap_or(&JsValue::undefined())
@@ -264,7 +270,7 @@ pub(super) fn set_selection_range(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     let start = args
         .first()
         .unwrap_or(&JsValue::undefined())
@@ -285,14 +291,14 @@ pub(super) fn set_selection_range(
 
 pub(super) fn focus(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
+    let node_id = this_node_id(this, context)?;
     ctx.doc.borrow_mut().set_focus_to(node_id);
     Ok(JsValue::undefined())
 }
 
 pub(super) fn blur(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let _ = this_node_id(this, context)?;
     ctx.doc.borrow_mut().clear_focus();
     Ok(JsValue::undefined())
 }

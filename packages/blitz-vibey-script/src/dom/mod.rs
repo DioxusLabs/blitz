@@ -15,30 +15,24 @@ pub(crate) mod selection;
 pub(crate) mod style;
 pub(crate) mod stylesheet;
 
+use crate::js::object::JsObject;
+use crate::js::property::{PropertyDescriptor, PropertyKey};
+use crate::js::value::JsValue;
+use crate::js::{Context, JsNativeError, JsResult, JsString};
+use crate::js::{ContextExt as _, NativeFnPtr, native_function};
 use blitz_dom::node::NodeData;
 use blitz_dom::{LocalName, Namespace, NodeId, QualName};
-use boa_engine::object::{FunctionObjectBuilder, JsObject};
-use boa_engine::property::{PropertyDescriptor, PropertyKey};
-use boa_engine::value::JsValue;
-use boa_engine::{
-    Context, Finalize, JsData, JsNativeError, JsResult, JsString, NativeFunction, Trace,
-};
 
 use crate::state::{DomCtx, DomProtos};
 
 /// Native data attached to DOM node wrapper objects
-#[derive(Trace, Finalize, JsData)]
 pub(crate) struct NodeRef {
-    #[unsafe_ignore_trace]
     pub node_id: NodeId,
 }
 
 /// Generated boxes may be replaced on restyle. Keep their owner instead.
-#[derive(Trace, Finalize, JsData)]
 pub(crate) struct ComputedStyleRef {
-    #[unsafe_ignore_trace]
     pub owner: NodeId,
-    #[unsafe_ignore_trace]
     pub target: StyleTarget,
 }
 
@@ -59,16 +53,15 @@ pub(crate) fn dom_ctx(context: &mut Context) -> JsResult<DomCtx> {
 }
 
 /// Extract the node id from a JS DOM node wrapper
-pub(crate) fn node_id_of_value(value: &JsValue) -> Option<NodeId> {
-    value.as_object().and_then(|obj| {
-        obj.downcast_ref::<NodeRef>()
-            .map(|node_ref| node_ref.node_id)
-    })
+pub(crate) fn node_id_of_value(value: &JsValue, context: &Context) -> Option<NodeId> {
+    value
+        .as_object()
+        .and_then(|obj| obj.with_data(context, |node_ref: &NodeRef| node_ref.node_id))
 }
 
 /// Extract the node id from the `this` value of a native function
-pub(crate) fn this_node_id(this: &JsValue) -> JsResult<NodeId> {
-    node_id_of_value(this).ok_or_else(|| {
+pub(crate) fn this_node_id(this: &JsValue, context: &Context) -> JsResult<NodeId> {
+    node_id_of_value(this, context).ok_or_else(|| {
         JsNativeError::typ()
             .with_message("`this` is not a DOM node")
             .into()
@@ -108,7 +101,7 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
         (proto, is_body)
     };
 
-    let wrapper = JsObject::from_proto_and_data(Some(proto), NodeRef { node_id });
+    let wrapper = JsObject::from_proto_and_data(Some(proto), NodeRef { node_id }, context);
     if is_body {
         define_window_forwarding_handlers(&wrapper, context);
     }
@@ -153,20 +146,20 @@ const WINDOW_REFLECTING_BODY_EVENTS: &[&str] = &[
 fn define_window_forwarding_handlers(wrapper: &JsObject, context: &mut Context) {
     for name in WINDOW_REFLECTING_BODY_EVENTS {
         let prop = format!("on{name}");
-        let getter = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure(move |_this, _args, context| {
+        let getter = native_function(
+            JsString::from(format!("get {prop}")),
+            0,
+            move |_this, _args, context| {
                 context
                     .global_object()
                     .get(JsString::from(format!("on{name}")), context)
-            }),
-        )
-        .name(JsString::from(format!("get {prop}")))
-        .length(0)
-        .build();
-        let setter = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure(move |_this, args, context| {
+            },
+            context,
+        );
+        let setter = native_function(
+            JsString::from(format!("set {prop}")),
+            1,
+            move |_this, args, context| {
                 let value = args.first().cloned().unwrap_or_default();
                 context.global_object().set(
                     JsString::from(format!("on{name}")),
@@ -175,11 +168,9 @@ fn define_window_forwarding_handlers(wrapper: &JsObject, context: &mut Context) 
                     context,
                 )?;
                 Ok(JsValue::undefined())
-            }),
-        )
-        .name(JsString::from(format!("set {prop}")))
-        .length(1)
-        .build();
+            },
+            context,
+        );
         wrapper
             .define_property_or_throw(
                 PropertyKey::from(JsString::from(prop)),
@@ -226,8 +217,6 @@ pub(crate) fn to_rust_string(value: &JsValue, context: &mut Context) -> JsResult
     Ok(value.to_string(context)?.to_std_string_lossy())
 }
 
-pub(crate) type NativeFnPtr = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
-
 /// Define a method on a prototype object
 pub(crate) fn define_method(
     obj: &JsObject,
@@ -236,10 +225,7 @@ pub(crate) fn define_method(
     body: NativeFnPtr,
     context: &mut Context,
 ) {
-    let function = FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(body))
-        .name(JsString::from(name))
-        .length(length)
-        .build();
+    let function = native_function(JsString::from(name), length, body, context);
     obj.define_property_or_throw(
         PropertyKey::from(JsString::from(name)),
         PropertyDescriptor::builder()
@@ -261,18 +247,10 @@ pub(crate) fn define_accessor(
     setter: Option<NativeFnPtr>,
     context: &mut Context,
 ) {
-    let getter = getter.map(|g| {
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(g))
-            .name(JsString::from(format!("get {name}")))
-            .length(0)
-            .build()
-    });
-    let setter = setter.map(|s| {
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(s))
-            .name(JsString::from(format!("set {name}")))
-            .length(1)
-            .build()
-    });
+    let getter =
+        getter.map(|g| native_function(JsString::from(format!("get {name}")), 0, g, context));
+    let setter =
+        setter.map(|s| native_function(JsString::from(format!("set {name}")), 1, s, context));
     let mut builder = PropertyDescriptor::builder()
         .enumerable(false)
         .configurable(true);
@@ -351,9 +329,7 @@ pub(crate) const ON_EVENT_TYPES: &[&str] = &[
 
 /// Initialise the DOM prototype objects and store them in the runtime state
 pub(crate) fn init_protos(ctx: &DomCtx, context: &mut Context) {
-    let object_proto = context.intrinsics().constructors().object().prototype();
-
-    let node_proto = JsObject::with_object_proto(context.intrinsics());
+    let node_proto = JsObject::with_object_proto(context);
     node::init_node_proto(&node_proto, context);
 
     // `on<event>` IDL-style properties (default null)
@@ -366,29 +342,27 @@ pub(crate) fn init_protos(ctx: &DomCtx, context: &mut Context) {
         );
     }
 
-    let element_proto = JsObject::with_object_proto(context.intrinsics());
-    element_proto.set_prototype(Some(node_proto.clone()));
+    let element_proto = JsObject::with_object_proto(context);
+    element_proto.set_prototype(Some(node_proto.clone()), context);
     element::init_element_proto(&element_proto, context);
     hyperlink::init_hyperlink_accessors(&element_proto, context);
 
-    let character_data_proto = JsObject::with_object_proto(context.intrinsics());
-    character_data_proto.set_prototype(Some(node_proto.clone()));
+    let character_data_proto = JsObject::with_object_proto(context);
+    character_data_proto.set_prototype(Some(node_proto.clone()), context);
     node::init_character_data_proto(&character_data_proto, context);
 
-    let document_proto = JsObject::with_object_proto(context.intrinsics());
-    document_proto.set_prototype(Some(node_proto.clone()));
+    let document_proto = JsObject::with_object_proto(context);
+    document_proto.set_prototype(Some(node_proto.clone()), context);
     document::init_document_proto(&document_proto, context);
 
-    let event_proto = JsObject::with_object_proto(context.intrinsics());
+    let event_proto = JsObject::with_object_proto(context);
     event::init_event_proto(&event_proto, context);
 
-    let style_proto = JsObject::with_object_proto(context.intrinsics());
+    let style_proto = JsObject::with_object_proto(context);
     style::init_style_proto(&style_proto, context);
 
-    let computed_style_proto = JsObject::with_object_proto(context.intrinsics());
+    let computed_style_proto = JsObject::with_object_proto(context);
     style::init_computed_style_proto(&computed_style_proto, context);
-
-    let _ = object_proto;
 
     ctx.state.borrow_mut().protos = Some(DomProtos {
         node: node_proto,
@@ -445,10 +419,10 @@ pub(crate) fn dom_exception(
     context: &mut Context,
     name: &str,
     message: &str,
-) -> boa_engine::JsError {
+) -> crate::js::JsError {
     let constructor = context
         .global_object()
-        .get(boa_engine::js_string!("DOMException"), context)
+        .get(crate::js::js_string!("DOMException"), context)
         .ok()
         .and_then(|value| value.as_object())
         .filter(|obj| obj.is_constructor());
@@ -456,7 +430,7 @@ pub(crate) fn dom_exception(
         if let Ok(exception) =
             constructor.construct(&[js_str(message), js_str(name)], None, context)
         {
-            return boa_engine::JsError::from_opaque(exception.into());
+            return crate::js::JsError::from_opaque(exception.into());
         }
     }
     JsNativeError::typ()
@@ -484,7 +458,7 @@ pub(crate) fn call_js_helper(
 pub(crate) fn wrap_style_object(obj: JsObject, context: &mut Context) -> JsValue {
     let wrapper = context
         .global_object()
-        .get(boa_engine::js_string!("__blitz_wrap_style"), context)
+        .get(crate::js::js_string!("__blitz_wrap_style"), context)
         .ok()
         .and_then(|value| value.as_object())
         .filter(|obj| obj.is_callable());
