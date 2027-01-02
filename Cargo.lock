@@ -182,7 +182,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -374,7 +374,7 @@ dependencies = [
  "kurbo",
  "peniko",
  "pollster 1.0.3",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "vello",
  "wasm-bindgen-futures",
  "wgpu 30.0.2",
@@ -414,7 +414,7 @@ dependencies = [
  "peniko",
  "pollster 1.0.3",
  "raw-window-handle",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "vello_common",
  "vello_gpu",
  "wasm-bindgen",
@@ -588,7 +588,7 @@ dependencies = [
  "num-traits",
  "pastey 0.1.1",
  "rayon",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "v_frame",
  "y4m",
 ]
@@ -665,7 +665,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "shlex",
  "syn 3.0.10",
 ]
@@ -1061,8 +1061,8 @@ dependencies = [
 
 [[package]]
 name = "boa_ast"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "bitflags 2.13.2",
  "boa_interner",
@@ -1070,14 +1070,14 @@ dependencies = [
  "boa_string",
  "indexmap",
  "num-bigint 0.5.1",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "strum",
 ]
 
 [[package]]
 name = "boa_engine"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -1106,27 +1106,27 @@ dependencies = [
  "icu_normalizer",
  "indexmap",
  "intrusive-collections",
- "itertools 0.16.0",
+ "itertools 0.15.0",
  "num-bigint 0.5.1",
  "num-integer",
  "num-traits",
  "num_enum",
  "oneshot",
- "ordered-float",
- "pastey 0.2.4",
+ "pastey 0.2.3",
  "portable-atomic",
  "rand 0.10.5",
  "regress",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "ryu-js",
  "serde",
  "serde_json",
  "small_btree",
  "static_assertions",
  "tag_ptr",
+ "tap",
  "temporal_rs",
  "thin-vec",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "time",
  "timezone_provider",
  "xsum",
@@ -1134,8 +1134,8 @@ dependencies = [
 
 [[package]]
 name = "boa_gc"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -1147,8 +1147,8 @@ dependencies = [
 
 [[package]]
 name = "boa_interner"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "boa_gc",
  "boa_macros",
@@ -1156,14 +1156,14 @@ dependencies = [
  "indexmap",
  "once_cell",
  "phf",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "static_assertions",
 ]
 
 [[package]]
 name = "boa_macros"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "cfg-if",
  "cow-utils",
@@ -1175,8 +1175,8 @@ dependencies = [
 
 [[package]]
 name = "boa_parser"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "bitflags 2.13.2",
  "boa_ast",
@@ -1187,51 +1187,50 @@ dependencies = [
  "num-bigint 0.5.1",
  "num-traits",
  "regress",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]
 name = "boa_runtime"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "boa_engine",
  "boa_gc",
  "boa_wintertc",
+ "bytemuck",
  "either",
  "futures",
  "futures-lite",
  "http",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "serde_json",
  "url",
 ]
 
 [[package]]
 name = "boa_string"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "fast-float2",
  "itoa",
- "pastey 0.2.4",
- "rustc-hash 2.1.5",
+ "pastey 0.2.3",
+ "rustc-hash 2.1.4",
  "ryu-js",
  "static_assertions",
 ]
 
 [[package]]
 name = "boa_wintertc"
-version = "0.23.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+version = "0.22.0"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "base64 0.23.1",
  "boa_engine",
  "boa_gc",
- "bytemuck",
  "comfy-table",
- "rustc-hash 2.1.5",
- "url",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]
@@ -1606,7 +1605,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1714,7 +1713,7 @@ dependencies = [
  "memchr-n",
  "phf",
  "phf_codegen",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "smallvec",
  "typed-arena",
 ]
@@ -2279,7 +2278,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "percent-encoding",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -2327,7 +2326,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subsecond",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "tracing",
  "tungstenite 0.29.0",
 ]
@@ -2509,7 +2508,7 @@ dependencies = [
  "futures-util",
  "generational-box",
  "parking_lot",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "tracing",
  "warnings",
 ]
@@ -2553,7 +2552,7 @@ dependencies = [
  "generational-box",
  "longest-increasing-subsequence",
  "manganis-core",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "rustversion",
  "serde",
  "slab",
@@ -3559,7 +3558,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "windows",
 ]
 
@@ -4212,9 +4211,9 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
 name = "indexmap"
-version = "2.15.0"
+version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
+checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
@@ -4289,9 +4288,9 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.16.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
 dependencies = [
  "either",
 ]
@@ -4371,7 +4370,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "walkdir",
  "windows-link 0.2.1",
 ]
@@ -4868,7 +4867,7 @@ dependencies = [
  "manganis-macro",
  "ndk-context",
  "objc2 0.6.5",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5098,7 +5097,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "unicode-ident",
 ]
 
@@ -5124,7 +5123,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "unicode-ident",
 ]
 
@@ -5137,7 +5136,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6113,9 +6112,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "pastey"
-version = "0.2.4"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "peniko"
@@ -6250,7 +6249,7 @@ dependencies = [
  "bytemuck",
  "pollster 0.4.0",
  "raw-window-handle",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "ultraviolet",
  "wgpu 29.0.4",
 ]
@@ -6535,10 +6534,10 @@ dependencies = [
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "rustls",
  "socket2",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "web-time",
@@ -6557,11 +6556,11 @@ dependencies = [
  "rand 0.10.5",
  "rand_pcg",
  "ring",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "tinyvec",
  "tracing",
  "web-time",
@@ -6708,7 +6707,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha",
  "simd_helpers",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -6851,7 +6850,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6897,9 +6896,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "regress"
-version = "0.13.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22c81cdc0d36a1f2a48ab46e18594a3ec147997c31f385de11cbc0faf83a9cf1"
+checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
 dependencies = [
  "memchr",
 ]
@@ -6970,7 +6969,7 @@ dependencies = [
  "http",
  "reqwest",
  "serde",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "tower-service",
 ]
 
@@ -7059,9 +7058,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.5"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustc_version"
@@ -7299,7 +7298,7 @@ dependencies = [
  "log",
  "new_debug_unreachable",
  "precomputed-hash",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "servo_arc",
  "smallvec",
  "to_shmem",
@@ -7567,7 +7566,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "read-fonts",
  "skrifa",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "write-fonts",
 ]
 
@@ -7631,7 +7630,7 @@ dependencies = [
 [[package]]
 name = "small_btree"
 version = "0.1.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
 dependencies = [
  "arrayvec",
 ]
@@ -7664,7 +7663,7 @@ dependencies = [
  "log",
  "memmap2 0.9.12",
  "rustix 1.1.6",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wayland-client",
  "wayland-csd-frame",
  "wayland-cursor",
@@ -7885,7 +7884,7 @@ dependencies = [
  "rand 0.8.8",
  "rayon",
  "rayon-core",
- "rustc-hash 2.1.5",
+ "rustc-hash 2.1.4",
  "selectors",
  "serde",
  "servo_arc",
@@ -8019,7 +8018,7 @@ dependencies = [
  "memmap2 0.9.12",
  "serde",
  "subsecond-types",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -8158,7 +8157,13 @@ dependencies = [
 [[package]]
 name = "tag_ptr"
 version = "0.1.0"
-source = "git+https://github.com/boa-dev/boa?rev=74210c4d33db80c10d9f6bbf3eeb454e7528a2c9#74210c4d33db80c10d9f6bbf3eeb454e7528a2c9"
+source = "git+https://github.com/DioxusLabs/boa?rev=2b7d0e701f346411eefe6e533595775bb71f2163#2b7d0e701f346411eefe6e533595775bb71f2163"
+
+[[package]]
+name = "tap"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "tar"
@@ -8191,10 +8196,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "temporal"
-version = "1.0.0"
+name = "temporal_rs"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ff7795e3dc37fc698aa35a8505695742e20491088a177033f20bc1a5432e4e3"
+checksum = "1a978fef907a27736827d336c0bfaab14fb8a7509dd6dc2b43c44e51d59aca5b"
 dependencies = [
  "calendrical_calculations",
  "core_maths",
@@ -8202,26 +8207,10 @@ dependencies = [
  "icu_locale_core",
  "ixdtf",
  "num-traits",
- "temporal_utils",
  "timezone_provider",
  "tinystr",
  "writeable",
 ]
-
-[[package]]
-name = "temporal_rs"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31c881e293cd4dc80af613016798b721c116e63d1eadde8de814f5c1c53dfda0"
-dependencies = [
- "temporal",
-]
-
-[[package]]
-name = "temporal_utils"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac381140719b7f1951b3c1766f71eee3c3c72ab59fcdb85509a09f7a09567be3"
 
 [[package]]
 name = "tendril"
@@ -8297,11 +8286,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.31"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57fbff919f794f6ba95147b59dae8081ef492bc1074df2c8b37ce353e448a76c"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
- "thiserror-impl 2.0.31",
+ "thiserror-impl 2.0.21",
 ]
 
 [[package]]
@@ -8317,14 +8306,13 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.31"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "297f3dfdf5dc109245ee931890ac18b1c6f7402c64f9d30f011c9130f85afe1e"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "unicode-ident",
 ]
 
 [[package]]
@@ -8370,11 +8358,10 @@ dependencies = [
 
 [[package]]
 name = "timezone_provider"
-version = "1.0.0"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "381c13b3dc290419eadd62daa471cf8e63b39f497c540998dc5ed0a3ae13ba07"
+checksum = "89ec4f4eebb4817fde02a411aedc7ac5f66c89c68c49e5d4b17a8139f077af52"
 dependencies = [
- "temporal_utils",
  "tinystr",
  "zerofrom",
  "zerotrie",
@@ -8747,7 +8734,7 @@ dependencies = [
  "brotli",
  "byteorder",
  "clap",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -8763,7 +8750,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "sha1 0.10.7",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -8779,7 +8766,7 @@ dependencies = [
  "log",
  "rand 0.10.5",
  "sha1 0.11.0",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -9021,7 +9008,7 @@ dependencies = [
  "png 0.18.1",
  "skrifa",
  "static_assertions",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "vello_encoding",
  "vello_shaders",
  "wgpu 30.0.2",
@@ -9042,7 +9029,7 @@ dependencies = [
  "peniko",
  "png 0.18.1",
  "smallvec",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -9089,7 +9076,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "js-sys",
  "log",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "vello_common",
  "vello_gpu_shaders",
  "wasm-bindgen",
@@ -9119,7 +9106,7 @@ dependencies = [
  "bytemuck",
  "log",
  "naga 30.0.2",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "vello_encoding",
 ]
 
@@ -9491,7 +9478,7 @@ dependencies = [
  "half",
  "itertools 0.14.0",
  "num-traits",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wesl-macros",
  "wgsl-parse",
  "wgsl-types",
@@ -9593,7 +9580,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wgpu-core-deps-apple 29.0.4",
  "wgpu-core-deps-emscripten 29.0.4",
  "wgpu-core-deps-wasm",
@@ -9628,7 +9615,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wgpu-core-deps-apple 30.0.2",
  "wgpu-core-deps-emscripten 30.0.2",
  "wgpu-core-deps-windows-linux-android 30.0.2",
@@ -9743,7 +9730,7 @@ dependencies = [
  "raw-window-metal 1.1.0",
  "renderdoc-sys",
  "smallvec",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -9799,7 +9786,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -9906,7 +9893,7 @@ dependencies = [
  "lalrpop-util",
  "lexical",
  "logos",
- "thiserror 2.0.31",
+ "thiserror 2.0.21",
  "wgsl-types",
 ]
 
