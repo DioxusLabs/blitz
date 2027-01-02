@@ -629,11 +629,12 @@ impl ElementCx<'_, '_> {
     }
 
     /// Draw a node's outline as a uniform border around its border box, pushed out by
-    /// `outline-offset`. `outline-style: auto` is not painted.
+    /// `outline-offset`. `outline-style: auto` is painted as a solid user-agent focus ring.
     pub(crate) fn draw_outline(&self, scene: &mut impl PaintScene) {
         let outline = self.style.get_outline();
-        let OutlineStyle::BorderStyle(style) = outline.outline_style else {
-            return;
+        let style = match outline.outline_style {
+            OutlineStyle::BorderStyle(style) => style,
+            OutlineStyle::Auto => BorderStyle::Solid,
         };
         if style.none_or_hidden() {
             return;
